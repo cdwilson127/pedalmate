@@ -1493,6 +1493,9 @@ const GRIP_DROPS: Grip = Grip {
 };
 /// From the wrist to the middle of the bar in the fist.
 pub const HAND_REACH: f32 = 0.058;
+/// The furthest the bar comes from a shoulder, as a share of the whole
+/// arm (shoulder to the bar in the fist): the elbows always keep a bend.
+const REACH_MOST: f32 = 0.97;
 /// How far the bar runs diagonally across the palm (radians off square to
 /// the hand): from the base of the index finger to the heel of the hand,
 /// as in any firm grip.
@@ -1551,17 +1554,6 @@ pub fn joints(p: &RiderPose) -> Joints {
         );
     }
 
-    // The back arches from the pelvis to the shoulders; the chest breathes,
-    // deeper and faster the harder the effort.
-    let sc = pose3([0.2, 1.36], [0.33, 1.44], [0.29, 1.2], stand, tuck);
-    let shoulders = body.at(sc[0], sc[1], -0.008 * push);
-    let pelvis = add(hips, body.dir(-0.02, 0.0, 0.0));
-    let back_dir = norm(sub(shoulders, pelvis));
-    let arch = norm(cross(body.right, back_dir));
-    let arch_ctrl = add(lerp(pelvis, shoulders, 0.5), scale(arch, 0.06));
-    let rate = 0.25 + 0.2 * p.effort.clamp(0.0, 2.0);
-    let chest = 1.0 + (0.012 + 0.012 * p.effort.clamp(0.0, 2.0)) * (p.time * rate * TAU).sin();
-
     // Where the hands hold the bar: the drops when tucked for a descent or
     // sprinting out of the saddle, the tops when climbing seated at an easy
     // effort, the hoods otherwise; blended, so they move between them.
@@ -1581,16 +1573,11 @@ pub fn joints(p: &RiderPose) -> Joints {
         (sprint, GRIP_DROPS),
     ];
 
-    // Arms, to the hands on the bar.
-    let mut shoulder = [[0.0; 3]; 2];
-    let mut elbow = [[0.0; 3]; 2];
-    let mut wrist = [[0.0; 3]; 2];
+    // Where each hand holds the bar, in the bike's terms (the right hand's;
+    // the left's mirrored), and the way the bar runs through it.
     let mut grip = [[0.0; 3]; 2];
-    let mut hand_side = [[0.0; 3]; 2];
+    let mut bars = [[0.0; 3]; 2];
     for (k, side) in [1.0f32, -1.0].into_iter().enumerate() {
-        shoulder[k] = add(shoulders, body.dir(0.01, -0.028, side * 0.168));
-        // The grip blended between the places, in the bike's terms (the
-        // right hand's; the left's mirrored).
         let mut at = [0.0f32; 3];
         let mut bar = [0.0f32; 3];
         for (w, g) in held {
@@ -1599,7 +1586,53 @@ pub fn joints(p: &RiderPose) -> Joints {
         }
         let mirror = |v: V3| bike.dir(v[0], v[1], side * v[2]);
         grip[k] = add(bike.pos, mirror(at));
-        let bar = norm(mirror(bar));
+        bars[k] = norm(mirror(bar));
+    }
+
+    // The back arches from the pelvis to the shoulders; the chest breathes,
+    // deeper and faster the harder the effort. Sprinting, the chest drops
+    // low over the drops.
+    let sc = pose3([0.2, 1.36], [0.33, 1.44], [0.29, 1.2], stand, tuck);
+    let sc = [sc[0] + 0.03 * sprint, sc[1] - 0.15 * sprint];
+    let mut shoulders = body.at(sc[0], sc[1], -0.008 * push);
+    // Each shoulder sits beside the middle of them, and the arms reach
+    // from there to the bar with their elbows bent. As the bike rocks
+    // under a standing rider (or the hands go to the drops) the bar can
+    // move further off than the arms reach: the shoulders then lean
+    // towards it, as a rider's do, rather than the arms stretching.
+    let shoulder_at = |c: V3, side: f32| add(c, body.dir(0.01, -0.028, side * 0.168));
+    let reach_most = REACH_MOST * (UPPER_ARM + FOREARM + HAND_REACH);
+    let lean_from = shoulders;
+    for _ in 0..6 {
+        let mut pull = [0.0f32; 3];
+        for (k, side) in [1.0f32, -1.0].into_iter().enumerate() {
+            let to = sub(grip[k], shoulder_at(shoulders, side));
+            let over = len(to) - reach_most;
+            if over > 0.0 {
+                pull = add(pull, scale(norm(to), over));
+            }
+        }
+        if len(pull) < 1e-5 {
+            break;
+        }
+        shoulders = add(shoulders, pull);
+    }
+    let lean = sub(shoulders, lean_from);
+    let pelvis = add(hips, body.dir(-0.02, 0.0, 0.0));
+    let back_dir = norm(sub(shoulders, pelvis));
+    let arch = norm(cross(body.right, back_dir));
+    let arch_ctrl = add(lerp(pelvis, shoulders, 0.5), scale(arch, 0.06));
+    let rate = 0.25 + 0.2 * p.effort.clamp(0.0, 2.0);
+    let chest = 1.0 + (0.012 + 0.012 * p.effort.clamp(0.0, 2.0)) * (p.time * rate * TAU).sin();
+
+    // Arms, to the hands on the bar.
+    let mut shoulder = [[0.0; 3]; 2];
+    let mut elbow = [[0.0; 3]; 2];
+    let mut wrist = [[0.0; 3]; 2];
+    let mut hand_side = [[0.0; 3]; 2];
+    for (k, side) in [1.0f32, -1.0].into_iter().enumerate() {
+        shoulder[k] = shoulder_at(shoulders, side);
+        let bar = bars[k];
         // The hand rolls round the bar to line up with the forearm as
         // closely as the grip lets it (a rider keeps the wrist straight):
         // its reach from the wrist is square to nothing but the slant of
@@ -1625,7 +1658,7 @@ pub fn joints(p: &RiderPose) -> Joints {
 
     // The head, held level to look up the road.
     let hd = pose3([0.13, 0.15], [0.13, 0.14], [0.16, 0.12], stand, tuck);
-    let head = body.at(sc[0] + hd[0], sc[1] + hd[1], 0.0);
+    let head = add(body.at(sc[0] + hd[0], sc[1] + hd[1], 0.0), lean);
     let hf = norm(body.dir(1.0, 0.12, 0.0));
     let hu = cross(body.right, hf);
     Joints {
@@ -2025,6 +2058,47 @@ mod tests {
         assert!((extent(2) - 0.3).abs() < 0.01);
         assert!((extent(1) - 0.1).abs() < 0.01);
         assert!((extent(0) - 0.05).abs() < 0.01);
+    }
+
+    /// The arms reach the bar without stretching, through the whole pedal
+    /// stroke, however the bike rocks under a standing rider, wherever the
+    /// hands hold the bar.
+    #[test]
+    fn arms_reach_the_bar_without_stretching() {
+        let mut worst = (0.0f32, String::new());
+        for grade in [-6.0f32, 0.0, 8.0] {
+            for effort in [0.5f32, 1.0, 1.8] {
+                for (tuck, stand) in [(0.0, 0.0), (1.0, 0.0), (0.0, 0.5), (0.0, 1.0)] {
+                    for i in 0..48 {
+                        let crank = i as f32 / 48.0 * std::f32::consts::TAU;
+                        let slope = (grade / 100.0).atan();
+                        let mut p = pose(crank, stand, tuck);
+                        p.fwd = [slope.cos(), slope.sin(), 0.0];
+                        p.right = [0.0, 0.0, 1.0];
+                        p.up = cross(p.right, p.fwd);
+                        p.effort = effort;
+                        let j = joints(&p);
+                        for k in 0..2 {
+                            let stretch = (len(sub(j.wrist[k], j.elbow[k])) - FOREARM)
+                                .abs()
+                                .max((len(sub(j.elbow[k], j.shoulder[k])) - UPPER_ARM).abs());
+                            if stretch > worst.0 {
+                                worst = (
+                                    stretch,
+                                    format!("{grade} %, effort {effort}, tuck {tuck}, stand {stand}, crank {crank:.2}"),
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(
+            worst.0 < 0.002,
+            "an arm stretched {:.0} mm at {}",
+            worst.0 * 1000.0,
+            worst.1
+        );
     }
 
     /// Riders keep their wrists near straight: the hand rolls round the

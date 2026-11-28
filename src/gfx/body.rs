@@ -924,39 +924,42 @@ pub fn sculpt(j: &Joints) -> Sculpt {
         // The radius of the bar it closes round (the hood's, or the bar's
         // with its tape), glove included.
         let bar = 0.0165;
-        // The back of the gloved hand, over the bar and back to the wrist.
+        // The back of the gloved hand, over the bar and back to the wrist:
+        // flat, as a hand is (about 8 cm across the knuckles).
         hands.parts.push(rigid(
             ell(
-                add(g, add(scale(back, bar + 0.01), scale(reach, -0.022))),
+                add(g, add(scale(back, bar + 0.006), scale(reach, -0.026))),
                 ax,
-                [0.042, 0.0135, 0.031],
+                [0.044, 0.0095, 0.037],
             ),
-            0.012,
+            0.006,
             solid(Paint::Glove),
             HAND[k],
         ));
         // The heel of the hand, round the near side of the bar.
         hands.parts.push(rigid(
-            ell(at(-bar - 0.006, 0.002, 0.012), ax, [0.014, 0.016, 0.022]),
-            0.01,
+            ell(at(-bar - 0.005, 0.0, 0.014), ax, [0.011, 0.014, 0.02]),
+            0.006,
             solid(Paint::Glove),
             HAND[k],
         ));
         // Four fingers closed round the bar: over its far side, under it
         // and back up the near side; gloved to the first joint, bare
         // beyond (fingerless gloves). Index finger first.
+        // Each finger about 16 mm thick and the next 19 mm along, so they
+        // read as four (the little finger thinner and shorter).
         for (i, (a, long)) in [
-            (-0.0215f32, 0.95f32),
-            (-0.0072, 1.0),
-            (0.0072, 0.96),
-            (0.0205, 0.82),
+            (-0.0285f32, 0.95f32),
+            (-0.0095, 1.0),
+            (0.0095, 0.96),
+            (0.0275, 0.8),
         ]
         .into_iter()
         .enumerate()
         {
-            let r = 0.0084 - 0.0006 * (i as f32 - 1.0).abs();
+            let r = [0.0082, 0.0084, 0.008, 0.0071][i];
             let ring = bar + r;
-            let knuckle = at(0.004, bar + 0.008, a);
+            let knuckle = at(0.003, bar + 0.005, a);
             let first = at(ring * 0.92, 0.004, a * 1.02);
             let second = at(0.004, -ring * long, a * 1.03);
             let tip = at(-ring * 0.75 * long, -ring * 0.62 * long, a * 1.03);
@@ -967,14 +970,14 @@ pub fn sculpt(j: &Joints) -> Sculpt {
             ] {
                 hands
                     .parts
-                    .push(rigid(cone(p, q, ra, rb), 0.003, solid(paint), HAND[k]));
+                    .push(rigid(cone(p, q, ra, rb), 0.002, solid(paint), HAND[k]));
             }
         }
         // The thumb, from the heel of the hand round the other way, under
         // the bar to meet the fingers.
-        let root = at(-0.03, bar * 0.5, -0.028);
-        let mid = at(-bar - 0.008, -0.004, -0.03);
-        let tip = at(-0.006, -bar - 0.006, -0.025);
+        let root = at(-0.03, bar * 0.5, -0.036);
+        let mid = at(-bar - 0.008, -0.004, -0.04);
+        let tip = at(-0.006, -bar - 0.006, -0.036);
         hands.parts.push(rigid(
             cone(root, mid, 0.011, 0.0095),
             0.006,
