@@ -1304,15 +1304,65 @@ fn bottle(b: &mut Builder, cap: V3) {
         return;
     }
     b.m.mat = MAT_GLOSS;
+    // Its cage: two rails hugging the bottle's sides, from a cup round its
+    // base, over a hoop at its shoulder, curving in at each end to the
+    // bolts on the down tube.
+    let p = |t: f32, off: f32, z: f32| add(at(t, off), [0.0, 0.0, z]);
+    let wire = 0.0026;
+    let r = 0.0385;
     for side in [1.0f32, -1.0] {
-        let rail: Vec<Station> = [0.27, 0.36, 0.48]
-            .iter()
-            .map(|&t| {
-                let p = at(t, axis - 0.012);
-                ([p[0], p[1], side * 0.03], 0.0022, 0.0022)
-            })
-            .collect();
+        let rail = curve(
+            &[
+                (p(0.245, 0.03, side * 0.012), wire, wire),
+                (p(0.25, axis - 0.022, side * 0.03), wire, wire),
+                (p(0.28, axis, side * r), wire, wire),
+                (p(0.37, axis + 0.004, side * r), wire, wire),
+                (p(0.44, axis, side * r), wire, wire),
+                (p(0.47, axis - 0.026, side * 0.026), wire, wire),
+                (p(0.465, 0.03, side * 0.012), wire, wire),
+            ],
+            2,
+        );
         b.tube(&rail, Shape::Round, out, RIGHT, 5, CARBON, (true, true));
+    }
+    // The hoop over the bottle's shoulder, and the cup under its base.
+    let arc = |t: f32, r: f32, from: f32, to: f32| -> Vec<Station> {
+        (0..=8)
+            .map(|i| {
+                let a = from + (to - from) * i as f32 / 8.0;
+                (p(t, axis + r * a.sin(), r * a.cos()), wire, wire)
+            })
+            .collect()
+    };
+    b.tube(
+        &arc(0.44, r, 0.0, PI),
+        Shape::Round,
+        out,
+        RIGHT,
+        5,
+        CARBON,
+        (true, true),
+    );
+    b.tube(
+        &arc(0.24, 0.026, -0.3, PI + 0.3),
+        Shape::Round,
+        out,
+        RIGHT,
+        5,
+        CARBON,
+        (true, true),
+    );
+    // The bolt bosses on the down tube.
+    for t in [0.255, 0.455] {
+        b.tube(
+            &[(at(t, 0.026), 0.007, 0.007), (at(t, 0.036), 0.006, 0.006)],
+            Shape::Round,
+            out,
+            RIGHT,
+            8,
+            STEEL,
+            (false, true),
+        );
     }
 }
 
