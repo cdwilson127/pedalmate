@@ -215,7 +215,16 @@ impl Builder {
                     }
                     let w = norm(w);
                     let mut d = cross(w, t);
-                    if dot(d, lead) < 0.0 {
+                    // Towards `lead`; where the section is side-on to it,
+                    // decided by a direction that turns with the bike, so
+                    // it comes out the same wherever the bike is built.
+                    let towards = dot(d, lead);
+                    let towards = if towards.abs() > 1e-3 {
+                        towards
+                    } else {
+                        dot(d, cross(side, lead))
+                    };
+                    if towards < 0.0 {
                         d = scale(d, -1.0);
                     }
                     (w, d)
@@ -363,24 +372,140 @@ const RIGHT: V3 = [0.0, 0.0, 1.0];
 /// The aero bike for the pose `j`, its frame painted `paint`. `far` makes
 /// a lighter one for riders further off: fewer sides, and no spokes,
 /// chain or small parts.
+///
+/// It is built here from scratch; `Pieces` builds it once and only turns
+/// and places it each frame, which is what the app does.
 pub fn aero_bike(p: &RiderPose, j: &Joints, paint: V3, far: bool) -> Mesh {
     let mut b = Builder {
         m: Mesh::default(),
         f: j.bike,
         far,
     };
-    wheels(&mut b, p.wheel);
-    frame(&mut b, paint);
-    seat(&mut b);
-    cockpit(&mut b);
-    drivetrain(&mut b, p, j);
-    bottle(&mut b, p.jersey);
+    still(&mut b, paint);
+    for x in [REAR_X, FRONT_X] {
+        wheel(&mut b, x, p.wheel);
+    }
+    cranks(&mut b, p.crank);
+    pedals(&mut b, p.crank, j);
+    bottle_cap(&mut b, p.jersey);
     b.m.mat = MAT_MATT;
     b.m
 }
 
-fn wheels(b: &mut Builder, wheel: f32) {
-    for x in [REAR_X, FRONT_X] {
+/// Everything that does not move as the bike is ridden.
+fn still(b: &mut Builder, paint: V3) {
+    frame(b, paint);
+    seat(b);
+    cockpit(b);
+    drivetrain(b);
+    bottle(b);
+}
+
+/// The aero bike built once in its own frame (`x` forward, `y` up, `z`
+/// right, the ground under the bottom bracket at the origin): what stays
+/// still, each wheel about its hub and the cranks about the bottom
+/// bracket, all at angle 0. Each frame `place` turns the wheels and cranks
+/// to their angles and carries it all to where the bike is: much quicker
+/// than building it (about 0.7 ms).
+pub struct Pieces {
+    still: Mesh,
+    wheels: [Mesh; 2],
+    cranks: Mesh,
+    cap: Mesh,
+    far: bool,
+}
+
+impl Pieces {
+    /// The bike with its frame painted `paint`; `far` for the lighter one
+    /// riders further off ride.
+    pub fn new(paint: V3, far: bool) -> Pieces {
+        let mut b = Builder {
+            m: Mesh::default(),
+            f: Frame {
+                pos: [0.0; 3],
+                fwd: FWD,
+                up: UP,
+                right: RIGHT,
+            },
+            far,
+        };
+        let take = |b: &mut Builder| {
+            b.m.mat = MAT_MATT;
+            std::mem::take(&mut b.m)
+        };
+        still(&mut b, paint);
+        let still = take(&mut b);
+        wheel(&mut b, REAR_X, 0.0);
+        let rear = take(&mut b);
+        wheel(&mut b, FRONT_X, 0.0);
+        let front = take(&mut b);
+        cranks(&mut b, 0.0);
+        let cranks = take(&mut b);
+        bottle_cap(&mut b, [1.0; 3]);
+        let cap = take(&mut b);
+        Pieces {
+            still,
+            wheels: [rear, front],
+            cranks,
+            cap,
+            far,
+        }
+    }
+
+    /// The bike for the pose `j` (its wheels and cranks turned to `p`'s,
+    /// the bottle's cap in the jersey's colour), its vertices added to
+    /// `out`.
+    pub fn place(&self, p: &RiderPose, j: &Joints, out: &mut Vec<f32>) {
+        let f = &j.bike;
+        put(&self.still, f, None, None, out);
+        for (m, x) in self.wheels.iter().zip([REAR_X, FRONT_X]) {
+            put(m, f, Some(([x, HUB_Y], p.wheel)), None, out);
+        }
+        put(&self.cranks, f, Some((BB, p.crank)), None, out);
+        let mut b = Builder {
+            m: Mesh::default(),
+            f: *f,
+            far: self.far,
+        };
+        pedals(&mut b, p.crank, j);
+        out.extend_from_slice(&b.m.v);
+        put(&self.cap, f, None, Some(p.jersey), out);
+    }
+}
+
+/// Add `m`'s vertices to `out`, turned `spin` about an axle at `c` (across
+/// the bike, the way its wheels and cranks turn) and carried into the
+/// frame `f`; recoloured `col` if given.
+fn put(m: &Mesh, f: &Frame, turn: Option<([f32; 2], f32)>, col: Option<V3>, out: &mut Vec<f32>) {
+    let (c, (sin, cos)) = match turn {
+        Some((c, a)) => (c, a.sin_cos()),
+        None => ([0.0; 2], (0.0, 1.0)),
+    };
+    let (o, a, u, r) = (f.pos, f.fwd, f.up, f.right);
+    out.reserve(m.v.len());
+    for v in m.v.as_chunks::<10>().0 {
+        let mut d = [0.0f32; 10];
+        // Turning by `a` takes a point at angle `t` from the top (growing
+        // forward) to `t + a`.
+        let (x, y) = (v[0] - c[0], v[1] - c[1]);
+        let (px, py, pz) = (x * cos + y * sin + c[0], y * cos - x * sin + c[1], v[2]);
+        let (nx, ny, nz) = (v[3] * cos + v[4] * sin, v[4] * cos - v[3] * sin, v[5]);
+        for k in 0..3 {
+            d[k] = o[k] + a[k] * px + u[k] * py + r[k] * pz;
+            d[3 + k] = a[k] * nx + u[k] * ny + r[k] * nz;
+        }
+        match col {
+            Some(k) => d[6..9].copy_from_slice(&k),
+            None => d[6..9].copy_from_slice(&v[6..9]),
+        }
+        d[9] = v[9];
+        out.extend_from_slice(&d);
+    }
+}
+
+/// A wheel at `x` along the bike, turned `wheel` radians.
+fn wheel(b: &mut Builder, x: f32, wheel: f32) {
+    {
         let hub = [x, HUB_Y, 0.0];
         // A 28 mm tyre.
         b.m.mat = MAT_MATT;
@@ -390,7 +515,7 @@ fn wheels(b: &mut Builder, wheel: f32) {
                 (TYRE.0 + TYRE.1 * a.cos(), TYRE.1 * a.sin())
             })
             .collect();
-        b.lathe(hub, &tyre, 56, (0.0, TAU), 0.0, RUBBER, true);
+        b.lathe(hub, &tyre, 56, (0.0, TAU), wheel, RUBBER, true);
         // A 50 mm deep carbon rim: wide at the tyre, rounded at the spokes.
         b.m.mat = MAT_GLOSS;
         let half = [
@@ -411,7 +536,7 @@ fn wheels(b: &mut Builder, wheel: f32) {
                 (0.3135, -0.0122),
             ];
         }
-        b.lathe(hub, &rim, 40, (0.0, TAU), 0.0, CARBON, true);
+        b.lathe(hub, &rim, 40, (0.0, TAU), wheel, CARBON, true);
         // Its graphics: two grey bands on each side, turning with it.
         if !b.far {
             b.m.mat = MAT_MATT;
@@ -436,15 +561,23 @@ fn wheels(b: &mut Builder, wheel: f32) {
             (0.006, 0.07),
             (0.006, -0.07),
         ];
-        b.lathe(hub, &hub_profile, 14, (0.0, TAU), 0.0, CARBON, false);
+        b.lathe(hub, &hub_profile, 14, (0.0, TAU), wheel, CARBON, false);
         // Far off, the spokes, the hub's flanges and the brake's rotor are
         // too small to see.
         if b.far {
-            continue;
+            return;
         }
         for z in [-0.032f32, 0.032] {
             let flange = [(0.024, z - 0.002), (0.024, z + 0.002), (0.012, z)];
-            b.lathe([x, HUB_Y, 0.0], &flange, 12, (0.0, TAU), 0.0, CARBON, false);
+            b.lathe(
+                [x, HUB_Y, 0.0],
+                &flange,
+                12,
+                (0.0, TAU),
+                wheel,
+                CARBON,
+                false,
+            );
         }
         // Bladed spokes, two-cross laced in pairs.
         {
@@ -469,7 +602,7 @@ fn wheels(b: &mut Builder, wheel: f32) {
         // A disc brake's rotor on the left, and its carrier.
         let rz = if x == REAR_X { -0.052 } else { -0.048 };
         b.m.mat = MAT_GLOSS;
-        b.ring([x, HUB_Y, rz], 0.08, 0.064, 0.0009, 28, 0.0, SILVER);
+        b.ring([x, HUB_Y, rz], 0.08, 0.064, 0.0009, 28, wheel, SILVER);
         b.ring(
             [x, HUB_Y, rz],
             0.064,
@@ -965,8 +1098,11 @@ fn top_tangent(a: [f32; 2], ra: f32, c: [f32; 2], rc: f32) -> ([f32; 2], [f32; 2
     )
 }
 
-fn drivetrain(b: &mut Builder, p: &RiderPose, j: &Joints) {
-    let rear = [REAR_X, HUB_Y];
+/// The chainrings' radii, and how far out the big one is.
+const RINGS: (f32, f32, f32) = (0.106, 0.077, 0.052);
+
+/// The drivetrain's parts that do not turn with the pedals.
+fn drivetrain(b: &mut Builder) {
     // The axle through the bottom bracket.
     b.m.mat = MAT_GLOSS;
     b.tube(
@@ -981,9 +1117,8 @@ fn drivetrain(b: &mut Builder, p: &RiderPose, j: &Joints) {
         STEEL,
         (false, false),
     );
-    // Chainrings, 52 and 36, on a four-armed spider that turns with the
-    // cranks.
-    let (big, small, ring_z) = (0.106, 0.077, 0.052);
+    // Chainrings, 52 and 36 (their spider turns with the cranks).
+    let (big, small, ring_z) = RINGS;
     b.ring(
         [BB[0], BB[1], ring_z],
         big,
@@ -1032,8 +1167,17 @@ fn drivetrain(b: &mut Builder, p: &RiderPose, j: &Joints) {
             (true, true),
         );
     }
+    drivetrain_rest(b);
+}
+
+/// The cranks, turned `crank` radians (the right one's angle from the
+/// top): the four-armed spider holding the chainrings, both arms, and the
+/// pedals' axles.
+fn cranks(b: &mut Builder, crank: f32) {
+    let ring_z = RINGS.2;
+    b.m.mat = MAT_GLOSS;
     for k in 0..4 {
-        let a = p.crank + PI * 0.25 + k as f32 * PI * 0.5;
+        let a = crank + PI * 0.25 + k as f32 * PI * 0.5;
         let (s, c) = a.sin_cos();
         b.tube(
             &[
@@ -1056,9 +1200,8 @@ fn drivetrain(b: &mut Builder, p: &RiderPose, j: &Joints) {
             (false, true),
         );
     }
-    // Crank arms and pedals.
-    for (k, side) in [1.0f32, -1.0].into_iter().enumerate() {
-        let th = p.crank + if side > 0.0 { 0.0 } else { PI };
+    for side in [1.0f32, -1.0] {
+        let th = crank + if side > 0.0 { 0.0 } else { PI };
         let (s, c) = th.sin_cos();
         let arm_z = side * 0.068;
         let end = [BB[0] + CRANK * s, BB[1] + CRANK * c];
@@ -1086,13 +1229,23 @@ fn drivetrain(b: &mut Builder, p: &RiderPose, j: &Joints) {
                 ([end[0], end[1], side * PEDAL_Z], 0.005, 0.005),
             ],
             Shape::Round,
-            UP,
+            [c, -s, 0.0],
             RIGHT,
             6,
             STEEL,
             (false, false),
         );
-        // The pedal's body tilts with the shoe clipped into it.
+    }
+}
+
+/// The pedals' bodies, under the feet: each tilts with the shoe clipped
+/// into it.
+fn pedals(b: &mut Builder, crank: f32, j: &Joints) {
+    b.m.mat = MAT_GLOSS;
+    for (k, side) in [1.0f32, -1.0].into_iter().enumerate() {
+        let th = crank + if side > 0.0 { 0.0 } else { PI };
+        let (s, c) = th.sin_cos();
+        let end = [BB[0] + CRANK * s, BB[1] + CRANK * c];
         let spindle = b.at([end[0], end[1], side * PEDAL_Z]);
         let (fwd, up) = (j.foot_fwd[k], j.foot_up[k]);
         let pedal = |x: f32, y: f32| add(spindle, add(scale(fwd, x), scale(up, y)));
@@ -1120,6 +1273,12 @@ fn drivetrain(b: &mut Builder, p: &RiderPose, j: &Joints) {
         );
         b.f = saved;
     }
+}
+
+/// The cassette, brakes, derailleurs and chain.
+fn drivetrain_rest(b: &mut Builder) {
+    let rear = [REAR_X, HUB_Y];
+    let (big, _, ring_z) = RINGS;
     b.m.mat = MAT_GLOSS;
     // A 12-speed cassette, 11 to 34, stepped in one piece.
     let mut cass: Vec<(f32, f32)> = Vec::new();
@@ -1209,7 +1368,7 @@ fn drivetrain(b: &mut Builder, p: &RiderPose, j: &Joints) {
             0.004,
             0.003,
             14,
-            p.wheel,
+            0.0,
             [0.06, 0.06, 0.065],
         );
     }
@@ -1258,21 +1417,26 @@ fn drivetrain(b: &mut Builder, p: &RiderPose, j: &Joints) {
     );
 }
 
-fn bottle(b: &mut Builder, cap: V3) {
-    // On the down tube, in a black cage.
+/// The bottle's outline from its base to its cap: (how far up the down
+/// tube, radius).
+type Outline = [(f32, f32); 7];
+
+/// Where the bottle sits on the down tube: a point `t` of the way up the
+/// tube and `off` out from it, the direction out of the tube, and the
+/// bottle's outline.
+fn bottle_frame() -> (impl Fn(f32, f32) -> V3, V3, Outline) {
     let bb = [BB[0], BB[1]];
     let top = steer(0.69);
     let along = norm([top[0] - bb[0], top[1] - bb[1], 0.0]);
     let out = [-along[1], along[0], 0.0];
     let length = len([top[0] - bb[0], top[1] - bb[1], 0.0]);
-    let at = |t: f32, off: f32| {
+    let at = move |t: f32, off: f32| {
         add(
             add([bb[0], bb[1], 0.0], scale(along, t * length)),
             scale(out, off),
         )
     };
-    let axis = 0.072;
-    let profile: [(f32, f32); 7] = [
+    let profile = [
         (0.24, 0.022),
         (0.26, 0.035),
         (0.45, 0.036),
@@ -1281,6 +1445,27 @@ fn bottle(b: &mut Builder, cap: V3) {
         (0.575, 0.014),
         (0.6, 0.012),
     ];
+    (at, out, profile)
+}
+
+/// The bottle's cap, in the jersey's colour.
+fn bottle_cap(b: &mut Builder, cap: V3) {
+    let (at, out, profile) = bottle_frame();
+    b.m.mat = MAT_MATT;
+    let lid: Vec<Station> = profile[4..]
+        .iter()
+        .map(|&(t, r)| (at(t, BOTTLE_AXIS), r, r))
+        .collect();
+    b.tube(&lid, Shape::Round, out, RIGHT, 10, cap, (false, true));
+}
+
+/// How far the bottle's middle is out from the down tube's.
+const BOTTLE_AXIS: f32 = 0.072;
+
+/// The bottle on the down tube (its cap is `bottle_cap`), in a black cage.
+fn bottle(b: &mut Builder) {
+    let (at, out, profile) = bottle_frame();
+    let axis = BOTTLE_AXIS;
     b.m.mat = MAT_MATT;
     let body: Vec<Station> = profile[..5]
         .iter()
@@ -1295,11 +1480,6 @@ fn bottle(b: &mut Builder, cap: V3) {
         [0.86, 0.86, 0.84],
         (true, false),
     );
-    let lid: Vec<Station> = profile[4..]
-        .iter()
-        .map(|&(t, r)| (at(t, axis), r, r))
-        .collect();
-    b.tube(&lid, Shape::Round, out, RIGHT, 10, cap, (false, true));
     if b.far {
         return;
     }
@@ -1442,6 +1622,87 @@ mod tests {
         }
     }
 
+    /// The bike built once and placed each frame (`Pieces`) is the bike
+    /// built from scratch, point for point, whatever the pose: the wheels
+    /// and cranks turned, standing and rocking, on a climb and in a bend,
+    /// near and far.
+    #[test]
+    fn the_placed_bike_is_the_bike_built_from_scratch() {
+        let paint = [0.7, 0.1, 0.05];
+        for far in [false, true] {
+            let pieces = Pieces::new(paint, far);
+            for (crank, wheel, stand, grade, lean) in [
+                (0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32),
+                (1.3, 4.1, 0.0, 6.0, 0.2),
+                (2.9, 0.7, 1.0, -4.0, -0.3),
+                (4.6, 5.9, 0.6, 10.0, 0.1),
+            ] {
+                let slope = (grade / 100.0).atan();
+                let fwd = [slope.cos(), slope.sin(), 0.0];
+                let flat_up = cross([0.0, 0.0, 1.0], fwd);
+                let (ls, lc) = lean.sin_cos();
+                let p = RiderPose {
+                    pos: [3.0, 1.0, -2.0],
+                    fwd,
+                    up: add(scale(flat_up, lc), scale([0.0, 0.0, 1.0], ls)),
+                    right: sub(scale([0.0, 0.0, 1.0], lc), scale(flat_up, ls)),
+                    crank,
+                    wheel,
+                    jersey: [0.2, 0.5, 0.9],
+                    stand,
+                    tuck: 0.0,
+                    effort: 1.2,
+                    time: 0.0,
+                };
+                let j = joints(&p);
+                let built = aero_bike(&p, &j, paint, far).v;
+                let mut placed = Vec::new();
+                pieces.place(&p, &j, &mut placed);
+                assert_eq!(built.len(), placed.len(), "far {far}, crank {crank}");
+                let worst = built
+                    .iter()
+                    .zip(&placed)
+                    .map(|(a, b)| (a - b).abs())
+                    .fold(0.0f32, f32::max);
+                assert!(worst < 1e-3, "far {far}, crank {crank}: off by {worst}");
+            }
+        }
+    }
+
+    /// How long building the bike takes, against placing its pieces (about
+    /// 1 ms against 0.3 here: placing is bound by copying the 41,000
+    /// vertices, so step 2 draws the pieces on the graphics card with a
+    /// placement each instead). Timings on shared machines vary, so run by
+    /// hand: `cargo test --release placing_the_bike -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn placing_the_bike_is_quick() {
+        let p = pose(1.0, 0.0);
+        let j = joints(&p);
+        let pieces = Pieces::new([0.85, 0.86, 0.88], false);
+        let time = |f: &mut dyn FnMut()| {
+            let t = std::time::Instant::now();
+            for _ in 0..50 {
+                f();
+            }
+            t.elapsed().as_secs_f64() / 50.0
+        };
+        let mut out = Vec::new();
+        let place = time(&mut || {
+            out.clear();
+            pieces.place(&p, &j, &mut out);
+        });
+        let build = time(&mut || {
+            std::hint::black_box(aero_bike(&p, &j, [0.85, 0.86, 0.88], false));
+        });
+        println!(
+            "building {:.3} ms, placing {:.3} ms",
+            build * 1000.0,
+            place * 1000.0
+        );
+        assert!(place < build / 2.0, "placing {place} s, building {build} s");
+    }
+
     /// The hands hold the bar wherever they are: on the hoods riding on
     /// the flat, on the tops climbing seated at an easy effort, in the drops
     /// tucked for a descent or sprinting out of the saddle.
@@ -1525,8 +1786,11 @@ mod tests {
         frame(&mut b, [0.8; 3]);
         seat(&mut b);
         cockpit(&mut b);
-        drivetrain(&mut b, &p, &j);
-        bottle(&mut b, [0.8; 3]);
+        drivetrain(&mut b);
+        cranks(&mut b, p.crank);
+        pedals(&mut b, p.crank, &j);
+        bottle(&mut b);
+        bottle_cap(&mut b, [0.8; 3]);
         let (gap, at) = verts(&b.m)
             .iter()
             .map(|&(q, _)| (outside_tyres(q), q))
