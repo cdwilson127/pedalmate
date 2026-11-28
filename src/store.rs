@@ -19,6 +19,10 @@ pub struct Settings {
     pub difficulty: f32,
     pub auto_pause: bool,
     pub jersey: [u8; 3],
+    /// Ride the aero bike (true) or the classic one.
+    pub aero_bike: bool,
+    /// The aero bike's frame colour.
+    pub bike_colour: [u8; 3],
     pub cda: f32,
     pub crr: f32,
     pub route_id: String,
@@ -112,6 +116,8 @@ impl Default for Settings {
             difficulty: 0.5,
             auto_pause: true,
             jersey: [230, 90, 40],
+            aero_bike: true,
+            bike_colour: [236, 237, 240],
             cda: 0.32,
             crr: 0.004,
             route_id: "valley-loop".into(),

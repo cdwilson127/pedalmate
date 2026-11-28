@@ -297,6 +297,19 @@ impl App {
             changed |= row(ui, "Jersey colour", "Your rider in the 3D world.", |ui| {
                 ui.color_edit_button_srgb(&mut s.jersey).changed()
             });
+            changed |= row(ui, "Bike", "The bike you ride in the 3D world.", |ui| {
+                ui.horizontal(|ui| {
+                    let mut c = ui.radio_value(&mut s.aero_bike, true, "Aero").changed();
+                    c |= ui.radio_value(&mut s.aero_bike, false, "Classic").changed();
+                    c
+                })
+                .inner
+            });
+            if s.aero_bike {
+                changed |= row(ui, "Frame colour", "Your aero bike's paint.", |ui| {
+                    ui.color_edit_button_srgb(&mut s.bike_colour).changed()
+                });
+            }
         });
         if mass_changed {
             self.dev.send(Cmd::SetMass(s.rider_kg + s.bike_kg));

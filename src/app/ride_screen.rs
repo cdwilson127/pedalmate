@@ -520,6 +520,11 @@ impl App {
             },
             camera: self.store.settings.camera,
             dt,
+            bike: self
+                .store
+                .settings
+                .aero_bike
+                .then_some(self.store.settings.bike_colour),
         };
         let plan = self.hud_plan(view);
         let gpu = self.store.settings.gpu_3d && self.gpu_capable && self.gpu.error().is_none();

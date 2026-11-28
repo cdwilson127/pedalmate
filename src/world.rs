@@ -437,6 +437,8 @@ pub struct Scene<'a> {
     pub sky: Sky,
     pub camera: Camera,
     pub dt: f64,
+    /// The bike: the aero bike in this frame colour, or the classic bike.
+    pub bike: Option<[u8; 3]>,
 }
 
 /// Your lane, and the one a companion rides in (to your left).

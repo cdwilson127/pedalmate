@@ -7,8 +7,7 @@
 //! Falls back to the software view in `world.rs` if anything goes wrong
 //! (see [`GpuWorld::error`]).
 
-// The aero road bike: in the Model Lab first, not yet ridden in the app.
-#[allow(dead_code)]
+// The aero road bike.
 mod aero_bike;
 mod body;
 mod buildings;
@@ -441,6 +440,9 @@ pub struct GpuWorld {
     water_side: f64,
     /// Each rider's standing and tucking, easing between poses.
     stances: Vec<Stance>,
+    /// The aero bike's pieces, built once for its frame colour: the full
+    /// bike (yours) and the lighter one (other riders').
+    aero: Option<([u8; 3], [aero_bike::Pieces; 2])>,
     /// The body's bones at rest, inverted.
     rest_inverse: [M4; body::BONES],
     /// Milliseconds the last frame took to prepare (for `--bench`).
@@ -463,6 +465,7 @@ impl Default for GpuWorld {
             time: 0.0,
             water_side: 1.0,
             stances: Vec::new(),
+            aero: None,
             rest_inverse: {
                 start_sculpting();
                 body::rest_inverse()
@@ -946,7 +949,24 @@ impl GpuWorld {
                 time: (self.time % 3600.0) as f32,
             };
             let joints = mesh::joints(&pose);
-            rider.extend(mesh::bike(&pose, &joints).v);
+            match scene.bike {
+                Some(colour) => {
+                    if self.aero.as_ref().is_none_or(|a| a.0 != colour) {
+                        let paint = srgb(colour[0], colour[1], colour[2]);
+                        self.aero = Some((
+                            colour,
+                            [
+                                aero_bike::Pieces::new(paint, false),
+                                aero_bike::Pieces::new(paint, true),
+                            ],
+                        ));
+                    }
+                    if let Some((_, pieces)) = &self.aero {
+                        pieces[usize::from(i > 0)].place(&pose, &joints, &mut rider);
+                    }
+                }
+                None => rider.extend(mesh::bike(&pose, &joints).v),
+            }
             skins.push((body::skinning(&self.rest_inverse, &joints), pose.jersey));
             rider_shadow.extend_from_slice(&[pos[0], pos[1] + 0.02, pos[2], 0.9]);
             if i == 0 {

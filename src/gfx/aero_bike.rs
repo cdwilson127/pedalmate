@@ -375,6 +375,8 @@ const RIGHT: V3 = [0.0, 0.0, 1.0];
 ///
 /// It is built here from scratch; `Pieces` builds it once and only turns
 /// and places it each frame, which is what the app does.
+// The app places `Pieces`; the tests and the Model Lab build it whole.
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn aero_bike(p: &RiderPose, j: &Joints, paint: V3, far: bool) -> Mesh {
     let mut b = Builder {
         m: Mesh::default(),
