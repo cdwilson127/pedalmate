@@ -1498,6 +1498,9 @@ pub const HAND_REACH: f32 = 0.058;
 /// The furthest the bar comes from a shoulder, as a share of the whole
 /// arm (shoulder to the bar in the fist): the elbows always keep a bend.
 const REACH_MOST: f32 = 0.94;
+/// How far the shoulders go with the bike as it rocks under a standing
+/// rider (the share of the bike's own movement at their height).
+const SHOULDERS_ROCK: f32 = 0.12;
 /// How far the bar runs diagonally across the palm (radians off square to
 /// the hand): from the base of the index finger to the heel of the hand,
 /// as in any firm grip.
@@ -1514,8 +1517,10 @@ pub fn joints(p: &RiderPose) -> Joints {
         up: p.up,
         right: p.right,
     };
-    // Out of the saddle, riders rock the bike away from the pedal they push.
-    let bike = body.rolled(-0.13 * stand * p.crank.sin());
+    // Out of the saddle, riders rock the bike away from the pedal they push:
+    // about 4 degrees each way climbing steadily, 7 sprinting.
+    let rock = (0.07 + 0.06 * smoothstep(1.0, 1.6, p.effort)) * stand;
+    let bike = body.rolled(-rock * p.crank.sin());
 
     // Feet on the pedals. Ankling as measured on riders: the heel is
     // lowest through the downstroke (about 105 degrees) and the toes point
@@ -1541,7 +1546,7 @@ pub fn joints(p: &RiderPose) -> Joints {
     // dips a little.
     let push = p.crank.sin();
     let hc = pose3([-0.19, 1.02], [-0.02, 1.06], [-0.19, 1.01], stand, tuck);
-    let hips = body.at(hc[0], hc[1], (0.006 + 0.03 * stand) * push);
+    let hips = body.at(hc[0], hc[1], (0.006 + 0.012 * stand) * push);
     let dip = 0.01 * p.crank.cos();
     let mut hip = [[0.0; 3]; 2];
     let mut knee = [[0.0; 3]; 2];
@@ -1596,15 +1601,13 @@ pub fn joints(p: &RiderPose) -> Joints {
     // low over the drops.
     let sc = pose3([0.2, 1.36], [0.33, 1.44], [0.29, 1.2], stand, tuck);
     let sc = [sc[0] + 0.03 * sprint, sc[1] - 0.15 * sprint];
+    let steady = body.at(sc[0], sc[1], 0.0);
     let mut shoulders = body.at(sc[0], sc[1], -0.008 * push);
-    // Out of the saddle the upper body goes some of the way with the bike
-    // as it rocks.
+    // Out of the saddle the upper body goes a little way with the bike as
+    // it rocks; the rider stays over the bike.
     shoulders = add(
         shoulders,
-        scale(
-            sub(bike.at(sc[0], sc[1], 0.0), body.at(sc[0], sc[1], 0.0)),
-            0.4,
-        ),
+        scale(sub(bike.at(sc[0], sc[1], 0.0), steady), SHOULDERS_ROCK),
     );
     // Each shoulder sits beside the middle of them, and the arms reach
     // from there to the bar with their elbows bent. As the bike rocks
@@ -1613,7 +1616,6 @@ pub fn joints(p: &RiderPose) -> Joints {
     // towards it, as a rider's do, rather than the arms stretching.
     let shoulder_at = |c: V3, side: f32| add(c, body.dir(0.01, -0.028, side * 0.168));
     let reach_most = REACH_MOST * (UPPER_ARM + FOREARM + HAND_REACH);
-    let lean_from = shoulders;
     for _ in 0..6 {
         let mut pull = [0.0f32; 3];
         for (k, side) in [1.0f32, -1.0].into_iter().enumerate() {
@@ -1628,7 +1630,8 @@ pub fn joints(p: &RiderPose) -> Joints {
         }
         shoulders = add(shoulders, pull);
     }
-    let lean = sub(shoulders, lean_from);
+    // The head goes where the shoulders go, a little steadier.
+    let lean = scale(sub(shoulders, steady), 0.85);
     let pelvis = add(hips, body.dir(-0.02, 0.0, 0.0));
     let back_dir = norm(sub(shoulders, pelvis));
     let arch = norm(cross(body.right, back_dir));
@@ -2069,6 +2072,40 @@ mod tests {
         assert!((extent(2) - 0.3).abs() < 0.01);
         assert!((extent(1) - 0.1).abs() < 0.01);
         assert!((extent(0) - 0.05).abs() < 0.01);
+    }
+
+    /// Out of the saddle the bike rocks under the rider, but the body stays
+    /// over it: the shoulders sway a few centimetres, and the head goes
+    /// with them (a little steadier), not staying still above them.
+    #[test]
+    fn a_standing_rider_sways_as_one() {
+        for effort in [1.0f32, 1.8] {
+            let (mut shoulders, mut head) = ([f32::MAX, f32::MIN], [f32::MAX, f32::MIN]);
+            for i in 0..64 {
+                let mut p = pose(i as f32 / 64.0 * std::f32::consts::TAU, 1.0, 0.0);
+                p.fwd = [1.0, 0.0, 0.0];
+                p.right = [0.0, 0.0, 1.0];
+                p.up = [0.0, 1.0, 0.0];
+                p.effort = effort;
+                let j = joints(&p);
+                for (r, v) in [(&mut shoulders, j.shoulders[2]), (&mut head, j.head[2])] {
+                    r[0] = r[0].min(v);
+                    r[1] = r[1].max(v);
+                }
+            }
+            let (s, h) = (shoulders[1] - shoulders[0], head[1] - head[0]);
+            assert!(
+                s < 0.075,
+                "effort {effort}: the shoulders sway {:.0} mm",
+                s * 1000.0
+            );
+            assert!(
+                h > 0.6 * s && h <= s,
+                "effort {effort}: the head sways {:.0} mm with the shoulders' {:.0}",
+                h * 1000.0,
+                s * 1000.0
+            );
+        }
     }
 
     /// The arms reach the bar without stretching, through the whole pedal

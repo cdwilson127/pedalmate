@@ -941,9 +941,11 @@ pub fn sculpt(j: &Joints) -> Sculpt {
             solid(Paint::Glove),
             HAND[k],
         ));
-        // Four fingers closed round the bar: over its far side, under it
-        // and back up the near side; gloved to the first joint, bare
-        // beyond (fingerless gloves). Index finger first.
+        // Four fingers over the bar: over its far side and hanging down in
+        // front of it, curling in a little at the tips, as fingers drape
+        // over a hood and the brake lever behind them (and hook round a
+        // bar); gloved to the first joint, bare beyond (fingerless gloves).
+        // Index finger first.
         // Each finger about 16 mm thick and the next 19 mm along, so they
         // read as four (the little finger thinner and shorter).
         for (i, (a, long)) in [
@@ -958,9 +960,9 @@ pub fn sculpt(j: &Joints) -> Sculpt {
             let r = [0.0082, 0.0084, 0.008, 0.0071][i];
             let ring = bar + r;
             let knuckle = at(0.003, bar + 0.005, a);
-            let first = at(ring * 0.92, 0.004, a * 1.02);
-            let second = at(0.004, -ring * long, a * 1.03);
-            let tip = at(-ring * 0.75 * long, -ring * 0.62 * long, a * 1.03);
+            let first = at(ring * 0.95, 0.002, a * 1.02);
+            let second = at(ring * 1.05, -0.024 * long, a * 1.03);
+            let tip = at(ring * 0.75, -0.044 * long, a * 1.03);
             for (p, q, ra, rb, paint) in [
                 (knuckle, first, r, r * 0.95, Paint::Glove),
                 (first, second, r * 0.95, r * 0.88, Paint::Skin),

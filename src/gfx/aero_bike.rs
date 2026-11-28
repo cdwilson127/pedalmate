@@ -36,6 +36,16 @@ fn steer(y: f32) -> [f32; 2] {
     [FRONT_X - 0.047 - (y - HUB_Y) * 0.306, y]
 }
 
+/// The right brake lever's blade: from under the fingers draped over the
+/// hood (its pivot hidden in the hood under the hand), curving down in
+/// front of the drop (points, and their half depth and width).
+pub const LEVER: [Station; 4] = [
+    ([0.634, 0.826, 0.2], 0.0075, 0.0065),
+    ([0.643, 0.808, 0.202], 0.007, 0.006),
+    ([0.645, 0.786, 0.205], 0.0065, 0.0055),
+    ([0.634, 0.762, 0.207], 0.006, 0.005),
+];
+
 /// Where the fork's crown is, up the steering axis: high enough to clear
 /// the front tyre.
 const CROWN_Y: f32 = 0.685;
@@ -820,16 +830,12 @@ fn cockpit(b: &mut Builder) {
         );
         // The brake lever, curving down in front of the drops.
         b.m.mat = MAT_GLOSS;
+        let lever: Vec<Station> = LEVER
+            .iter()
+            .map(|&(p, d, w)| ([p[0], p[1], side * p[2]], d, w))
+            .collect();
         b.tube(
-            &curve(
-                &[
-                    ([0.624, 0.888, z(0.2)], 0.008, 0.007),
-                    ([0.645, 0.86, z(0.202)], 0.0075, 0.006),
-                    ([0.647, 0.802, z(0.205)], 0.0065, 0.0055),
-                    ([0.634, 0.764, z(0.207)], 0.006, 0.005),
-                ],
-                2,
-            ),
+            &curve(&lever, 2),
             Shape::Aero,
             FWD,
             RIGHT,
@@ -1413,6 +1419,36 @@ mod tests {
                 assert!(near < 0.025, "{what}: the bar is {near} m from the grip");
             }
         }
+    }
+
+    /// The hands on the hoods hold the brake levers without going through
+    /// them: every point along each lever is outside the hand.
+    #[test]
+    fn the_hands_do_not_go_through_the_brake_levers() {
+        use super::super::body::sculpt;
+        let p = pose(1.0, 0.0);
+        let j = joints(&p);
+        let body = sculpt(&j);
+        let mut worst = (f32::MAX, [0.0; 3]);
+        for side in [1.0f32, -1.0] {
+            let lever: Vec<Station> = LEVER
+                .iter()
+                .map(|&(q, d, w)| ([q[0], q[1], side * q[2]], d, w))
+                .collect();
+            for (q, d, w) in curve(&lever, 6) {
+                let at = j.bike.at(q[0], q[1], q[2]);
+                let gap = body.dist(at) - d.max(w);
+                if gap < worst.0 {
+                    worst = (gap, q);
+                }
+            }
+        }
+        assert!(
+            worst.0 > 0.0,
+            "a hand is {:.1} mm into a brake lever at {:?}",
+            -worst.0 * 1000.0,
+            worst.1
+        );
     }
 
     /// How far `q` is outside the tyres (less than 0 inside one): each tyre
