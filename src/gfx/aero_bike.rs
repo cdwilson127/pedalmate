@@ -48,7 +48,7 @@ pub const LEVER: [Station; 4] = [
 
 /// Where the fork's crown is, up the steering axis: high enough to clear
 /// the front tyre.
-const CROWN_Y: f32 = 0.685;
+const CROWN_Y: f32 = 0.705;
 
 /// The tyres: the radius of the middle of their cross-section, and its
 /// radius (a 28 mm tyre).
@@ -495,8 +495,8 @@ fn frame(b: &mut Builder, paint: V3) {
             &[
                 (at(CROWN_Y, 0.0), 0.034, 0.036),
                 (at(CROWN_Y + 0.014, 0.0), 0.035, 0.034),
-                (at(0.73, 0.0), 0.034, 0.027),
-                (at(0.78, 0.0), 0.031, 0.021),
+                (at(0.75, 0.0), 0.033, 0.025),
+                (at(0.795, 0.0), 0.03, 0.02),
                 (at(0.848, 0.0), 0.028, 0.018),
             ],
             3,
@@ -512,9 +512,9 @@ fn frame(b: &mut Builder, paint: V3) {
     let bb = [BB[0], BB[1], 0.0];
     b.tube(
         &[
-            (at(0.75, 0.0), 0.032, 0.022),
-            (at(0.69, 0.0), 0.034, 0.023),
-            ([0.21, 0.505, 0.0], 0.033, 0.024),
+            (at(0.785, 0.0), 0.032, 0.022),
+            (at(0.735, 0.0), 0.033, 0.023),
+            ([0.2, 0.505, 0.0], 0.033, 0.024),
             ([0.04, 0.335, 0.0], 0.036, 0.028),
             ([BB[0] + 0.006, BB[1] + 0.006, 0.0], 0.038, 0.032),
         ],
@@ -636,13 +636,13 @@ fn frame(b: &mut Builder, paint: V3) {
         b.tube(
             &curve(
                 &[
-                    ([root[0], root[1], side * 0.02], 0.027, 0.012),
+                    ([root[0], root[1], side * 0.022], 0.027, 0.012),
                     (
-                        [root[0] + 0.006, root[1] - 0.03, side * 0.036],
+                        [root[0] + 0.006, root[1] - 0.03, side * 0.042],
                         0.026,
-                        0.012,
+                        0.0115,
                     ),
-                    ([mid[0] + 0.024, 0.6, side * 0.048], 0.022, 0.011),
+                    ([mid[0] + 0.024, 0.6, side * 0.051], 0.022, 0.011),
                     ([FRONT_X - 0.036, 0.46, side * 0.053], 0.017, 0.0095),
                     ([FRONT_X, HUB_Y, side * 0.054], 0.011, 0.008),
                 ],
@@ -1481,7 +1481,7 @@ mod tests {
             .iter()
             .map(|&(q, _)| (outside_tyres(q), q))
             .fold((f32::MAX, [0.0; 3]), |a, c| if c.0 < a.0 { c } else { a });
-        assert!(gap > 0.003, "{:.1} mm from a tyre at {at:?}", gap * 1000.0);
+        assert!(gap > 0.02, "{:.1} mm from a tyre at {at:?}", gap * 1000.0);
     }
 
     /// Cheap for the graphics card. Building it is the cost: about 0.7 ms
