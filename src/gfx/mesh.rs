@@ -1466,11 +1466,13 @@ struct Grip {
     bar: V3,
 }
 
-/// On the brake hoods: the hood runs up and forward through the hand,
-/// index finger in front.
+/// On the brake hoods: the fingers curl over the front of the hood and
+/// round the top of the brake lever, which run across the hand; index
+/// finger on the inside by the thumb, the back of the hand up and turned
+/// out a little.
 const GRIP_HOODS: Grip = Grip {
-    at: [0.598, 0.876, 0.2],
-    bar: [-0.75, -0.66, 0.0],
+    at: [0.607, 0.884, 0.2],
+    bar: [-0.2, -0.32, 0.93],
 };
 /// On the tops, either side of the stem: the bar runs across the hand,
 /// index finger towards the stem.
@@ -1495,7 +1497,7 @@ const GRIP_DROPS: Grip = Grip {
 pub const HAND_REACH: f32 = 0.058;
 /// The furthest the bar comes from a shoulder, as a share of the whole
 /// arm (shoulder to the bar in the fist): the elbows always keep a bend.
-const REACH_MOST: f32 = 0.97;
+const REACH_MOST: f32 = 0.94;
 /// How far the bar runs diagonally across the palm (radians off square to
 /// the hand): from the base of the index finger to the heel of the hand,
 /// as in any firm grip.
@@ -1595,6 +1597,15 @@ pub fn joints(p: &RiderPose) -> Joints {
     let sc = pose3([0.2, 1.36], [0.33, 1.44], [0.29, 1.2], stand, tuck);
     let sc = [sc[0] + 0.03 * sprint, sc[1] - 0.15 * sprint];
     let mut shoulders = body.at(sc[0], sc[1], -0.008 * push);
+    // Out of the saddle the upper body goes some of the way with the bike
+    // as it rocks.
+    shoulders = add(
+        shoulders,
+        scale(
+            sub(bike.at(sc[0], sc[1], 0.0), body.at(sc[0], sc[1], 0.0)),
+            0.4,
+        ),
+    );
     // Each shoulder sits beside the middle of them, and the arms reach
     // from there to the bar with their elbows bent. As the bike rocks
     // under a standing rider (or the hands go to the drops) the bar can

@@ -913,13 +913,11 @@ pub fn sculpt(j: &Joints) -> Sculpt {
         let over = norm(sub(reach, scale(along, dot(reach, along))));
         let ax = [reach, back, side];
         // A point of the fist: `o` over the bar, `b` out of the back of the
-        // hand, `a` along the bar (mirrored for the left hand, so its index
-        // finger is at the same end).
+        // hand, `a` along the bar from the index finger towards the little
+        // finger (`along` runs that way on either hand: the left's is the
+        // right's mirrored).
         let at = |o: f32, b: f32, a: f32| {
-            add(
-                g,
-                add(add(scale(over, o), scale(back, b)), scale(along, a * s)),
-            )
+            add(g, add(add(scale(over, o), scale(back, b)), scale(along, a)))
         };
         // The radius of the bar it closes round (the hood's, or the bar's
         // with its tape), glove included.
