@@ -258,37 +258,66 @@ impl App {
         }
     }
 
-    /// Your rider and bike in the 3D world, from the side, in the colours
-    /// chosen here.
+    /// Your rider and bike on their own, in the colours chosen here: turn
+    /// them by dragging, or see them from the side, three-quarters or the
+    /// front.
     fn rider_preview(&mut self, ui: &mut egui::Ui) {
-        let (rect, _) =
-            ui.allocate_exact_size(Vec2::new(ui.available_width(), 300.0), Sense::hover());
-        let dt = ui.ctx().input(|i| i.unstable_dt as f64).clamp(0.0, 0.1);
-        let riders = self.scene_riders();
-        let scene = Self::scene_of(
-            &self.store.settings,
-            &self.routes[self.route_idx],
-            riders,
-            self.still,
-            dt,
-            crate::world::Camera::Portrait,
-        );
+        ui.horizontal(|ui| {
+            for (label, yaw) in [("Side", 0.0f32), ("¾", 0.7), ("Front", 1.5708)] {
+                let on = (self.preview_yaw - yaw).abs() < 0.01;
+                if ui.selectable_label(on, label).clicked() {
+                    self.preview_yaw = yaw;
+                }
+            }
+        });
+        let (rect, resp) =
+            ui.allocate_exact_size(Vec2::new(ui.available_width(), 340.0), Sense::drag());
+        if resp.dragged() {
+            self.preview_yaw =
+                (self.preview_yaw + resp.drag_delta().x * 0.01).rem_euclid(std::f32::consts::TAU);
+        }
         let painter = ui.painter_at(rect);
+        // A soft floor for them to stand on.
+        painter.add(egui::epaint::EllipseShape::filled(
+            Pos2::new(rect.center().x, rect.bottom() - 64.0),
+            Vec2::new(rect.width().min(560.0) * 0.36, 30.0),
+            Color32::from_white_alpha(10),
+        ));
         let s = &self.store.settings;
         if s.gpu_3d && self.gpu_capable && self.gpu.error().is_none() {
-            let scale = match s.resolution {
-                0 => s.gfx_quality.render_scale(),
-                pct => pct as f32 / 100.0,
+            let look = crate::gfx::Preview {
+                jersey: s.jersey,
+                kit: [
+                    s.helmet_colour,
+                    s.glove_colour,
+                    s.sock_colour,
+                    s.shoe_colour,
+                ],
+                bike: s.aero_bike.then_some(s.bike_colour),
+                bottle: s.bottle_colour,
+                yaw: self.preview_yaw,
+                time: ui.input(|i| i.time),
             };
-            self.gpu
-                .draw(&painter, rect, &scene, s.gfx_quality, scale, &[]);
+            self.gpu.draw_preview(&painter, rect, &look);
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(33));
         } else {
-            self.world.draw(&painter, rect, &scene);
+            painter.text(
+                rect.center(),
+                Align2::CENTER_CENTER,
+                "The preview needs the detailed 3D graphics (Settings › Display).",
+                theme::regular(13.0),
+                theme::TEXT_DIM,
+            );
         }
-        // Keep it moving while it is on screen (the land comes in as it is
-        // made, the wind and the sky move).
-        ui.ctx()
-            .request_repaint_after(std::time::Duration::from_millis(50));
+        painter.text(
+            Pos2::new(rect.center().x, rect.bottom() - 14.0),
+            Align2::CENTER_CENTER,
+            "Drag to turn",
+            theme::regular(12.5),
+            theme::TEXT_FAINT,
+        );
+        resp.on_hover_cursor(egui::CursorIcon::Grab);
     }
 
     pub(super) fn settings_tab(&mut self, ui: &mut egui::Ui) {

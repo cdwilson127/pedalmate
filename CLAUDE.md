@@ -145,5 +145,7 @@ the Release workflow run and look again a few minutes later.
   wheels, cockpit, drivetrain); `Pieces` builds it once (what stays still,
   each wheel, the cranks) for the renderer to place each frame
   (`Settings::aero_bike`, `bike_colour`; the classic bike is `mesh::bike`)
+- `src/gfx/preview.rs`: Settings' preview of your rider and bike on their
+  own, under a studio light (`GpuWorld::draw_preview`)
 - `src/store.rs`: saved settings and data
 - `packaging/`: installers and the release notes' Download section

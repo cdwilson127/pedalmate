@@ -18,6 +18,8 @@ mod japanese;
 mod lettering;
 mod math;
 mod mesh;
+mod preview;
+pub use preview::Preview;
 pub(crate) mod mountains;
 mod shaders;
 mod terrain;
@@ -951,22 +953,8 @@ impl GpuWorld {
             let joints = mesh::joints(&pose);
             match scene.bike {
                 Some(colour) => {
-                    let key = [colour, scene.bottle];
-                    if self.aero.as_ref().is_none_or(|a| a.0 != key) {
-                        let paint = srgb(colour[0], colour[1], colour[2]);
-                        let b = scene.bottle;
-                        let bottle = srgb(b[0], b[1], b[2]);
-                        self.aero = Some((
-                            key,
-                            [
-                                aero_bike::Pieces::new(paint, bottle, false),
-                                aero_bike::Pieces::new(paint, bottle, true),
-                            ],
-                        ));
-                    }
-                    if let Some((_, pieces)) = &self.aero {
-                        pieces[usize::from(i > 0)].place(&pose, &joints, &mut rider);
-                    }
+                    let pieces = self.aero_pieces(colour, scene.bottle);
+                    pieces[usize::from(i > 0)].place(&pose, &joints, &mut rider);
                 }
                 None => {
                     let b = scene.bottle;
@@ -1496,6 +1484,8 @@ struct GlState {
     ready: bool,
     /// The rider's sculpted body, made on the first frame.
     skin: Option<Buffers>,
+    /// The bike in Settings' preview of your rider, refilled each frame.
+    preview_bike: Option<Buffers>,
     skin_tried: bool,
     pub error: Option<String>,
     programs: HashMap<&'static str, Program>,

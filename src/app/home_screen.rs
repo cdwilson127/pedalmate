@@ -76,7 +76,7 @@ impl App {
         plan.sort_by_key(|(p, _)| p.date);
 
         egui::Panel::left("home-coming")
-            .default_size(270.0)
+            .exact_size(270.0)
             .resizable(false)
             .show(ui, |ui| {
                 ui.add_space(10.0);
@@ -390,21 +390,24 @@ impl App {
             }
             day_badge(p, Pos2::new(rect.left() + 6.0, rect.center().y), date);
             let x = rect.left() + 54.0;
-            p.text(
-                Pos2::new(x, rect.center().y - 9.0),
-                Align2::LEFT_CENTER,
-                &w.name,
-                theme::medium(14.0),
-                theme::TEXT,
-            );
+            let room = rect.right() - x - 6.0;
             let (_, tss) = w.load();
-            p.text(
-                Pos2::new(x, rect.center().y + 9.0),
-                Align2::LEFT_CENTER,
-                format!("{} · {:.0} TSS", fmt_dur(w.duration()), tss),
-                theme::regular(12.5),
-                theme::TEXT_DIM,
-            );
+            for (text, font, colour, dy) in [
+                (w.name.clone(), theme::medium(14.0), theme::TEXT, -9.0),
+                (
+                    format!("{} · {:.0} TSS", fmt_dur(w.duration()), tss),
+                    theme::regular(12.5),
+                    theme::TEXT_DIM,
+                    9.0,
+                ),
+            ] {
+                let g = one_line(p, text, font, colour, room);
+                p.galley(
+                    Pos2::new(x, rect.center().y + dy - g.size().y / 2.0),
+                    g,
+                    colour,
+                );
+            }
         }
         resp
     }
@@ -497,4 +500,17 @@ fn day_badge(p: &egui::Painter, left_mid: Pos2, date: NaiveDate) {
         theme::semibold(15.0),
         theme::TEXT,
     );
+}
+
+/// `text` on one line at most `width` wide, ending in "…" if it is longer.
+fn one_line(
+    p: &egui::Painter,
+    text: String,
+    font: FontId,
+    colour: Color32,
+    width: f32,
+) -> std::sync::Arc<egui::Galley> {
+    let mut job = egui::text::LayoutJob::simple_singleline(text, font, colour);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(width);
+    p.layout_job(job)
 }

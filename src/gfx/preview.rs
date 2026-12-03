@@ -1,0 +1,284 @@
+//! A small 3D view of your rider on the bike, on their own (Settings ›
+//! Profile): no world around them, a soft studio light, turning when
+//! dragged, so you see the kit and bike while choosing their colours.
+//! After the preview in the redesign contributed by petiole-burst.
+
+use super::*;
+
+/// What the preview shows (colours in sRGB).
+#[derive(Debug, Clone, Copy)]
+pub struct Preview {
+    pub jersey: [u8; 3],
+    /// Helmet, gloves, socks and shoes.
+    pub kit: [[u8; 3]; 4],
+    /// The aero bike in this frame colour, or the classic bike.
+    pub bike: Option<[u8; 3]>,
+    pub bottle: [u8; 3],
+    /// Angle round the rider: 0 from their right side, growing towards
+    /// the front.
+    pub yaw: f32,
+    /// Seconds, for pedalling and breathing.
+    pub time: f64,
+}
+
+/// One frame of the preview, worked out on the computer.
+pub(super) struct PreviewFrame {
+    vp: M4,
+    cam: V3,
+    bike: Vec<f32>,
+    bones: [M4; body::BONES],
+    kit: body::Kit,
+}
+
+/// The studio light: a warm key from above and in front, a cool fill, a
+/// sky-and-floor ambient and a rim; no shadows or fog. (Its vertex shader
+/// for the bike; the body uses the skinned one, which fills in the kit.)
+pub(super) const PREVIEW_OBJ_VS: &str = r#"
+in vec3 a_pos;
+in vec3 a_nrm;
+in vec3 a_col;
+in float a_mat;
+uniform mat4 u_vp;
+out vec3 v_pos;
+out vec3 v_nrm;
+out vec3 v_col;
+out float v_mat;
+out float v_h;
+void main() {
+    v_pos = a_pos;
+    v_nrm = a_nrm;
+    v_col = a_col;
+    v_mat = a_mat;
+    v_h = 0.5;
+    gl_Position = u_vp * vec4(a_pos, 1.0);
+}
+"#;
+
+pub(super) const PREVIEW_FS: &str = r#"
+in vec3 v_pos;
+in vec3 v_nrm;
+in vec3 v_col;
+in float v_mat;
+in float v_h;
+uniform vec3 u_cam;
+out vec4 frag;
+void main() {
+    vec3 albedo = v_col;
+    vec3 n = normalize(v_nrm);
+    vec3 v = normalize(u_cam - v_pos);
+    if (dot(n, v) < 0.0) n = -n;
+    vec3 key = normalize(vec3(0.45, 0.85, 0.35));
+    vec3 fill = normalize(vec3(-0.6, 0.35, -0.5));
+    float d = max(dot(n, key), 0.0);
+    float f = max(dot(n, fill), 0.0);
+    float hemi = 0.5 + 0.5 * n.y;
+    bool gloss = abs(v_mat - 3.0) < 0.5;
+    bool skin = abs(v_mat - 6.0) < 0.5;
+    vec3 light = vec3(1.0, 0.96, 0.9) * d * 1.7
+        + vec3(0.55, 0.62, 0.78) * f * 0.5
+        + mix(vec3(0.14, 0.13, 0.12), vec3(0.4, 0.44, 0.52), hemi);
+    vec3 col = albedo * light;
+    // Light scattered under the skin softens its shadow side.
+    if (skin) col += albedo * vec3(0.18, 0.06, 0.03) * (1.0 - d);
+    float facing = max(dot(n, v), 0.0);
+    col += pow(1.0 - facing, 3.0) * 0.16 * vec3(0.8, 0.86, 1.0);
+    vec3 h = normalize(key + v);
+    float shine = gloss ? 90.0 : (skin ? 20.0 : 10.0);
+    col += pow(max(dot(n, h), 0.0), shine) * (gloss ? 0.7 : 0.05) * d;
+    // Gloss paint reflects a soft studio sky.
+    if (gloss) col += mix(vec3(0.05), vec3(0.45, 0.5, 0.58), hemi) * 0.35 * pow(1.0 - facing, 2.0);
+    // Lamps glow.
+    if (abs(v_mat - 2.0) < 0.5) col = col * 0.4 + albedo * 1.6;
+    col = col / (1.0 + 0.12 * col);
+    frag = vec4(pow(col, vec3(1.0 / 2.2)), 1.0);
+}
+"#;
+
+impl GpuWorld {
+    /// Draw the preview into `rect`.
+    pub fn draw_preview(&mut self, painter: &egui::Painter, rect: Rect, look: &Preview) {
+        let s = |c: [u8; 3]| srgb(c[0], c[1], c[2]);
+        // The rider at the origin, pedalling gently.
+        let crank = (look.time * 1.6) as f32 % std::f32::consts::TAU;
+        let jersey = s(look.jersey);
+        let pose = mesh::RiderPose {
+            pos: [0.0; 3],
+            fwd: [1.0, 0.0, 0.0],
+            up: [0.0, 1.0, 0.0],
+            right: [0.0, 0.0, 1.0],
+            crank,
+            wheel: crank * 2.6,
+            jersey,
+            stand: 0.0,
+            tuck: 0.0,
+            effort: 0.6,
+            time: (look.time % 3600.0) as f32,
+        };
+        let joints = mesh::joints(&pose);
+        let mut bike = Vec::new();
+        match look.bike {
+            Some(colour) => {
+                let pieces = self.aero_pieces(colour, look.bottle);
+                pieces[0].place(&pose, &joints, &mut bike);
+            }
+            None => bike = mesh::bike_with(&pose, &joints, s(look.bottle)).v,
+        }
+        let mut kit = body::DEFAULT_KIT;
+        kit[body::JERSEY] = jersey;
+        for (slot, c) in look.kit.iter().enumerate() {
+            kit[slot + 1] = s(*c);
+        }
+        // A camera going round the middle of rider and bike.
+        let centre = [0.05, 0.78, 0.0];
+        let dist = 3.3;
+        let (sy, cy) = look.yaw.sin_cos();
+        let cam = add(centre, [sy * dist, 0.42, cy * dist]);
+        let view = look_at(cam, centre, [0.0, 1.0, 0.0]);
+        let aspect = rect.width() / rect.height().max(1.0);
+        let vp = mul(&perspective(0.5, aspect, 0.1, 50.0), &view);
+        let frame = Arc::new(PreviewFrame {
+            vp,
+            cam,
+            bike,
+            bones: body::skinning(&self.rest_inverse, &joints),
+            kit,
+        });
+        let state = self.gl.clone();
+        let cb = egui_glow::CallbackFn::new(move |_info, p| {
+            if let Ok(mut st) = state.lock() {
+                st.paint_preview(p.gl(), &frame);
+            }
+        });
+        painter.add(egui::PaintCallback {
+            rect,
+            callback: Arc::new(cb),
+        });
+    }
+
+    /// The aero bike's pieces for this frame and bottle colour (built once
+    /// for each): the full bike, and the lighter one other riders ride.
+    pub(super) fn aero_pieces(
+        &mut self,
+        colour: [u8; 3],
+        bottle: [u8; 3],
+    ) -> &[aero_bike::Pieces; 2] {
+        let key = [colour, bottle];
+        if self.aero.as_ref().is_none_or(|a| a.0 != key) {
+            let paint = srgb(colour[0], colour[1], colour[2]);
+            let bottle = srgb(bottle[0], bottle[1], bottle[2]);
+            self.aero = Some((
+                key,
+                [
+                    aero_bike::Pieces::new(paint, bottle, false),
+                    aero_bike::Pieces::new(paint, bottle, true),
+                ],
+            ));
+        }
+        &self.aero.as_ref().unwrap().1
+    }
+}
+
+impl GlState {
+    /// Draw the preview where egui has put it (the viewport and scissor are
+    /// already set to it), over the card behind it.
+    pub(super) fn paint_preview(&mut self, gl: &glow::Context, f: &PreviewFrame) {
+        if self.error.is_some() {
+            return;
+        }
+        unsafe {
+            if !self.ready {
+                if let Err(e) = self.init(gl) {
+                    self.error = Some(e);
+                    return;
+                }
+                self.ready = true;
+            }
+            if !self.skin_tried {
+                if let Some(skin) = SKIN.get() {
+                    self.skin_tried = true;
+                    self.skin = Self::upload_skin(gl, skin).ok();
+                }
+            }
+            if !self.programs.contains_key("preview_obj") {
+                let attribs = ["a_pos", "a_nrm", "a_col", "a_mat"];
+                let skinned = ["a_pos", "a_nrm", "a_col", "a_mat", "a_bones", "a_weights"];
+                if let Err(e) = self
+                    .compile(
+                        gl,
+                        "preview_obj",
+                        &[PREVIEW_OBJ_VS],
+                        &[PREVIEW_FS],
+                        &attribs,
+                    )
+                    .and_then(|_| {
+                        self.compile(
+                            gl,
+                            "preview_skin",
+                            &[shaders::SKINNED_VS],
+                            &[PREVIEW_FS],
+                            &skinned,
+                        )
+                    })
+                {
+                    self.error = Some(e);
+                    return;
+                }
+            }
+            // The bike, made afresh each frame (its wheels and cranks turn).
+            match &self.preview_bike {
+                Some(b) => {
+                    gl.bind_buffer(glow::ARRAY_BUFFER, Some(b.vbo));
+                    gl.buffer_data_u8_slice(glow::ARRAY_BUFFER, bytes(&f.bike), glow::DYNAMIC_DRAW);
+                }
+                None => match Self::buffers(
+                    gl,
+                    &[(3, 0), (3, 3), (3, 6), (1, 9)],
+                    mesh::VERTEX_STRIDE as i32,
+                    &f.bike,
+                    None,
+                ) {
+                    Ok(b) => self.preview_bike = Some(b),
+                    Err(e) => {
+                        self.error = Some(e);
+                        return;
+                    }
+                },
+            }
+            let count = (f.bike.len() / mesh::VERTEX_STRIDE) as i32;
+
+            gl.enable(glow::DEPTH_TEST);
+            gl.depth_func(glow::LEQUAL);
+            gl.depth_mask(true);
+            gl.clear_depth_f32(1.0);
+            gl.clear(glow::DEPTH_BUFFER_BIT);
+            gl.disable(glow::BLEND);
+            gl.disable(glow::CULL_FACE);
+
+            let p = self.programs.get_mut("preview_obj").unwrap();
+            gl.use_program(Some(p.id));
+            p.m4(gl, "u_vp", &f.vp);
+            p.v3(gl, "u_cam", f.cam);
+            if let Some(b) = &self.preview_bike {
+                gl.bind_vertex_array(Some(b.vao));
+                gl.draw_arrays(glow::TRIANGLES, 0, count);
+            }
+            if let Some((vao, n)) = self.skin.as_ref().map(|b| (b.vao, b.count)) {
+                let p = self.programs.get_mut("preview_skin").unwrap();
+                gl.use_program(Some(p.id));
+                p.m4(gl, "u_vp", &f.vp);
+                p.v3(gl, "u_cam", f.cam);
+                let flat: Vec<f32> = f.bones.iter().flatten().copied().collect();
+                gl.uniform_matrix_4_f32_slice(p.loc(gl, "u_bones"), false, &flat);
+                let colours: Vec<f32> = f.kit.iter().flatten().copied().collect();
+                gl.uniform_3_f32_slice(p.loc(gl, "u_kit"), &colours);
+                gl.bind_vertex_array(Some(vao));
+                gl.draw_elements(glow::TRIANGLES, n, glow::UNSIGNED_INT, 0);
+            }
+            // Back as egui left it.
+            gl.bind_vertex_array(None);
+            gl.use_program(None);
+            gl.disable(glow::DEPTH_TEST);
+            gl.enable(glow::BLEND);
+        }
+    }
+}

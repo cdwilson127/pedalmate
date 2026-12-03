@@ -274,6 +274,8 @@ pub struct App {
     remote_error: Option<String>,
     remote_pushed: Instant,
     settings_page: settings_ui::SettingsPage,
+    /// The angle Settings' preview of your rider is seen from.
+    preview_yaw: f32,
     /// Since when you have been pedalling with the ride ready to start
     /// (for starting it by itself).
     pedalling_since: Option<Instant>,
@@ -398,6 +400,7 @@ impl App {
             remote_error: None,
             remote_pushed: Instant::now(),
             settings_page: Default::default(),
+            preview_yaw: 0.7,
             pedalling_since: None,
             connection: Default::default(),
             update: None,
