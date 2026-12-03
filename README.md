@@ -127,7 +127,7 @@ Shortcuts: **Space** start/pause, **↑/↓** intensity / slope / difficulty / t
 
 **Time of day and weather**: the menu next to *3D* sets day, sunset or night (with stars, a moon and a bike light) and clear, cloudy, fog or rain. The same choices are in **Settings → Display**.
 
-**On screen while you ride**: your power with its zone, target, cadence and heart rate on the left; speed, distance, time, gradient and climbing on the right; a map of the route and its profile, coloured by gradient, along the bottom. Once you start, the choice of workout and route makes way for the controls you need on the bike.
+**On screen while you ride**: your power with its zone, target, cadence and heart rate on the left; speed, distance, time, gradient and climbing on the right; a map of the route and its profile, coloured by gradient, along the bottom; and the controls you need on the bike (view, sky, pause, finish, skip, intensity or difficulty) in a panel at the top. **Home**, the first screen, shows today's workout, this week's plan and what's coming up, and the bar along its bottom sets up the ride: the kind of ride, the workout, the route and who to ride with.
 
 **Units**: metric or imperial, chosen on the welcome screen or in **Settings → Riding**. Everything is stored in metric, so you can switch at any time.
 

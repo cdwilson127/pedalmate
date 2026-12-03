@@ -109,6 +109,58 @@ impl App {
                 }
             });
 
+        // Setting up the ride, along the bottom: what kind of ride, the
+        // workout, the route and who to ride with, and a start button.
+        egui::Panel::bottom("home-setup")
+            .resizable(false)
+            .show_separator_line(false)
+            .show(ui, |ui| {
+                ui.add_space(8.0);
+                egui::Frame::new()
+                    .fill(CARD)
+                    .corner_radius(12)
+                    .inner_margin(egui::Margin::symmetric(14, 10))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        if self.ride_active() {
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    RichText::new("A ride is under way.").color(theme::TEXT_DIM),
+                                );
+                                if ui.button("Back to the ride").clicked() {
+                                    self.tab = Tab::Ride;
+                                }
+                            });
+                            return;
+                        }
+                        ui.horizontal_wrapped(|ui| {
+                            ui.spacing_mut().item_spacing.x = 6.0;
+                            self.ride_setup(ui);
+                        });
+                        ui.add_space(6.0);
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new(self.setup_summary()).color(theme::TEXT_DIM));
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if icon_button(
+                                        ui,
+                                        Icon::Play,
+                                        "Ride",
+                                        Some(Color32::from_rgb(36, 150, 84)),
+                                    )
+                                    .on_hover_text("Open the ride and start it")
+                                    .clicked()
+                                    {
+                                        self.go_ride();
+                                    }
+                                },
+                            );
+                        });
+                    });
+                ui.add_space(8.0);
+            });
+
         egui::CentralPanel::default_margins().show(ui, |ui| {
             egui::ScrollArea::vertical()
                 .auto_shrink([false, false])
@@ -187,6 +239,37 @@ impl App {
         });
     }
 
+    /// Open the ride, starting it straight away when a trainer is ready to
+    /// ride (otherwise the Ride tab says what is missing).
+    fn go_ride(&mut self) {
+        self.tab = Tab::Ride;
+        if self.ride.state == ride::State::Ready
+            && self.can_start()
+            && self.trainer_link().is_some()
+        {
+            self.ride.start();
+        }
+    }
+
+    /// The ride as set up, in a line: its kind and route.
+    fn setup_summary(&self) -> String {
+        let what = match self.ride.mode {
+            Mode::Workout => self
+                .ride
+                .workout
+                .as_ref()
+                .map_or("Workout".to_string(), |w| w.name.clone()),
+            Mode::Route => "Free ride: the trainer follows the road".to_string(),
+            Mode::Slope => "Slope: a gradient you choose".to_string(),
+            Mode::HeartRate => "Heart rate ride: the trainer holds your heart rate".to_string(),
+        };
+        let units = self.store.settings.units;
+        format!(
+            "{what} · {}",
+            units.route_name(&self.routes[self.route_idx].name)
+        )
+    }
+
     /// The card at the top: today's workout with its profile and a start
     /// button, or a free ride when nothing is planned.
     fn today_card(
@@ -259,7 +342,7 @@ impl App {
                                 }
                                 _ => self.load_ride(None, None),
                             }
-                            self.tab = Tab::Ride;
+                            self.go_ride();
                         }
                     });
                 });

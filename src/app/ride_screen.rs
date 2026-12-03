@@ -3,6 +3,9 @@
 
 use super::*;
 
+/// The ride controls' area (its size is remembered from frame to frame).
+const CONTROLS: &str = "ride-controls";
+
 impl App {
     /// "You missed N workouts" with options to reschedule or skip them.
     pub(super) fn missed_banner(&mut self, ui: &mut egui::Ui) {
@@ -144,318 +147,345 @@ impl App {
         }
     }
 
-    pub(super) fn ride_tab(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing.x = 6.0;
-            let mut v = self.store.settings.view_3d;
-            if segmented(
-                ui,
-                &mut v,
-                &[
-                    (true, "3D", "The 3D world (V switches)"),
-                    (false, "Dashboard", "Numbers and charts (V switches)"),
-                ],
-            ) {
-                self.store.settings.view_3d = v;
-                self.mark_dirty();
+    /// Choosing the ride: the kind of ride, the workout, the route and its
+    /// way round, and who to ride with (on Home).
+    pub(super) fn ride_setup(&mut self, ui: &mut egui::Ui) {
+        let mut mode = self.ride.mode;
+        if segmented(
+            ui,
+            &mut mode,
+            &[
+                (
+                    Mode::Workout,
+                    "Workout",
+                    "Structured workout: the trainer holds the target power (ERG)",
+                ),
+                (
+                    Mode::Route,
+                    "Free ride",
+                    "Resistance follows the road's gradient",
+                ),
+                (Mode::Slope, "Slope", "Choose a fixed gradient yourself"),
+                (
+                    Mode::HeartRate,
+                    "Heart rate",
+                    "Hold a target heart rate: VeloForge adjusts the trainer's power for you",
+                ),
+            ],
+        ) {
+            let w = if mode == Mode::Workout {
+                self.ride_workout
+                    .clone()
+                    .or(Some("endurance-60".into()))
+                    .and_then(|id| self.find_workout(&id))
+            } else {
+                None
+            };
+            self.ride_workout = w
+                .as_ref()
+                .map(|w| w.id.clone())
+                .or(self.ride_workout.clone());
+            self.replace_ride(Ride::new(mode, w, None));
+            if mode == Mode::HeartRate {
+                // Default to the middle of zone 2.
+                self.ride.hr_control =
+                    ride::HrControl::new((self.store.settings.max_hr * 0.65).round());
             }
-            if self.store.settings.view_3d {
-                self.sky_menu(ui);
-            }
-            // Once you are riding, what and where is settled: the choices
-            // make way for the controls you need on the bike.
-            let active = self.ride_active();
-            if !active {
-                let mut mode = self.ride.mode;
-                if segmented(
-                    ui,
-                    &mut mode,
-                    &[
-                        (
-                            Mode::Workout,
-                            "Workout",
-                            "Structured workout: the trainer holds the target power (ERG)",
-                        ),
-                        (
-                            Mode::Route,
-                            "Free ride",
-                            "Resistance follows the road's gradient",
-                        ),
-                        (Mode::Slope, "Slope", "Choose a fixed gradient yourself"),
-                        (
-                            Mode::HeartRate,
-                            "Heart rate",
-                            "Hold a target heart rate: VeloForge adjusts the trainer's power for you",
-                        ),
-                    ],
-                ) {
-                    let w = if mode == Mode::Workout {
-                        self.ride_workout
-                            .clone()
-                            .or(Some("endurance-60".into()))
-                            .and_then(|id| self.find_workout(&id))
-                    } else {
-                        None
-                    };
-                    self.ride_workout = w
-                        .as_ref()
-                        .map(|w| w.id.clone())
-                        .or(self.ride_workout.clone());
-                    self.replace_ride(Ride::new(mode, w, None));
-                    if mode == Mode::HeartRate {
-                        // Default to the middle of zone 2.
-                        self.ride.hr_control =
-                            ride::HrControl::new((self.store.settings.max_hr * 0.65).round());
-                    }
-                }
-                if self.ride.mode == Mode::Workout {
-                    let current = self
-                        .ride
-                        .workout
-                        .as_ref()
-                        .map(|w| w.name.clone())
-                        .unwrap_or("Choose workout".into());
-                    let mut pick = None;
-                    egui::ComboBox::from_id_salt("ride-workout")
-                        .width(150.0)
-                        .selected_text(current)
-                        .show_ui(ui, |ui| {
-                            for w in self.library() {
-                                let label = format!("{}  ·  {}", w.name, fmt_dur(w.duration()));
-                                if ui
-                                    .selectable_label(
-                                        self.ride_workout.as_deref() == Some(&w.id),
-                                        label,
-                                    )
-                                    .clicked()
-                                {
-                                    pick = Some(w.id.clone());
-                                }
-                            }
-                        });
-                    if let Some(id) = pick {
-                        self.load_ride(Some(id), None);
-                    }
-                }
-                let mut ri = self.route_idx;
-                let units = self.store.settings.units;
-                let mut random = false;
-                egui::ComboBox::from_id_salt("ride-route")
-                    .width(160.0)
-                    .selected_text(units.route_name(&self.routes[ri].name))
-                    .show_ui(ui, |ui| {
-                        for (i, r) in self.routes.iter().enumerate() {
-                            ui.selectable_value(&mut ri, i, units.route_name(&r.name));
+        }
+        if self.ride.mode == Mode::Workout {
+            let current = self
+                .ride
+                .workout
+                .as_ref()
+                .map(|w| w.name.clone())
+                .unwrap_or("Choose workout".into());
+            let mut pick = None;
+            egui::ComboBox::from_id_salt("ride-workout")
+                .width(150.0)
+                .selected_text(current)
+                .show_ui(ui, |ui| {
+                    for w in self.library() {
+                        let label = format!("{}  ·  {}", w.name, fmt_dur(w.duration()));
+                        if ui
+                            .selectable_label(self.ride_workout.as_deref() == Some(&w.id), label)
+                            .clicked()
+                        {
+                            pick = Some(w.id.clone());
                         }
-                        ui.separator();
-                        let r = &self.store.settings.random_route;
-                        random = ui
-                            .selectable_label(false, "+ New random route")
-                            .on_hover_text(format!(
-                                "{}, {} km, {} (change these in Settings → Routes)",
-                                r.scenery.label(),
-                                r.km,
-                                r.hills.label().to_lowercase()
-                            ))
-                            .clicked();
-                    });
-                if random {
-                    self.new_random_route();
-                    ri = self.route_idx;
+                    }
+                });
+            if let Some(id) = pick {
+                self.load_ride(Some(id), None);
+            }
+        }
+        let mut ri = self.route_idx;
+        let units = self.store.settings.units;
+        let mut random = false;
+        egui::ComboBox::from_id_salt("ride-route")
+            .width(160.0)
+            .selected_text(units.route_name(&self.routes[ri].name))
+            .show_ui(ui, |ui| {
+                for (i, r) in self.routes.iter().enumerate() {
+                    ui.selectable_value(&mut ri, i, units.route_name(&r.name));
                 }
-                if ri != self.route_idx {
-                    // Another route is ridden the way it is made.
-                    self.choose_route(self.routes[ri].base_id().to_string());
-                }
-                let current = &self.routes[self.route_idx];
-                let mut reversed = current.is_reversed();
-                let turn = ui
-                    .toggle_value(&mut reversed, "Reverse")
-                    .on_hover_text(if current.shape() == route::Shape::Loop {
-                        "Ride the loop the other way round"
-                    } else {
-                        "Ride from the finish back to the start"
-                    });
-                if turn.changed() {
-                    let base = current.base_id().to_string();
-                    self.choose_route(if reversed {
-                        format!("{base}{}", route::REVERSED)
-                    } else {
-                        base
-                    });
+                ui.separator();
+                let r = &self.store.settings.random_route;
+                random = ui
+                    .selectable_label(false, "+ New random route")
+                    .on_hover_text(format!(
+                        "{}, {} km, {} (change these in Settings → Routes)",
+                        r.scenery.label(),
+                        r.km,
+                        r.hills.label().to_lowercase()
+                    ))
+                    .clicked();
+            });
+        if random {
+            self.new_random_route();
+            ri = self.route_idx;
+        }
+        if ri != self.route_idx {
+            // Another route is ridden the way it is made.
+            self.choose_route(self.routes[ri].base_id().to_string());
+        }
+        let current = &self.routes[self.route_idx];
+        let mut reversed = current.is_reversed();
+        let turn = ui.toggle_value(&mut reversed, "Reverse").on_hover_text(
+            if current.shape() == route::Shape::Loop {
+                "Ride the loop the other way round"
+            } else {
+                "Ride from the finish back to the start"
+            },
+        );
+        if turn.changed() {
+            let base = current.base_id().to_string();
+            self.choose_route(if reversed {
+                format!("{base}{}", route::REVERSED)
+            } else {
+                base
+            });
+        }
+        self.companion_menu(ui);
+    }
+
+    /// The controls you need on the bike: the view, the sky, starting,
+    /// pausing and finishing, and the ride's own settings (in the panel at
+    /// the top of the Ride tab).
+    fn ride_controls(&mut self, ui: &mut egui::Ui) {
+        let mut v = self.store.settings.view_3d;
+        if segmented(
+            ui,
+            &mut v,
+            &[
+                (true, "3D", "The 3D world (V switches)"),
+                (false, "Dashboard", "Numbers and charts (V switches)"),
+            ],
+        ) {
+            self.store.settings.view_3d = v;
+            self.mark_dirty();
+        }
+        if self.store.settings.view_3d {
+            self.sky_menu(ui);
+        }
+        // Riding with someone can change on the way (a pacer's power).
+        if self.ride_active() {
+            self.companion_menu(ui);
+        }
+        match self.ride.state {
+            ride::State::Ready => {
+                let can = self.can_start();
+                let resp = ui
+                    .add_enabled_ui(can, |ui| {
+                        icon_button(
+                            ui,
+                            Icon::Play,
+                            "Start ride",
+                            Some(Color32::from_rgb(36, 150, 84)),
+                        )
+                    })
+                    .inner;
+                if resp.on_hover_text("Space").clicked() {
+                    self.ride.start();
                 }
             }
-            self.companion_menu(ui);
-            match self.ride.state {
-                ride::State::Ready => {
-                    let can = self.can_start();
-                    let resp = ui
-                        .add_enabled_ui(can, |ui| {
-                            icon_button(
-                                ui,
-                                Icon::Play,
-                                "Start ride",
-                                Some(Color32::from_rgb(36, 150, 84)),
-                            )
-                        })
-                        .inner;
-                    if resp.on_hover_text("Space").clicked() {
+            ride::State::Running | ride::State::Paused => {
+                let running = self.ride.state == ride::State::Running;
+                let (icon, label) = if running {
+                    (Icon::Pause, "Pause")
+                } else {
+                    (Icon::Play, "Resume")
+                };
+                if icon_button(ui, icon, label, None)
+                    .on_hover_text("Space")
+                    .clicked()
+                {
+                    if running {
+                        self.ride.state = ride::State::Paused;
+                    } else {
                         self.ride.start();
                     }
                 }
-                ride::State::Running | ride::State::Paused => {
-                    let running = self.ride.state == ride::State::Running;
-                    let (icon, label) = if running {
-                        (Icon::Pause, "Pause")
-                    } else {
-                        (Icon::Play, "Resume")
-                    };
-                    if icon_button(ui, icon, label, None)
-                        .on_hover_text("Space")
-                        .clicked()
-                    {
-                        if running {
-                            self.ride.state = ride::State::Paused;
-                        } else {
-                            self.ride.start();
-                        }
-                    }
-                    let finish = ui
-                        .add(
-                            egui::Button::new(
-                                RichText::new("Finish").color(Color32::WHITE),
-                            )
+                let finish = ui
+                    .add(
+                        egui::Button::new(RichText::new("Finish").color(Color32::WHITE))
                             .fill(Color32::from_rgb(44, 112, 196)),
-                        )
-                        .on_hover_text(if self.ride_simulated || self.demo {
-                            "End the ride. Rides with the simulated trainer are practice: they \
-                             are not saved."
-                        } else {
-                            "End and save the ride"
-                        });
-                    if finish.clicked() {
-                        self.finish_ride();
-                    }
-                    if ui.button("Discard").clicked() {
-                        self.modal = Some(Modal::ConfirmDiscard);
-                    }
-                }
-            }
-            match self.ride.mode {
-                Mode::Workout => {
-                    if self.ride_active()
-                        && !self.ride.workout_done()
-                        && icon_button(ui, Icon::Right, "Skip step", None)
-                            .on_hover_text("Jump to the next step (N)")
-                            .clicked()
-                    {
-                        self.ride.skip_step();
-                    }
-                    if ui
-                        .small_button(" - ")
-                        .on_hover_text("Easier (Down arrow key)")
-                        .clicked()
-                    {
-                        self.ride.intensity = (self.ride.intensity - 0.05).max(0.5);
-                    }
-                    ui.label(format!("{:.0}%", self.ride.intensity * 100.0))
-                        .on_hover_text("Workout intensity: scales every target");
-                    if ui
-                        .small_button(" + ")
-                        .on_hover_text("Harder (Up arrow key)")
-                        .clicked()
-                    {
-                        self.ride.intensity = (self.ride.intensity + 0.05).min(1.5);
-                    }
-                }
-                Mode::Slope => {
-                    ui.label(RichText::new("Slope").color(theme::TEXT_DIM));
-                    ui.add(
-                        egui::Slider::new(&mut self.ride.manual_grade, -5.0..=15.0)
-                            .step_by(0.5)
-                            .suffix("%"),
-                    );
-                }
-                Mode::HeartRate => {
-                    ui.label(RichText::new("Target").color(theme::TEXT_DIM));
-                    let zones = self.store.settings.hr_zones();
-                    ui.add(
-                        egui::DragValue::new(&mut self.ride.hr_control.target_bpm)
-                            .range(80.0..=200.0)
-                            .suffix(" bpm"),
                     )
-                    .on_hover_text("Up/Down arrow keys change it by 2 bpm");
-                    let z = zones.zone(self.ride.hr_control.target_bpm);
-                    ui.label(RichText::new(charts::HR_ZONE_NAMES[z]).color(charts::hr_zone_color(z)));
+                    .on_hover_text(if self.ride_simulated || self.demo {
+                        "End the ride. Rides with the simulated trainer are practice: they \
+                         are not saved."
+                    } else {
+                        "End and save the ride"
+                    });
+                if finish.clicked() {
+                    self.finish_ride();
                 }
-                Mode::Route => {
-                    ui.label(RichText::new("Difficulty").color(theme::TEXT_DIM));
-                    if ui
-                        .add(
-                            egui::Slider::new(&mut self.store.settings.difficulty, 0.0..=1.0)
-                                .custom_formatter(|v, _| format!("{:.0}%", v * 100.0)),
-                        )
-                        .on_hover_text(
-                            "How much of the road's gradient the trainer gives you: 100% feels \
-                             like the real hill, 50% like half of it, 0% like flat road. It only \
-                             changes anything on climbs and descents. Up/Down arrow keys change it.",
-                        )
-                        .changed()
-                    {
-                        self.mark_dirty();
-                    }
+                if ui.button("Discard").clicked() {
+                    self.modal = Some(Modal::ConfirmDiscard);
                 }
             }
-            if let Some((label, note, warn)) = self.gear_status() {
-                ui.separator();
+        }
+        match self.ride.mode {
+            Mode::Workout => {
+                if self.ride_active()
+                    && !self.ride.workout_done()
+                    && icon_button(ui, Icon::Right, "Skip", None)
+                        .on_hover_text("Jump to the next step (N)")
+                        .clicked()
+                {
+                    self.ride.skip_step();
+                }
                 if ui
                     .small_button(" - ")
-                    .on_hover_text("Shift to an easier gear (- or [)")
+                    .on_hover_text("Easier (Down arrow key)")
                     .clicked()
                 {
-                    self.shift(false);
+                    self.ride.intensity = (self.ride.intensity - 0.05).max(0.5);
                 }
-                let colour = if warn {
-                    theme::WARN
-                } else if self.gear_flashing() {
-                    theme::ACCENT
-                } else {
-                    theme::TEXT
-                };
-                let shown = ui.label(RichText::new(&label).color(colour).strong());
-                if let Some(n) = note {
-                    shown.on_hover_text(match self.ride.gearing {
-                        ride::Gearing::NoCadence => {
-                            "Virtual shifting needs your cadence, from the trainer or a cadence \
-                             sensor, and none is coming in. Until it does, the trainer follows \
-                             the road as without gears."
-                        }
-                        _ => {
-                            "The trainer is holding a workout's power target (ERG), so the gears \
-                             rest until the next free riding."
-                        }
-                    });
-                    ui.label(RichText::new(n).color(if warn { theme::WARN } else { theme::TEXT_DIM }));
-                }
+                ui.label(format!("{:.0}%", self.ride.intensity * 100.0))
+                    .on_hover_text("Workout intensity: scales every target");
                 if ui
                     .small_button(" + ")
-                    .on_hover_text("Shift to a harder gear (+ or ])")
+                    .on_hover_text("Harder (Up arrow key)")
                     .clicked()
                 {
-                    self.shift(true);
+                    self.ride.intensity = (self.ride.intensity + 0.05).min(1.5);
                 }
             }
-            ui.label(RichText::new("Keys").color(theme::TEXT_FAINT).underline())
-                .on_hover_text(
-                    "Space: start / pause / resume\n\
-                     Up / Down: workout intensity, slope, or trainer difficulty\n\
-                     + / -  (or ] / [): shift gear, with virtual shifting on\n\
-                     N: skip to the next workout step\n\
-                     V: switch between 3D view and dashboard\n\
-                     C: change the camera in the 3D view",
+            Mode::Slope => {
+                ui.label(RichText::new("Slope").color(theme::TEXT_DIM));
+                ui.add(
+                    egui::Slider::new(&mut self.ride.manual_grade, -5.0..=15.0)
+                        .step_by(0.5)
+                        .suffix("%"),
                 );
-        });
-        ui.add_space(2.0);
+            }
+            Mode::HeartRate => {
+                ui.label(RichText::new("Target").color(theme::TEXT_DIM));
+                let zones = self.store.settings.hr_zones();
+                ui.add(
+                    egui::DragValue::new(&mut self.ride.hr_control.target_bpm)
+                        .range(80.0..=200.0)
+                        .suffix(" bpm"),
+                )
+                .on_hover_text("Up/Down arrow keys change it by 2 bpm");
+                let z = zones.zone(self.ride.hr_control.target_bpm);
+                ui.label(RichText::new(charts::HR_ZONE_NAMES[z]).color(charts::hr_zone_color(z)));
+            }
+            Mode::Route => {
+                ui.label(RichText::new("Difficulty").color(theme::TEXT_DIM));
+                if ui
+                    .add(
+                        egui::Slider::new(&mut self.store.settings.difficulty, 0.0..=1.0)
+                            .custom_formatter(|v, _| format!("{:.0}%", v * 100.0)),
+                    )
+                    .on_hover_text(
+                        "How much of the road's gradient the trainer gives you: 100% feels \
+                         like the real hill, 50% like half of it, 0% like flat road. It only \
+                         changes anything on climbs and descents. Up/Down arrow keys change it.",
+                    )
+                    .changed()
+                {
+                    self.mark_dirty();
+                }
+            }
+        }
+        if let Some((label, note, warn)) = self.gear_status() {
+            ui.separator();
+            if ui
+                .small_button(" - ")
+                .on_hover_text("Shift to an easier gear (- or [)")
+                .clicked()
+            {
+                self.shift(false);
+            }
+            let colour = if warn {
+                theme::WARN
+            } else if self.gear_flashing() {
+                theme::ACCENT
+            } else {
+                theme::TEXT
+            };
+            let shown = ui.label(RichText::new(&label).color(colour).strong());
+            if let Some(n) = note {
+                shown.on_hover_text(match self.ride.gearing {
+                    ride::Gearing::NoCadence => {
+                        "Virtual shifting needs your cadence, from the trainer or a cadence \
+                         sensor, and none is coming in. Until it does, the trainer follows \
+                         the road as without gears."
+                    }
+                    _ => {
+                        "The trainer is holding a workout's power target (ERG), so the gears \
+                         rest until the next free riding."
+                    }
+                });
+                ui.label(RichText::new(n).color(if warn { theme::WARN } else { theme::TEXT_DIM }));
+            }
+            if ui
+                .small_button(" + ")
+                .on_hover_text("Shift to a harder gear (+ or ])")
+                .clicked()
+            {
+                self.shift(true);
+            }
+        }
+        ui.label(RichText::new(" ? ").color(theme::TEXT_FAINT).underline())
+            .on_hover_text(
+                "Space: start / pause / resume\n\
+                 Up / Down: workout intensity, slope, or trainer difficulty\n\
+                 + / -  (or ] / [): shift gear, with virtual shifting on\n\
+                 N: skip to the next workout step\n\
+                 V: switch between 3D view and dashboard\n\
+                 C: change the camera in the 3D view",
+            );
+    }
+
+    /// The ride's controls, floating over the top of the view, centred on
+    /// `top`, at most `max_w` wide.
+    fn controls_panel(&mut self, ctx: &egui::Context, top: Pos2, max_w: f32) {
+        egui::Area::new(egui::Id::unique(CONTROLS))
+            .order(egui::Order::Middle)
+            .fixed_pos(top)
+            .pivot(Align2::CENTER_TOP)
+            .show(ctx, |ui| {
+                egui::Frame::new()
+                    .inner_margin(egui::Margin::symmetric(12, 8))
+                    .show(ui, |ui| {
+                        ui.set_max_width(max_w - 24.0);
+                        ui.horizontal_wrapped(|ui| {
+                            ui.spacing_mut().item_spacing.x = 5.0;
+                            self.ride_controls(ui);
+                        });
+                    });
+            });
+    }
+
+    pub(super) fn ride_tab(&mut self, ui: &mut egui::Ui) {
+        // The size the controls took last frame (the panel behind them is
+        // laid out before they are drawn).
+        let controls = ui
+            .ctx()
+            .memory(|m| m.area_rect(egui::Id::unique(CONTROLS)))
+            .map_or(Vec2::new(560.0, 44.0), |r| r.size());
 
         // Never draw past the window edge, even if a control row overflowed.
         let avail = ui.available_rect_before_wrap().intersect(ui.clip_rect());
@@ -470,7 +500,7 @@ impl App {
         let view_3d = self.store.settings.view_3d;
         let chart_h = 104.0;
         let board = Rect::from_min_max(
-            avail.min,
+            Pos2::new(avail.min.x, avail.min.y + controls.y + 10.0),
             Pos2::new(avail.max.x, avail.max.y - chart_h - 8.0),
         );
         if self.trainer_link().is_none() {
@@ -490,8 +520,14 @@ impl App {
             // Numbers above, the workout or the road below.
             let chart_rect =
                 Rect::from_min_max(Pos2::new(avail.min.x, avail.max.y - chart_h), avail.max);
+            let bar = Rect::from_min_size(
+                Pos2::new(avail.center().x - controls.x / 2.0, avail.top()),
+                controls,
+            );
+            painter.rect_filled(bar, CornerRadius::same(14), CARD);
             self.dashboard(&painter, board);
             self.ride_profile(&painter, chart_rect, Some(CARD));
+            self.controls_panel(ui.ctx(), bar.center_top(), avail.width());
             return;
         }
 
@@ -526,7 +562,7 @@ impl App {
                 .aero_bike
                 .then_some(self.store.settings.bike_colour),
         };
-        let plan = self.hud_plan(view);
+        let plan = self.hud_plan(view, controls);
         let gpu = self.store.settings.gpu_3d && self.gpu_capable && self.gpu.error().is_none();
         let clip = painter.with_clip_rect(view);
         if gpu {
@@ -549,6 +585,11 @@ impl App {
             self.world.draw(&clip, view, &scene);
         }
         self.hud(&painter, view, &plan, gpu && self.gpu.frosts_glass());
+        self.controls_panel(
+            ui.ctx(),
+            plan.controls.center_top(),
+            Self::hud_middle_width(view),
+        );
         if self.ride.state == ride::State::Ready {
             self.tired_banner(ui, true);
         }

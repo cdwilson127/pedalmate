@@ -19,6 +19,8 @@ type Line = (String, f32, Color32, bool);
 /// Where each panel goes, worked out before anything is painted so the 3D
 /// view can frost the glass behind them.
 pub(super) struct HudPlan {
+    /// The ride's controls, at the top in the middle.
+    pub(super) controls: Rect,
     left: Rect,
     right: Rect,
     map: Rect,
@@ -30,6 +32,7 @@ pub(super) struct HudPlan {
 impl HudPlan {
     pub(super) fn glass(&self) -> Vec<Glass> {
         let mut g = vec![
+            (self.controls, RADIUS),
             (self.left, RADIUS),
             (self.right, RADIUS),
             (self.map, RADIUS),
@@ -228,8 +231,17 @@ impl App {
         }
     }
 
-    pub(super) fn hud_plan(&self, view: Rect) -> HudPlan {
+    /// How wide the middle of the view is, between the side panels.
+    pub(super) fn hud_middle_width(view: Rect) -> f32 {
+        (view.width() - 2.0 * (PANEL_W + MARGIN + 6.0)).max(300.0)
+    }
+
+    /// Where everything goes; `controls` is the size of the ride's controls
+    /// (as they were last drawn), at the top in the middle.
+    pub(super) fn hud_plan(&self, view: Rect, controls: Vec2) -> HudPlan {
         let top = view.top() + MARGIN;
+        let controls =
+            Rect::from_min_size(Pos2::new(view.center().x - controls.x / 2.0, top), controls);
         let mut left_h: f32 = 110.0 + 62.0;
         if self.hud_target().is_some() {
             left_h += 36.0;
@@ -261,9 +273,13 @@ impl App {
         let banner = (!lines.is_empty()).then(|| {
             let h: f32 = lines.iter().map(|l| l.1 + 7.0).sum::<f32>() + 15.0;
             let w = (view.width() - 2.0 * (PANEL_W + MARGIN + 12.0)).clamp(260.0, 440.0);
-            Rect::from_min_size(Pos2::new(view.center().x - w / 2.0, top), Vec2::new(w, h))
+            Rect::from_min_size(
+                Pos2::new(view.center().x - w / 2.0, controls.bottom() + 8.0),
+                Vec2::new(w, h),
+            )
         });
         HudPlan {
+            controls,
             left,
             right,
             map,
