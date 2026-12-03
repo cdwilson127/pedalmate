@@ -395,8 +395,8 @@ struct FrameData {
     snow: f32,
     road: Vec<f32>,
     rider: Vec<f32>,
-    /// Each rider's bone matrices and jersey colour.
-    skins: Vec<([M4; body::BONES], V3)>,
+    /// Each rider's bone matrices and kit colours.
+    skins: Vec<([M4; body::BONES], body::Kit)>,
     posts: Vec<f32>,
     reflectors: Vec<f32>,
     planks: Vec<f32>,
@@ -440,9 +440,9 @@ pub struct GpuWorld {
     water_side: f64,
     /// Each rider's standing and tucking, easing between poses.
     stances: Vec<Stance>,
-    /// The aero bike's pieces, built once for its frame colour: the full
-    /// bike (yours) and the lighter one (other riders').
-    aero: Option<([u8; 3], [aero_bike::Pieces; 2])>,
+    /// The aero bike's pieces, built once for its frame and bottle
+    /// colours: the full bike (yours) and the lighter one (other riders').
+    aero: Option<([[u8; 3]; 2], [aero_bike::Pieces; 2])>,
     /// The body's bones at rest, inverted.
     rest_inverse: [M4; body::BONES],
     /// Milliseconds the last frame took to prepare (for `--bench`).
@@ -951,13 +951,16 @@ impl GpuWorld {
             let joints = mesh::joints(&pose);
             match scene.bike {
                 Some(colour) => {
-                    if self.aero.as_ref().is_none_or(|a| a.0 != colour) {
+                    let key = [colour, scene.bottle];
+                    if self.aero.as_ref().is_none_or(|a| a.0 != key) {
                         let paint = srgb(colour[0], colour[1], colour[2]);
+                        let b = scene.bottle;
+                        let bottle = srgb(b[0], b[1], b[2]);
                         self.aero = Some((
-                            colour,
+                            key,
                             [
-                                aero_bike::Pieces::new(paint, false),
-                                aero_bike::Pieces::new(paint, true),
+                                aero_bike::Pieces::new(paint, bottle, false),
+                                aero_bike::Pieces::new(paint, bottle, true),
                             ],
                         ));
                     }
@@ -965,9 +968,21 @@ impl GpuWorld {
                         pieces[usize::from(i > 0)].place(&pose, &joints, &mut rider);
                     }
                 }
-                None => rider.extend(mesh::bike(&pose, &joints).v),
+                None => {
+                    let b = scene.bottle;
+                    let bottle = srgb(b[0], b[1], b[2]);
+                    rider.extend(mesh::bike_with(&pose, &joints, bottle).v);
+                }
             }
-            skins.push((body::skinning(&self.rest_inverse, &joints), pose.jersey));
+            // Your kit as you chose it; other riders in the usual kit.
+            let mut kit = body::DEFAULT_KIT;
+            if i == 0 {
+                for (slot, c) in scene.kit.iter().enumerate() {
+                    kit[slot + 1] = srgb(c[0], c[1], c[2]);
+                }
+            }
+            kit[body::JERSEY] = pose.jersey;
+            skins.push((body::skinning(&self.rest_inverse, &joints), kit));
             rider_shadow.extend_from_slice(&[pos[0], pos[1] + 0.02, pos[2], 0.9]);
             if i == 0 {
                 lamp_pos = add(add(pos, scale(up_r, 1.0)), scale(fwd_r, 0.7));
@@ -3458,10 +3473,11 @@ impl GlState {
         };
         unsafe {
             let p = self.programs.get_mut(program).unwrap();
-            for (bones, tint) in &f.skins {
+            for (bones, kit) in &f.skins {
                 let flat: Vec<f32> = bones.iter().flatten().copied().collect();
                 gl.uniform_matrix_4_f32_slice(p.loc(gl, "u_bones"), false, &flat);
-                p.v3(gl, "u_tint", *tint);
+                let colours: Vec<f32> = kit.iter().flatten().copied().collect();
+                gl.uniform_3_f32_slice(p.loc(gl, "u_kit"), &colours);
                 gl.bind_vertex_array(Some(vao));
                 gl.draw_elements(glow::TRIANGLES, count, glow::UNSIGNED_INT, 0);
             }

@@ -23,6 +23,13 @@ pub struct Settings {
     pub aero_bike: bool,
     /// The aero bike's frame colour.
     pub bike_colour: [u8; 3],
+    /// The rest of the kit: helmet, gloves, socks and shoes.
+    pub helmet_colour: [u8; 3],
+    pub glove_colour: [u8; 3],
+    pub sock_colour: [u8; 3],
+    pub shoe_colour: [u8; 3],
+    /// The water bottle on the bike (its cap is the jersey's colour).
+    pub bottle_colour: [u8; 3],
     pub cda: f32,
     pub crr: f32,
     pub route_id: String,
@@ -120,6 +127,11 @@ impl Default for Settings {
             jersey: [230, 90, 40],
             aero_bike: true,
             bike_colour: [236, 237, 240],
+            helmet_colour: [238, 238, 240],
+            glove_colour: [44, 44, 48],
+            sock_colour: [233, 233, 233],
+            shoe_colour: [238, 238, 239],
+            bottle_colour: [238, 238, 235],
             cda: 0.32,
             crr: 0.004,
             route_id: "valley-loop".into(),

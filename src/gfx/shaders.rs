@@ -1075,7 +1075,8 @@ void main() {
 "#;
 
 /// The rider's body, bent by its bones (`body.rs`): each vertex follows up
-/// to four bones. Negative colours are shares of the jersey colour.
+/// to four bones. A colour (-share, slot, 0) is that share of the kit's
+/// colour in that slot (`body::kit`): jersey, helmet, gloves, socks, shoes.
 pub const SKINNED_VS: &str = r#"
 in vec3 a_pos;
 in vec3 a_nrm;
@@ -1085,7 +1086,7 @@ in vec4 a_bones;
 in vec4 a_weights;
 uniform mat4 u_vp;
 uniform mat4 u_bones[17];
-uniform vec3 u_tint;
+uniform vec3 u_kit[5];
 out vec3 v_pos;
 out vec3 v_nrm;
 out vec3 v_col;
@@ -1099,7 +1100,7 @@ void main() {
     vec4 p = m * vec4(a_pos, 1.0);
     v_pos = p.xyz;
     v_nrm = normalize(mat3(m) * a_nrm);
-    v_col = a_col.r < 0.0 ? -a_col * u_tint : a_col;
+    v_col = a_col.r < 0.0 ? -a_col.r * u_kit[int(a_col.g + 0.5)] : a_col;
     v_mat = a_mat;
     v_h = 0.5;
     gl_Position = u_vp * p;

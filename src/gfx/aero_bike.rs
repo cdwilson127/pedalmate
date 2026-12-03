@@ -383,7 +383,7 @@ pub fn aero_bike(p: &RiderPose, j: &Joints, paint: V3, far: bool) -> Mesh {
         f: j.bike,
         far,
     };
-    still(&mut b, paint);
+    still(&mut b, paint, BOTTLE);
     for x in [REAR_X, FRONT_X] {
         wheel(&mut b, x, p.wheel);
     }
@@ -394,13 +394,17 @@ pub fn aero_bike(p: &RiderPose, j: &Joints, paint: V3, far: bool) -> Mesh {
     b.m
 }
 
-/// Everything that does not move as the bike is ridden.
-fn still(b: &mut Builder, paint: V3) {
+/// The bottle's colour unless the rider chooses another.
+pub const BOTTLE: V3 = [0.86, 0.86, 0.84];
+
+/// Everything that does not move as the bike is ridden; the bottle
+/// coloured `bottle_colour`.
+fn still(b: &mut Builder, paint: V3, bottle_colour: V3) {
     frame(b, paint);
     seat(b);
     cockpit(b);
     drivetrain(b);
-    bottle(b);
+    bottle(b, bottle_colour);
 }
 
 /// The aero bike built once in its own frame (`x` forward, `y` up, `z`
@@ -418,9 +422,9 @@ pub struct Pieces {
 }
 
 impl Pieces {
-    /// The bike with its frame painted `paint`; `far` for the lighter one
-    /// riders further off ride.
-    pub fn new(paint: V3, far: bool) -> Pieces {
+    /// The bike with its frame painted `paint` and its bottle coloured
+    /// `bottle`; `far` for the lighter one riders further off ride.
+    pub fn new(paint: V3, bottle: V3, far: bool) -> Pieces {
         let mut b = Builder {
             m: Mesh::default(),
             f: Frame {
@@ -435,7 +439,7 @@ impl Pieces {
             b.m.mat = MAT_MATT;
             std::mem::take(&mut b.m)
         };
-        still(&mut b, paint);
+        still(&mut b, paint, bottle);
         let still = take(&mut b);
         wheel(&mut b, REAR_X, 0.0);
         let rear = take(&mut b);
@@ -1465,7 +1469,7 @@ fn bottle_cap(b: &mut Builder, cap: V3) {
 const BOTTLE_AXIS: f32 = 0.072;
 
 /// The bottle on the down tube (its cap is `bottle_cap`), in a black cage.
-fn bottle(b: &mut Builder) {
+fn bottle(b: &mut Builder, colour: V3) {
     let (at, out, profile) = bottle_frame();
     let axis = BOTTLE_AXIS;
     b.m.mat = MAT_MATT;
@@ -1473,15 +1477,7 @@ fn bottle(b: &mut Builder) {
         .iter()
         .map(|&(t, r)| (at(t, axis), r, r))
         .collect();
-    b.tube(
-        &body,
-        Shape::Round,
-        out,
-        RIGHT,
-        14,
-        [0.86, 0.86, 0.84],
-        (true, false),
-    );
+    b.tube(&body, Shape::Round, out, RIGHT, 14, colour, (true, false));
     if b.far {
         return;
     }
@@ -1632,7 +1628,7 @@ mod tests {
     fn the_placed_bike_is_the_bike_built_from_scratch() {
         let paint = [0.7, 0.1, 0.05];
         for far in [false, true] {
-            let pieces = Pieces::new(paint, far);
+            let pieces = Pieces::new(paint, BOTTLE, far);
             for (crank, wheel, stand, grade, lean) in [
                 (0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32),
                 (1.3, 4.1, 0.0, 6.0, 0.2),
@@ -1681,7 +1677,7 @@ mod tests {
     fn placing_the_bike_is_quick() {
         let p = pose(1.0, 0.0);
         let j = joints(&p);
-        let pieces = Pieces::new([0.85, 0.86, 0.88], false);
+        let pieces = Pieces::new([0.85, 0.86, 0.88], BOTTLE, false);
         let time = |f: &mut dyn FnMut()| {
             let t = std::time::Instant::now();
             for _ in 0..50 {
@@ -1791,7 +1787,7 @@ mod tests {
         drivetrain(&mut b);
         cranks(&mut b, p.crank);
         pedals(&mut b, p.crank, &j);
-        bottle(&mut b);
+        bottle(&mut b, BOTTLE);
         bottle_cap(&mut b, [0.8; 3]);
         let (gap, at) = verts(&b.m)
             .iter()

@@ -58,28 +58,64 @@ pub enum Paint {
     Lens,
 }
 
+/// The kit's colours the rider chooses: jersey, helmet, gloves, socks and
+/// shoes (linear).
+pub type Kit = [V3; 5];
+pub const JERSEY: usize = 0;
+pub const HELMET: usize = 1;
+pub const GLOVES: usize = 2;
+pub const SOCKS: usize = 3;
+pub const SHOES: usize = 4;
+
+/// The kit as it was before riders chose it (the jersey is filled in).
+pub const DEFAULT_KIT: Kit = [
+    [0.84, 0.33, 0.13],
+    [0.86, 0.86, 0.88],
+    [0.022, 0.022, 0.026],
+    [0.82, 0.82, 0.82],
+    [0.86, 0.86, 0.87],
+];
+
+/// A colour in the kit's slot `slot`, `share` of its brightness: kept in
+/// the body's vertices as (-share, slot, 0) and filled in when drawn
+/// (`kit_colour`, and the skinned shader).
+const fn kit(slot: usize, share: f32) -> V3 {
+    [-share, slot as f32, 0.0]
+}
+
+/// A body vertex's colour, with a kit colour filled in from `kit` (the
+/// Model Lab's; the app's shader does the same).
+#[allow(dead_code)]
+pub fn kit_colour(col: V3, kit: &Kit) -> V3 {
+    if col[0] < 0.0 {
+        scale(kit[(col[1] + 0.5) as usize % 5], -col[0])
+    } else {
+        col
+    }
+}
+
 impl Paint {
-    /// Colour and material. Negative colours are multiples of the jersey
-    /// colour, filled in when drawn.
+    /// Colour and material. Kit colours (the jersey, helmet, gloves, socks
+    /// and shoes) are filled in when drawn: see `kit`.
     fn look(self) -> (V3, f32) {
         let fabric = MAT_FABRIC;
         match self {
             Paint::Skin => ([0.56, 0.34, 0.23], MAT_SKIN),
             Paint::Hair => ([0.045, 0.032, 0.024], fabric),
-            Paint::Jersey => ([-1.0, -1.0, -1.0], fabric),
-            Paint::JerseyDark => ([-0.42, -0.42, -0.42], fabric),
+            Paint::Jersey => (kit(JERSEY, 1.0), fabric),
+            Paint::JerseyDark => (kit(JERSEY, 0.42), fabric),
             Paint::Accent => ([0.82, 0.82, 0.82], fabric),
             Paint::Zip => ([0.03, 0.03, 0.035], MAT_GLOSS),
             Paint::Shorts => ([0.014, 0.014, 0.018], fabric),
             Paint::Gripper => ([0.06, 0.06, 0.066], fabric),
-            Paint::Sock => ([0.82, 0.82, 0.82], fabric),
-            Paint::Shoe => ([0.86, 0.86, 0.87], MAT_GLOSS),
+            Paint::Sock => (kit(SOCKS, 1.0), fabric),
+            Paint::Shoe => (kit(SHOES, 1.0), MAT_GLOSS),
             Paint::Sole => ([0.02, 0.02, 0.022], 0.0),
             Paint::Dial => ([0.03, 0.03, 0.034], MAT_GLOSS),
-            Paint::Glove => ([0.022, 0.022, 0.026], fabric),
-            Paint::Helmet => ([0.86, 0.86, 0.88], MAT_GLOSS),
+            Paint::Glove => (kit(GLOVES, 1.0), fabric),
+            Paint::Helmet => (kit(HELMET, 1.0), MAT_GLOSS),
             Paint::Vent => ([0.02, 0.02, 0.024], 0.0),
-            Paint::HelmetAccent => ([-1.0, -1.0, -1.0], MAT_GLOSS),
+            Paint::HelmetAccent => (kit(JERSEY, 1.0), MAT_GLOSS),
             Paint::Lens => ([0.012, 0.014, 0.024], MAT_GLOSS),
         }
     }
@@ -1348,7 +1384,12 @@ pub fn build(cell: f32) -> Skin {
     let mut vertices = Vec::with_capacity(verts.len() * STRIDE);
     for v in &verts {
         let (col, mat) = v.paint.look();
-        let col = scale(col, v.ao);
+        // (Shading darkens a kit colour's share, not its slot.)
+        let col = if col[0] < 0.0 {
+            [col[0] * v.ao, col[1], col[2]]
+        } else {
+            scale(col, v.ao)
+        };
         vertices.extend_from_slice(&[
             v.p[0], v.p[1], v.p[2], v.n[0], v.n[1], v.n[2], col[0], col[1], col[2], mat,
         ]);

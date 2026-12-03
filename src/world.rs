@@ -439,6 +439,10 @@ pub struct Scene<'a> {
     pub dt: f64,
     /// The bike: the aero bike in this frame colour, or the classic bike.
     pub bike: Option<[u8; 3]>,
+    /// Your kit (helmet, gloves, socks, shoes) and bottle (sRGB). Other
+    /// riders wear the usual kit, in their own jerseys.
+    pub kit: [[u8; 3]; 4],
+    pub bottle: [u8; 3],
 }
 
 /// Your lane, and the one a companion rides in (to your left).

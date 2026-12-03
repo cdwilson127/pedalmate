@@ -1702,8 +1702,15 @@ pub fn joints(p: &RiderPose) -> Joints {
     }
 }
 
-/// The bike for the pose `j`: frame, wheels, bars, cranks and pedals.
+/// The bike for the pose `j`: frame, wheels, bars, cranks and pedals (the
+/// Model Lab's and the tests'; the app colours the bottle).
+#[allow(dead_code)]
 pub fn bike(p: &RiderPose, j: &Joints) -> Mesh {
+    bike_with(p, j, [0.78, 0.78, 0.78])
+}
+
+/// The bike for the pose `j`, its bottle coloured `bottle`.
+pub fn bike_with(p: &RiderPose, j: &Joints, bottle: V3) -> Mesh {
     use std::f32::consts::{PI, TAU};
     let mut m = Mesh::default();
     let bike = j.bike;
@@ -1711,7 +1718,7 @@ pub fn bike(p: &RiderPose, j: &Joints) -> Mesh {
     let rubber = [0.012, 0.012, 0.014];
     let frame = [0.028, 0.03, 0.036];
     let metal = [0.22, 0.22, 0.23];
-    let white = [0.78, 0.78, 0.78];
+    let white = bottle;
     let jersey = p.jersey;
 
     // Wheels: tyre, rim, hub and spokes that turn with the road.

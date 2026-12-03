@@ -190,7 +190,16 @@ pub extern "C" fn pose(
                 nn = add(nn, scale([tn[0], tn[1], tn[2]], w));
             }
             let nn = norm(nn);
-            // Negative colours are shares of the jersey colour.
+            // Kit colours (here the jersey chosen, the rest as they come).
+            #[cfg(lab_kit)]
+            let c = {
+                let mut kit = body::DEFAULT_KIT;
+                kit[0] = [r, g, b];
+                body::kit_colour([s[6], s[7], s[8]], &kit)
+            };
+            // Releases before kit colours: negative colours are shares of
+            // the jersey.
+            #[cfg(not(lab_kit))]
             let c = if s[6] < 0.0 {
                 [-s[6] * r, -s[7] * g, -s[8] * b]
             } else {

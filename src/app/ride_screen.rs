@@ -561,6 +561,16 @@ impl App {
                 .settings
                 .aero_bike
                 .then_some(self.store.settings.bike_colour),
+            kit: {
+                let s = &self.store.settings;
+                [
+                    s.helmet_colour,
+                    s.glove_colour,
+                    s.sock_colour,
+                    s.shoe_colour,
+                ]
+            },
+            bottle: self.store.settings.bottle_colour,
         };
         let plan = self.hud_plan(view, controls);
         let gpu = self.store.settings.gpu_3d && self.gpu_capable && self.gpu.error().is_none();
