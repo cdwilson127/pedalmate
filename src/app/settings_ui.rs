@@ -263,7 +263,11 @@ impl App {
     /// front.
     fn rider_preview(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
-            for (label, yaw) in [("Side", 0.0f32), ("¾", 0.7), ("Front", 1.5708)] {
+            for (label, yaw) in [
+                ("Side", 0.0f32),
+                ("¾", 0.7),
+                ("Front", std::f32::consts::FRAC_PI_2),
+            ] {
                 let on = (self.preview_yaw - yaw).abs() < 0.01;
                 if ui.selectable_label(on, label).clicked() {
                     self.preview_yaw = yaw;
