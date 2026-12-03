@@ -28,6 +28,7 @@ mod bench;
 mod calendar_screen;
 mod devices_screen;
 mod history_screen;
+mod home_screen;
 mod hud;
 mod progress_screen;
 mod recording;
@@ -46,6 +47,7 @@ pub(crate) use widgets::{cadence_edit, pct_edit, secs_edit};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Tab {
+    Home,
     Ride,
     Workouts,
     Plan,
@@ -1251,6 +1253,7 @@ impl App {
             )
             .show(ui, |ui| self.top_bar(ui));
         egui::CentralPanel::default_margins().show(ui, |ui| match self.tab {
+            Tab::Home => self.home_tab(ui),
             Tab::Ride => self.ride_tab(ui),
             Tab::Workouts => self.workouts_tab(ui),
             Tab::Plan => self.plan_tab(ui),
@@ -1324,6 +1327,7 @@ impl App {
                 ui.add_space(18.0);
             }
             for (tab, label) in [
+                (Tab::Home, "Home"),
                 (Tab::Ride, "Ride"),
                 (Tab::Workouts, "Workouts"),
                 (Tab::Plan, "Calendar & Plan"),

@@ -149,13 +149,16 @@ pub fn workout_profile(
         4.0,
         4.0,
     ));
-    painter.text(
-        Pos2::new(plot.left() + 2.0, fy - 2.0),
-        Align2::LEFT_BOTTOM,
-        format!("FTP {ftp:.0} W"),
-        crate::theme::medium(10.0),
-        Color32::from_white_alpha(170),
-    );
+    // (Not on a thumbnail, where it would cover the workout.)
+    if plot.width() > 160.0 {
+        painter.text(
+            Pos2::new(plot.left() + 2.0, fy - 2.0),
+            Align2::LEFT_BOTTOM,
+            format!("FTP {ftp:.0} W"),
+            crate::theme::medium(10.0),
+            Color32::from_white_alpha(170),
+        );
+    }
     if !actual.is_empty() && ftp > 0.0 {
         let pts: Vec<Pos2> = actual
             .iter()
