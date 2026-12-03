@@ -275,18 +275,12 @@ impl App {
             }
         });
         let (rect, resp) =
-            ui.allocate_exact_size(Vec2::new(ui.available_width(), 340.0), Sense::drag());
+            ui.allocate_exact_size(Vec2::new(ui.available_width(), 380.0), Sense::drag());
         if resp.dragged() {
             self.preview_yaw =
                 (self.preview_yaw + resp.drag_delta().x * 0.01).rem_euclid(std::f32::consts::TAU);
         }
         let painter = ui.painter_at(rect);
-        // A soft floor for them to stand on.
-        painter.add(egui::epaint::EllipseShape::filled(
-            Pos2::new(rect.center().x, rect.bottom() - 64.0),
-            Vec2::new(rect.width().min(560.0) * 0.36, 30.0),
-            Color32::from_white_alpha(10),
-        ));
         let s = &self.store.settings;
         if s.gpu_3d && self.gpu_capable && self.gpu.error().is_none() {
             let look = crate::gfx::Preview {

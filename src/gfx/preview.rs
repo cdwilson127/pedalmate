@@ -94,6 +94,122 @@ void main() {
 }
 "#;
 
+/// Puts the smooth, multisampled preview on the screen, its edges blending
+/// into the card behind it.
+const PREVIEW_COPY_VS: &str = r#"
+out vec2 v_uv;
+void main() {
+    vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
+    v_uv = p;
+    gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
+}
+"#;
+
+const PREVIEW_COPY_FS: &str = r#"
+in vec2 v_uv;
+uniform sampler2D u_tex;
+out vec4 frag;
+void main() {
+    frag = texture(u_tex, v_uv);
+}
+"#;
+
+/// Where the preview is drawn first: multisampled, so thin spokes and edges
+/// come out smooth (the window itself may not be), then resolved into a
+/// texture that goes on the screen.
+pub(super) struct PreviewTarget {
+    w: i32,
+    h: i32,
+    ms_fbo: glow::Framebuffer,
+    ms_color: glow::Renderbuffer,
+    ms_depth: glow::Renderbuffer,
+    fbo: glow::Framebuffer,
+    tex: glow::Texture,
+    vao: glow::VertexArray,
+}
+
+impl PreviewTarget {
+    unsafe fn new(gl: &glow::Context, w: i32, h: i32) -> Result<PreviewTarget, String> {
+        unsafe {
+            let samples = 8.min(gl.get_parameter_i32(glow::MAX_SAMPLES).max(1));
+            let ms_color = gl.create_renderbuffer()?;
+            gl.bind_renderbuffer(glow::RENDERBUFFER, Some(ms_color));
+            gl.renderbuffer_storage_multisample(glow::RENDERBUFFER, samples, glow::RGBA8, w, h);
+            let ms_depth = gl.create_renderbuffer()?;
+            gl.bind_renderbuffer(glow::RENDERBUFFER, Some(ms_depth));
+            gl.renderbuffer_storage_multisample(
+                glow::RENDERBUFFER,
+                samples,
+                glow::DEPTH_COMPONENT24,
+                w,
+                h,
+            );
+            let ms_fbo = gl.create_framebuffer()?;
+            gl.bind_framebuffer(glow::FRAMEBUFFER, Some(ms_fbo));
+            gl.framebuffer_renderbuffer(
+                glow::FRAMEBUFFER,
+                glow::COLOR_ATTACHMENT0,
+                glow::RENDERBUFFER,
+                Some(ms_color),
+            );
+            gl.framebuffer_renderbuffer(
+                glow::FRAMEBUFFER,
+                glow::DEPTH_ATTACHMENT,
+                glow::RENDERBUFFER,
+                Some(ms_depth),
+            );
+            let ok = gl.check_framebuffer_status(glow::FRAMEBUFFER) == glow::FRAMEBUFFER_COMPLETE;
+            let tex = GlState::texture(
+                gl,
+                w,
+                h,
+                glow::RGBA8,
+                glow::RGBA,
+                glow::UNSIGNED_BYTE,
+                glow::LINEAR,
+            )?;
+            let fbo = gl.create_framebuffer()?;
+            gl.bind_framebuffer(glow::FRAMEBUFFER, Some(fbo));
+            gl.framebuffer_texture_2d(
+                glow::FRAMEBUFFER,
+                glow::COLOR_ATTACHMENT0,
+                glow::TEXTURE_2D,
+                Some(tex),
+                0,
+            );
+            let ok =
+                ok && gl.check_framebuffer_status(glow::FRAMEBUFFER) == glow::FRAMEBUFFER_COMPLETE;
+            let vao = gl.create_vertex_array()?;
+            let t = PreviewTarget {
+                w,
+                h,
+                ms_fbo,
+                ms_color,
+                ms_depth,
+                fbo,
+                tex,
+                vao,
+            };
+            if !ok {
+                t.delete(gl);
+                return Err("the preview's render target is not supported".into());
+            }
+            Ok(t)
+        }
+    }
+
+    unsafe fn delete(&self, gl: &glow::Context) {
+        unsafe {
+            gl.delete_framebuffer(self.ms_fbo);
+            gl.delete_renderbuffer(self.ms_color);
+            gl.delete_renderbuffer(self.ms_depth);
+            gl.delete_framebuffer(self.fbo);
+            gl.delete_texture(self.tex);
+            gl.delete_vertex_array(self.vao);
+        }
+    }
+}
+
 impl GpuWorld {
     /// Draw the preview into `rect`.
     pub fn draw_preview(&mut self, painter: &egui::Painter, rect: Rect, look: &Preview) {
@@ -129,10 +245,11 @@ impl GpuWorld {
             kit[slot + 1] = s(*c);
         }
         // A camera going round the middle of rider and bike.
-        let centre = [0.05, 0.78, 0.0];
-        let dist = 3.3;
+        // Far enough that rider and bike fit whichever way they face.
+        let centre = [0.05, 0.76, 0.0];
+        let dist = 4.4;
         let (sy, cy) = look.yaw.sin_cos();
-        let cam = add(centre, [sy * dist, 0.42, cy * dist]);
+        let cam = add(centre, [sy * dist, 0.5, cy * dist]);
         let view = look_at(cam, centre, [0.0, 1.0, 0.0]);
         let aspect = rect.width() / rect.height().max(1.0);
         let vp = mul(&perspective(0.5, aspect, 0.1, 50.0), &view);
@@ -144,9 +261,9 @@ impl GpuWorld {
             kit,
         });
         let state = self.gl.clone();
-        let cb = egui_glow::CallbackFn::new(move |_info, p| {
+        let cb = egui_glow::CallbackFn::new(move |info, p| {
             if let Ok(mut st) = state.lock() {
-                st.paint_preview(p.gl(), &frame);
+                st.paint_preview(p.gl(), &info, &frame);
             }
         });
         painter.add(egui::PaintCallback {
@@ -181,11 +298,19 @@ impl GpuWorld {
 impl GlState {
     /// Draw the preview where egui has put it (the viewport and scissor are
     /// already set to it), over the card behind it.
-    pub(super) fn paint_preview(&mut self, gl: &glow::Context, f: &PreviewFrame) {
+    pub(super) fn paint_preview(
+        &mut self,
+        gl: &glow::Context,
+        info: &egui::PaintCallbackInfo,
+        f: &PreviewFrame,
+    ) {
         if self.error.is_some() {
             return;
         }
         unsafe {
+            // Where egui is drawing, noted before making the target below
+            // (which leaves its own framebuffer bound).
+            let screen = gl.get_parameter_framebuffer(glow::DRAW_FRAMEBUFFER_BINDING);
             if !self.ready {
                 if let Err(e) = self.init(gl) {
                     self.error = Some(e);
@@ -219,6 +344,15 @@ impl GlState {
                             &skinned,
                         )
                     })
+                    .and_then(|_| {
+                        self.compile(
+                            gl,
+                            "preview_copy",
+                            &[PREVIEW_COPY_VS],
+                            &[PREVIEW_COPY_FS],
+                            &[],
+                        )
+                    })
                 {
                     self.error = Some(e);
                     return;
@@ -246,11 +380,40 @@ impl GlState {
             }
             let count = (f.bike.len() / mesh::VERTEX_STRIDE) as i32;
 
+            // Into the multisampled target, the size of the preview on the
+            // screen in pixels.
+            let view = info.viewport_in_pixels();
+            let (w, h) = (view.width_px.max(1), view.height_px.max(1));
+            if self
+                .preview_target
+                .as_ref()
+                .is_none_or(|t| (t.w, t.h) != (w, h))
+            {
+                if let Some(t) = self.preview_target.take() {
+                    t.delete(gl);
+                }
+                match PreviewTarget::new(gl, w, h) {
+                    Ok(t) => self.preview_target = Some(t),
+                    Err(e) => {
+                        gl.bind_framebuffer(glow::FRAMEBUFFER, screen);
+                        self.error = Some(e);
+                        return;
+                    }
+                }
+            }
+            let (ms_fbo, fbo, tex, vao) = {
+                let t = self.preview_target.as_ref().unwrap();
+                (t.ms_fbo, t.fbo, t.tex, t.vao)
+            };
+            gl.bind_framebuffer(glow::FRAMEBUFFER, Some(ms_fbo));
+            gl.viewport(0, 0, w, h);
+            gl.disable(glow::SCISSOR_TEST);
+            gl.clear_color(0.0, 0.0, 0.0, 0.0);
+            gl.clear_depth_f32(1.0);
+            gl.clear(glow::COLOR_BUFFER_BIT | glow::DEPTH_BUFFER_BIT);
             gl.enable(glow::DEPTH_TEST);
             gl.depth_func(glow::LEQUAL);
             gl.depth_mask(true);
-            gl.clear_depth_f32(1.0);
-            gl.clear(glow::DEPTH_BUFFER_BIT);
             gl.disable(glow::BLEND);
             gl.disable(glow::CULL_FACE);
 
@@ -274,11 +437,38 @@ impl GlState {
                 gl.bind_vertex_array(Some(vao));
                 gl.draw_elements(glow::TRIANGLES, n, glow::UNSIGNED_INT, 0);
             }
+            // Resolve the samples, then lay the picture on the screen where
+            // egui put the preview (its edges blending into the card).
+            gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(ms_fbo));
+            gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, Some(fbo));
+            gl.blit_framebuffer(
+                0,
+                0,
+                w,
+                h,
+                0,
+                0,
+                w,
+                h,
+                glow::COLOR_BUFFER_BIT,
+                glow::NEAREST,
+            );
+            gl.bind_framebuffer(glow::FRAMEBUFFER, screen);
+            gl.viewport(view.left_px, view.from_bottom_px, w, h);
+            gl.disable(glow::DEPTH_TEST);
+            gl.enable(glow::SCISSOR_TEST);
+            gl.enable(glow::BLEND);
+            gl.blend_func(glow::ONE, glow::ONE_MINUS_SRC_ALPHA);
+            let p = self.programs.get_mut("preview_copy").unwrap();
+            gl.use_program(Some(p.id));
+            gl.active_texture(glow::TEXTURE0);
+            gl.bind_texture(glow::TEXTURE_2D, Some(tex));
+            gl.uniform_1_i32(p.loc(gl, "u_tex"), 0);
+            gl.bind_vertex_array(Some(vao));
+            gl.draw_arrays(glow::TRIANGLES, 0, 3);
             // Back as egui left it.
             gl.bind_vertex_array(None);
             gl.use_program(None);
-            gl.disable(glow::DEPTH_TEST);
-            gl.enable(glow::BLEND);
         }
     }
 }

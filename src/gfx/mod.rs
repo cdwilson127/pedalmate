@@ -1486,6 +1486,8 @@ struct GlState {
     skin: Option<Buffers>,
     /// The bike in Settings' preview of your rider, refilled each frame.
     preview_bike: Option<Buffers>,
+    /// Where the preview is drawn smooth before it goes on the screen.
+    preview_target: Option<preview::PreviewTarget>,
     skin_tried: bool,
     pub error: Option<String>,
     programs: HashMap<&'static str, Program>,
