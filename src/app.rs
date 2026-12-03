@@ -316,7 +316,7 @@ impl App {
             paths,
             dirty: false,
             last_save: Instant::now(),
-            tab: Tab::Ride,
+            tab: Tab::Home,
             adapter: None,
             scanning: false,
             found: Vec::new(),
@@ -446,6 +446,10 @@ impl App {
             app.check_for_update();
         }
         app.recover_checkpoint();
+        // A ride brought back from a checkpoint opens where it is ridden.
+        if app.ride_active() {
+            app.tab = Tab::Ride;
+        }
         if app.store.settings.remote_enabled {
             app.start_remote();
         }
@@ -548,6 +552,7 @@ impl App {
                 }
             }
             app.ride.start();
+            app.tab = Tab::Ride;
             return app;
         }
         // Offer today's planned workout on the ride screen.
