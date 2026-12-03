@@ -10,7 +10,8 @@
 use super::body::MAT_FABRIC;
 use super::math::*;
 use super::mesh::{
-    hued, rnd, rough, tinted, Crown, Mesh, MAT_GLOSS, MAT_LAMP, MAT_LEAF, MAT_MATT, VERTEX_STRIDE,
+    hued, rnd, rough, tinted, Crown, Mesh, MAT_GLOSS, MAT_LAMP, MAT_LEAF, MAT_MATT, MAT_PAPER,
+    VERTEX_STRIDE,
 };
 
 // ---- trees ------------------------------------------------------------------
@@ -1140,6 +1141,7 @@ pub fn minka() -> Mesh {
             continue;
         }
         // Paper in a lattice of thin bars.
+        m.mat = MAT_PAPER;
         m.quad(
             [x0, sy0, z],
             [x0 + pw, sy0, z],
@@ -1147,6 +1149,7 @@ pub fn minka() -> Mesh {
             [x0, sy1, z],
             PAPER,
         );
+        m.mat = MAT_MATT;
         let bar = 0.018;
         let zb = z + 0.012;
         m.quad(

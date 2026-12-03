@@ -8,6 +8,8 @@ pub const VERTEX_STRIDE: usize = 10;
 
 pub const MAT_MATT: f32 = 0.0;
 pub const MAT_WINDOW: f32 = 1.0;
+/// Paper screens (shoji): matt by day, lit from inside after dark.
+pub const MAT_PAPER: f32 = 1.25;
 pub const MAT_LAMP: f32 = 2.0;
 pub const MAT_GLOSS: f32 = 3.0;
 pub const MAT_REFLECTOR: f32 = 4.0;

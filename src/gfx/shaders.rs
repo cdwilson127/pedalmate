@@ -1008,7 +1008,8 @@ void main() {
 }
 "#;
 
-/// Materials (`a_mat`): 0 matt, 1 window (lit at night), 2 lamp, 3 glossy,
+/// Materials (`a_mat`): 0 matt, 1 window (lit at night), 1.25 paper screen
+/// (lit at night, matt by day), 2 lamp, 3 glossy,
 /// 4 reflector, 5 leaves, 6 skin, 7 fabric, 8 smoke.
 pub const OBJECT_FS: &str = r#"
 in vec3 v_pos;
@@ -1059,7 +1060,10 @@ void main() {
         float fres = 0.04 + 0.96 * pow(1.0 - max(dot(view, n), 0.0), 5.0);
         lit += u_sun_col * vis * (0.06 + gloss * 0.9) * pow(max(dot(n, h), 0.0), 30.0 + gloss * 90.0);
         lit += sky_color(reflect(-view, n)) * fres * gloss * 0.35;
-        if (v_mat > 0.5 && v_mat < 1.5) {
+        if (v_mat > 1.1 && v_mat < 1.5) {
+            // Paper screens: matt by day, lit warm from inside after dark.
+            lit += vec3(1.0, 0.7, 0.36) * u_night * 0.8;
+        } else if (v_mat > 0.5 && v_mat < 1.5) {
             // Windows mirror the sky by day and glow warm after dark.
             lit = mix(lit, sky_color(reflect(-view, n)), 0.35 * (1.0 - u_night));
             lit += vec3(1.0, 0.62, 0.25) * u_night * 0.9;
