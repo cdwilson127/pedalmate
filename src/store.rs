@@ -29,6 +29,8 @@ pub struct Settings {
     pub auto_connect: Vec<String>,
     /// Ride screen: 3D world (true) or numbers dashboard (false).
     pub view_3d: bool,
+    /// How big the screens' text and controls are (1 is as designed).
+    pub ui_scale: f32,
     /// Show the trainer's wheel speed rather than virtual speed.
     pub trainer_speed: bool,
     /// Riding close behind the pacer or a ghost saves effort.
@@ -123,6 +125,7 @@ impl Default for Settings {
             route_id: "valley-loop".into(),
             auto_connect: Vec::new(),
             view_3d: true,
+            ui_scale: 1.0,
             trainer_speed: true,
             drafting: true,
             flat_workouts: false,

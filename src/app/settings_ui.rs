@@ -616,6 +616,32 @@ impl App {
                 },
             );
         });
+        let mut scale = s.ui_scale;
+        card(ui, "Interface", |ui| {
+            row(
+                ui,
+                "Interface size",
+                "Makes the text, buttons and panels bigger or smaller; the 3D view stays sharp.",
+                |ui| {
+                    egui::ComboBox::from_id_salt("ui-scale")
+                        .selected_text(format!("{:.0}%", scale * 100.0))
+                        .show_ui(ui, |ui| {
+                            for pct in [75, 80, 90, 100, 110, 125, 150, 175, 200] {
+                                ui.selectable_value(
+                                    &mut scale,
+                                    pct as f32 / 100.0,
+                                    format!("{pct}%"),
+                                );
+                            }
+                        });
+                },
+            );
+        });
+        if scale != s.ui_scale {
+            s.ui_scale = scale;
+            ui.ctx().set_zoom_factor(scale);
+            changed = true;
+        }
         card(ui, "Ride screen", |ui| {
             changed |= row(ui, "Show", "Press V while riding to switch.", |ui| {
                 ui.horizontal(|ui| {

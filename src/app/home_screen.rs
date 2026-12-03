@@ -192,7 +192,9 @@ impl App {
                         .filter(|(p, _)| (monday..=sunday).contains(&p.date))
                         .collect();
                     let planned_secs: f32 = week.iter().map(|(_, w)| w.duration()).sum();
-                    let planned_tss: f32 = week.iter().map(|(_, w)| w.load().1).sum();
+                    // (An empty sum of floats is -0: kept at 0 so it never shows as "-0".)
+                    let planned_tss: f32 =
+                        week.iter().map(|(_, w)| w.load().1).sum::<f32>().max(0.0);
                     let done = crate::progress::totals_between(&self.store.history, monday, today);
                     let (_, _, tsb) =
                         crate::progress::fitness(&self.store.history, today, 120).today();
@@ -202,7 +204,12 @@ impl App {
                                 .font(theme::semibold(18.0))
                                 .color(theme::TEXT),
                         );
+                        // Nothing planned or ridden this week: nothing to sum up.
+                        let anything = !week.is_empty() || done.rides > 0;
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if !anything {
+                                return;
+                            }
                             ui.label(
                                 RichText::new(format!(
                                     "{} of {} · {:.0} of {:.0} TSS · Form {:+.0}, {}",

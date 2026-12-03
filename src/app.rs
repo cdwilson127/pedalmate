@@ -305,6 +305,8 @@ impl App {
         if !store.history.is_empty() || !store.settings.auto_connect.is_empty() {
             store.settings.onboarded = true;
         }
+        cc.egui_ctx
+            .set_zoom_factor(store.settings.ui_scale.clamp(0.5, 3.0));
         let sound = Sound::new(paths.data.join("sounds"), store.settings.volume);
         let dev = devices::spawn(cc.egui_ctx.clone());
         let s = &store.settings;
