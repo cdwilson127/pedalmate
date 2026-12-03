@@ -382,8 +382,19 @@ impl GlState {
 
             // Into the multisampled target, the size of the preview on the
             // screen in pixels.
-            let view = info.viewport_in_pixels();
-            let (w, h) = (view.width_px.max(1), view.height_px.max(1));
+            // The whole preview in pixels, even where it runs off the window
+            // as the page scrolls (egui's own viewport stops at the window's
+            // edge, which would squeeze the picture into what is left); the
+            // scissor egui has set keeps it to the part that shows.
+            let ppp = info.pixels_per_point;
+            let r = info.viewport;
+            let left = (r.min.x * ppp).round() as i32;
+            let top = (r.min.y * ppp).round() as i32;
+            let (w, h) = (
+                (((r.max.x * ppp).round() as i32) - left).max(1),
+                (((r.max.y * ppp).round() as i32) - top).max(1),
+            );
+            let from_bottom = info.screen_size_px[1] as i32 - top - h;
             if self
                 .preview_target
                 .as_ref()
@@ -454,7 +465,7 @@ impl GlState {
                 glow::NEAREST,
             );
             gl.bind_framebuffer(glow::FRAMEBUFFER, screen);
-            gl.viewport(view.left_px, view.from_bottom_px, w, h);
+            gl.viewport(left, from_bottom, w, h);
             gl.disable(glow::DEPTH_TEST);
             gl.enable(glow::SCISSOR_TEST);
             gl.enable(glow::BLEND);
