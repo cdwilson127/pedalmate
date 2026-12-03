@@ -115,7 +115,8 @@ impl Paint {
             Paint::Glove => (kit(GLOVES, 1.0), fabric),
             Paint::Helmet => (kit(HELMET, 1.0), MAT_GLOSS),
             Paint::Vent => ([0.02, 0.02, 0.024], 0.0),
-            Paint::HelmetAccent => (kit(JERSEY, 1.0), MAT_GLOSS),
+            // A darker shade of the helmet down its middle ridge.
+            Paint::HelmetAccent => (kit(HELMET, 0.6), MAT_GLOSS),
             Paint::Lens => ([0.012, 0.014, 0.024], MAT_GLOSS),
         }
     }
