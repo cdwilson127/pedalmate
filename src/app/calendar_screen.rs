@@ -13,6 +13,8 @@ impl App {
                 ui.heading("Generate a plan");
                 ui.add_space(4.0);
                 egui::ComboBox::from_label("Goal")
+                    .width(180.0)
+                    .truncate()
                     .selected_text(self.plan_cfg.goal.label())
                     .show_ui(ui, |ui| {
                         for g in Goal::ALL {
@@ -23,7 +25,10 @@ impl App {
                 ui.add_space(6.0);
                 ui.label("Start date");
                 date_picker(ui, &mut self.plan_cfg.start);
-                ui.add(egui::Slider::new(&mut self.plan_cfg.weeks, 2..=16).text("weeks"));
+                ui.horizontal(|ui| {
+                    ui.add(egui::Slider::new(&mut self.plan_cfg.weeks, 2..=16).show_value(false));
+                    fixed_value(ui, 70.0, format!("{} weeks", self.plan_cfg.weeks));
+                });
                 ui.add_space(6.0);
                 ui.label("Riding days");
                 ui.horizontal_wrapped(|ui| {
@@ -32,6 +37,8 @@ impl App {
                     }
                 });
                 egui::ComboBox::from_label("Long ride day")
+                    .width(110.0)
+                    .truncate()
                     .selected_text(plan::weekday_label(self.plan_cfg.long_day))
                     .show_ui(ui, |ui| {
                         for d in 0..7 {
@@ -126,7 +133,11 @@ impl App {
                 {
                     self.month = plan::add_months(self.month, -1);
                 }
-                ui.heading(self.month.format("%B %Y").to_string());
+                fixed_value(
+                    ui,
+                    170.0,
+                    RichText::new(self.month.format("%B %Y").to_string()).heading(),
+                );
                 if icon_button(ui, Icon::Right, "", None)
                     .on_hover_text("Next month")
                     .clicked()
@@ -322,10 +333,15 @@ impl App {
             // Day detail.
             ui.separator();
             ui.horizontal(|ui| {
-                ui.heading(self.sel_day.format("%A %d %B").to_string());
+                fixed_value(
+                    ui,
+                    240.0,
+                    RichText::new(self.sel_day.format("%A %d %B").to_string()).heading(),
+                );
                 ui.separator();
                 egui::ComboBox::from_id_salt("add-wk")
                     .width(220.0)
+                    .truncate()
                     .selected_text(
                         by_id(&self.add_workout)
                             .map(|w| w.name.clone())
@@ -366,20 +382,31 @@ impl App {
                                 ),
                                 None => (format!("{} (missing)", p.workout_id), String::new()),
                             };
-                            ui.label(RichText::new(name).strong());
-                            ui.label(info);
-                            if p.done {
-                                ui.label(
-                                    RichText::new("Done")
-                                        .strong()
-                                        .color(Color32::from_rgb(110, 210, 130)),
-                                );
-                            }
+                            // The workout in a space of its own, so the
+                            // buttons stay put from one day to the next.
+                            fixed_left(ui, 330.0, |ui| {
+                                ui.label(RichText::new(name).strong());
+                                ui.label(info);
+                                if p.done {
+                                    ui.label(
+                                        RichText::new("Done")
+                                            .strong()
+                                            .color(Color32::from_rgb(110, 210, 130)),
+                                    );
+                                }
+                            });
                             if w.is_some() && icon_button(ui, Icon::Play, "Ride", None).clicked() {
                                 action = Some((i, "ride"));
                             }
                             if ui
-                                .button(if p.done { "Mark not done" } else { "Mark done" })
+                                .add_sized(
+                                    [112.0, ui.spacing().interact_size.y],
+                                    egui::Button::new(if p.done {
+                                        "Mark not done"
+                                    } else {
+                                        "Mark done"
+                                    }),
+                                )
                                 .clicked()
                             {
                                 action = Some((i, "toggle"));

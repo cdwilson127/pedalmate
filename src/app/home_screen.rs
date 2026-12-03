@@ -133,24 +133,30 @@ impl App {
                             });
                             return;
                         }
-                        ui.horizontal_wrapped(|ui| {
-                            ui.spacing_mut().item_spacing.x = 6.0;
-                            self.ride_setup(ui);
-                        });
-                        ui.add_space(6.0);
+                        // The choices and a line saying what is set up on
+                        // the left; a big Ride button on the right.
                         ui.horizontal(|ui| {
-                            ui.label(RichText::new(self.setup_summary()).color(theme::TEXT_DIM));
+                            let left = (ui.available_width() - 150.0).max(200.0);
+                            ui.allocate_ui_with_layout(
+                                Vec2::new(left, 0.0),
+                                egui::Layout::top_down(egui::Align::LEFT),
+                                |ui| {
+                                    ui.horizontal_wrapped(|ui| {
+                                        ui.spacing_mut().item_spacing.x = 6.0;
+                                        self.ride_setup(ui);
+                                    });
+                                    ui.add_space(6.0);
+                                    ui.label(
+                                        RichText::new(self.setup_summary()).color(theme::TEXT_DIM),
+                                    );
+                                },
+                            );
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
-                                    if icon_button(
-                                        ui,
-                                        Icon::Play,
-                                        "Ride",
-                                        Some(Color32::from_rgb(36, 150, 84)),
-                                    )
-                                    .on_hover_text("Open the ride and start it")
-                                    .clicked()
+                                    if big_play_button(ui, "Ride", Vec2::new(132.0, 56.0))
+                                        .on_hover_text("Open the ride and start it")
+                                        .clicked()
                                     {
                                         self.go_ride();
                                     }

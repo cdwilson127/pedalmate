@@ -1141,6 +1141,8 @@ impl App {
             changed |= row(ui, "Scenery", "", |ui| {
                 let mut c = false;
                 egui::ComboBox::from_id_salt("random-scenery")
+                    .width(130.0)
+                    .truncate()
                     .selected_text(r.scenery.label())
                     .show_ui(ui, |ui| {
                         for option in route::Scenery::ALL {
@@ -1267,6 +1269,8 @@ impl App {
                     ui.horizontal(|ui| {
                         let mut sc = g.scenery.unwrap_or(route::Scenery::Hills);
                         egui::ComboBox::from_id_salt(("scenery", i))
+                            .width(130.0)
+                            .truncate()
                             .selected_text(sc.label())
                             .show_ui(ui, |ui| {
                                 for option in route::Scenery::ALL {
@@ -1281,6 +1285,8 @@ impl App {
                         }
                         let mut shape = g.shape();
                         egui::ComboBox::from_id_salt(("shape", i))
+                            .width(130.0)
+                            .truncate()
                             .selected_text(shape.label())
                             .show_ui(ui, |ui| {
                                 for option in route::Shape::ALL {

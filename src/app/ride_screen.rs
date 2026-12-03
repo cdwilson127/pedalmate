@@ -201,7 +201,8 @@ impl App {
                 .unwrap_or("Choose workout".into());
             let mut pick = None;
             egui::ComboBox::from_id_salt("ride-workout")
-                .width(150.0)
+                .width(170.0)
+                .truncate()
                 .selected_text(current)
                 .show_ui(ui, |ui| {
                     for w in self.library() {
@@ -222,7 +223,8 @@ impl App {
         let units = self.store.settings.units;
         let mut random = false;
         egui::ComboBox::from_id_salt("ride-route")
-            .width(160.0)
+            .width(300.0)
+            .truncate()
             .selected_text(units.route_name(&self.routes[ri].name))
             .show_ui(ui, |ui| {
                 for (i, r) in self.routes.iter().enumerate() {
@@ -315,7 +317,7 @@ impl App {
                 } else {
                     (Icon::Play, "Resume")
                 };
-                if icon_button(ui, icon, label, None)
+                if fixed_width(ui, 84.0, |ui| icon_button(ui, icon, label, None))
                     .on_hover_text("Space")
                     .clicked()
                 {
@@ -361,7 +363,7 @@ impl App {
                 {
                     self.ride.intensity = (self.ride.intensity - 0.05).max(0.5);
                 }
-                ui.label(format!("{:.0}%", self.ride.intensity * 100.0))
+                fixed_value(ui, 40.0, format!("{:.0}%", self.ride.intensity * 100.0))
                     .on_hover_text("Workout intensity: scales every target");
                 if ui
                     .small_button(" + ")
@@ -376,27 +378,33 @@ impl App {
                 ui.add(
                     egui::Slider::new(&mut self.ride.manual_grade, -5.0..=15.0)
                         .step_by(0.5)
-                        .suffix("%"),
+                        .show_value(false),
                 );
+                fixed_value(ui, 48.0, format!("{:+.1}%", self.ride.manual_grade));
             }
             Mode::HeartRate => {
                 ui.label(RichText::new("Target").color(theme::TEXT_DIM));
                 let zones = self.store.settings.hr_zones();
-                ui.add(
+                ui.add_sized(
+                    [72.0, ui.spacing().interact_size.y],
                     egui::DragValue::new(&mut self.ride.hr_control.target_bpm)
                         .range(80.0..=200.0)
                         .suffix(" bpm"),
                 )
                 .on_hover_text("Up/Down arrow keys change it by 2 bpm");
                 let z = zones.zone(self.ride.hr_control.target_bpm);
-                ui.label(RichText::new(charts::HR_ZONE_NAMES[z]).color(charts::hr_zone_color(z)));
+                fixed_value(
+                    ui,
+                    104.0,
+                    RichText::new(charts::HR_ZONE_NAMES[z]).color(charts::hr_zone_color(z)),
+                );
             }
             Mode::Route => {
                 ui.label(RichText::new("Hills").color(theme::TEXT_DIM));
                 if ui
                     .add(
                         egui::Slider::new(&mut self.store.settings.difficulty, 0.0..=1.0)
-                            .custom_formatter(|v, _| format!("{:.0}%", v * 100.0)),
+                            .show_value(false),
                     )
                     .on_hover_text(
                         "How much of the road's gradient the trainer gives you: 100% feels \
@@ -407,6 +415,11 @@ impl App {
                 {
                     self.mark_dirty();
                 }
+                fixed_value(
+                    ui,
+                    40.0,
+                    format!("{:.0}%", self.store.settings.difficulty * 100.0),
+                );
             }
         }
         if let Some((label, note, warn)) = self.gear_status() {
@@ -425,7 +438,7 @@ impl App {
             } else {
                 theme::TEXT
             };
-            let shown = ui.label(RichText::new(&label).color(colour).strong());
+            let shown = fixed_value(ui, 150.0, RichText::new(&label).color(colour).strong());
             if let Some(n) = note {
                 shown.on_hover_text(match self.ride.gearing {
                     ride::Gearing::NoCadence => {
@@ -705,7 +718,7 @@ impl App {
             format!("{} · {}", s.time_of_day.label(), s.weather.label())
         };
         let mut changed = false;
-        ui.menu_button(format!("{label} ▾"), |ui| {
+        fixed_menu(ui, 116.0, format!("{label} ▾"), |ui| {
             ui.set_min_width(170.0);
             ui.label(RichText::new("Time of day").weak());
             for t in TimeOfDay::ALL {
@@ -744,7 +757,7 @@ impl App {
             .collect();
         let ftp = self.store.settings.ftp;
         let mut load = None;
-        ui.menu_button(format!("{label} ▾"), |ui| {
+        fixed_menu(ui, 116.0, format!("{label} ▾"), |ui| {
             ui.set_min_width(260.0);
             if ui
                 .selectable_label(self.ride.companion.is_none(), "Ride alone")

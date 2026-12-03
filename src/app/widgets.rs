@@ -359,7 +359,11 @@ pub(super) fn date_picker(ui: &mut egui::Ui, date: &mut NaiveDate) -> bool {
             *date -= Duration::days(1);
             changed = true;
         }
-        ui.label(RichText::new(date.format("%a %d %b %Y").to_string()).font(theme::medium(13.0)));
+        fixed_value(
+            ui,
+            118.0,
+            RichText::new(date.format("%a %d %b %Y").to_string()).font(theme::medium(13.0)),
+        );
         if icon_button(ui, Icon::Right, "", None)
             .on_hover_text("Next day")
             .clicked()
@@ -540,4 +544,96 @@ pub(super) fn zone_breakdown(ui: &mut egui::Ui, s: &Summary) {
         &charts::HR_ZONE_NAMES,
         &charts::hr_zone_color,
     );
+}
+
+/// A space exactly `w` wide in a row, whatever is put in it: so a control
+/// whose text changes (a value, a name, Pause and Resume) never moves the
+/// ones after it. Its contents are centred in it.
+pub(super) fn fixed_width<R>(ui: &mut egui::Ui, w: f32, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    fixed_aligned(ui, w, egui::Align::Center, add)
+}
+
+/// As `fixed_width`, its contents from the left.
+pub(super) fn fixed_left<R>(ui: &mut egui::Ui, w: f32, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    fixed_aligned(ui, w, egui::Align::Min, add)
+}
+
+fn fixed_aligned<R>(
+    ui: &mut egui::Ui,
+    w: f32,
+    align: egui::Align,
+    add: impl FnOnce(&mut egui::Ui) -> R,
+) -> R {
+    let h = ui.spacing().interact_size.y;
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(w, h), Sense::hover());
+    let mut child = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(rect)
+            .layout(egui::Layout::left_to_right(egui::Align::Center).with_main_align(align)),
+    );
+    child.set_clip_rect(rect.intersect(ui.clip_rect()));
+    add(&mut child)
+}
+
+/// A value shown in a space `w` wide (see `fixed_width`).
+pub(super) fn fixed_value(
+    ui: &mut egui::Ui,
+    w: f32,
+    text: impl Into<egui::WidgetText>,
+) -> egui::Response {
+    fixed_width(ui, w, |ui| ui.label(text))
+}
+
+/// A menu whose button is `w` wide, its label cut short to fit.
+pub(super) fn fixed_menu<R>(
+    ui: &mut egui::Ui,
+    w: f32,
+    label: impl Into<egui::WidgetText>,
+    add: impl FnOnce(&mut egui::Ui) -> R,
+) -> egui::InnerResponse<Option<R>> {
+    let h = ui.spacing().interact_size.y;
+    let button = egui::Button::new(label)
+        .min_size(Vec2::new(w, h))
+        .truncate();
+    let (resp, inner) = fixed_width(ui, w, |ui| {
+        egui::containers::menu::MenuButton::from_button(button).ui(ui, add)
+    });
+    egui::InnerResponse::new(inner.map(|i| i.inner), resp)
+}
+
+/// A big green button with a play sign: the way into a ride.
+pub(super) fn big_play_button(ui: &mut egui::Ui, text: &str, size: Vec2) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+    if ui.is_rect_visible(rect) {
+        let p = ui.painter();
+        let fill = if resp.is_pointer_button_down_on() {
+            Color32::from_rgb(28, 124, 70)
+        } else if resp.hovered() {
+            Color32::from_rgb(44, 170, 98)
+        } else {
+            Color32::from_rgb(36, 150, 84)
+        };
+        p.rect_filled(rect, CornerRadius::same(14), fill);
+        let font = theme::semibold(18.0);
+        let galley = p.layout_no_wrap(text.to_string(), font, Color32::WHITE);
+        let icon = 16.0;
+        let gap = 10.0;
+        let w = icon + gap + galley.size().x;
+        let x = rect.center().x - w / 2.0;
+        paint_icon(
+            p,
+            Rect::from_center_size(
+                Pos2::new(x + icon / 2.0, rect.center().y),
+                Vec2::splat(icon),
+            ),
+            Icon::Play,
+            Color32::WHITE,
+        );
+        p.galley(
+            Pos2::new(x + icon + gap, rect.center().y - galley.size().y / 2.0),
+            galley,
+            Color32::WHITE,
+        );
+    }
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
