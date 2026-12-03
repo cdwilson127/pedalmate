@@ -37,73 +37,69 @@ impl App {
         ui.columns(2, |cols| {
             let ui = &mut cols[0];
             egui::ScrollArea::vertical().id_salt("devices-left").auto_shrink([false, false]).show(ui, |ui| {
-                ui.heading("Bluetooth devices");
-                match &self.adapter {
-                    None => {
-                        ui.label("Starting Bluetooth…");
+                ui.add_space(4.0);
+                // What is connected now, first: the cards say what each one does.
+                section(ui, "Connected", "Your trainer and sensors. VeloForge reconnects them next time.", |ui| {
+                    if self.links.is_empty() {
+                        ui.label(RichText::new("Nothing connected yet: find your devices below.").color(theme::TEXT_DIM));
                     }
-                    Some(Ok(name)) => {
-                        ui.label(RichText::new(format!("Adapter: {name}")).weak());
+                    let ids: Vec<String> = self.links.keys().cloned().collect();
+                    for id in ids {
+                        self.connection_card(ui, &id);
                     }
-                    Some(Err(e)) => {
-                        ui.colored_label(Color32::from_rgb(240, 120, 90), format!("Bluetooth unavailable: {e}"));
-                    }
-                }
-                ui.horizontal(|ui| {
-                    if self.scanning {
-                        ui.spinner();
-                        if ui.button("Stop scan").clicked() {
-                            self.dev.send(Cmd::StopScan);
-                        }
-                    } else if ui.button(RichText::new("Scan for devices").strong()).clicked() {
-                        self.dev.send(Cmd::StartScan);
-                    }
-                    ui.checkbox(&mut self.show_all_devices, "Show all Bluetooth devices");
                 });
-                ui.add_space(6.0);
-                let (shown, hidden): (Vec<DeviceInfo>, Vec<DeviceInfo>) =
-                    self.found.iter().cloned().partition(|d| self.show_all_devices || is_fitness_device(d));
-                for d in shown {
-                    self.device_card(ui, &d);
-                }
-                if !hidden.is_empty() {
-                    ui.label(RichText::new(format!("{} other Bluetooth devices hidden (phones, TVs, …)", hidden.len())).weak());
-                }
-                if self.found.is_empty() && !self.scanning {
-                    ui.label(RichText::new("Wake your trainer by pedalling, then press Scan.").weak());
-                }
-
-                ui.add_space(12.0);
-                ui.heading("Connections");
-                if self.links.is_empty() {
-                    ui.label(RichText::new("Nothing connected yet.").weak());
-                }
-                let ids: Vec<String> = self.links.keys().cloned().collect();
-                for id in ids {
-                    self.connection_card(ui, &id);
-                }
-
-                ui.add_space(12.0);
-                self.shifting_section(ui);
-
-                ui.add_space(12.0);
-                ui.heading("Simulated trainer");
-                ui.label(RichText::new("Try everything without hardware. The simulator follows ERG targets and grade like a real trainer. Real sensors always take priority over it.").weak());
-                let sim_on = self.links.get(SIM_ID).is_some_and(|l| l.link == Link::Connected);
-                ui.horizontal(|ui| {
-                    if ui.button(if sim_on { "Disable simulator" } else { "Enable simulator" }).clicked() {
-                        self.dev.send(Cmd::SimEnable(!sim_on));
+                section(ui, "Find devices", "Wake your trainer by pedalling (and sensors by moving them), then scan.", |ui| {
+                    match &self.adapter {
+                        None => {
+                            ui.label("Starting Bluetooth…");
+                        }
+                        Some(Ok(name)) => {
+                            ui.label(RichText::new(format!("Bluetooth adapter: {name}")).color(theme::TEXT_FAINT));
+                        }
+                        Some(Err(e)) => {
+                            ui.colored_label(theme::BAD, format!("Bluetooth unavailable: {e}"));
+                        }
                     }
-                    ui.label("Rider effort");
-                    if ui.add(egui::Slider::new(&mut self.sim_effort, 50.0..=1500.0).logarithmic(true).suffix(" W")).changed() {
-                        self.dev.send(Cmd::SimEffort(self.sim_effort));
+                    ui.horizontal(|ui| {
+                        if self.scanning {
+                            ui.spinner();
+                            if ui.button("Stop scan").clicked() {
+                                self.dev.send(Cmd::StopScan);
+                            }
+                        } else if ui.button(RichText::new("Scan for devices").strong()).clicked() {
+                            self.dev.send(Cmd::StartScan);
+                        }
+                        ui.checkbox(&mut self.show_all_devices, "Show all Bluetooth devices");
+                    });
+                    ui.add_space(4.0);
+                    let (shown, hidden): (Vec<DeviceInfo>, Vec<DeviceInfo>) =
+                        self.found.iter().cloned().partition(|d| self.show_all_devices || is_fitness_device(d));
+                    for d in shown {
+                        self.device_card(ui, &d);
                     }
+                    if !hidden.is_empty() {
+                        ui.label(RichText::new(format!("{} other Bluetooth devices hidden (phones, TVs, …)", hidden.len())).color(theme::TEXT_FAINT));
+                    }
+                });
+                section(ui, "Virtual shifting", "", |ui| self.shifting_section(ui));
+                section(ui, "Simulated trainer", "Try everything without hardware. The simulator follows ERG targets and grade like a real trainer. Real sensors always take priority over it.", |ui| {
+                    let sim_on = self.links.get(SIM_ID).is_some_and(|l| l.link == Link::Connected);
+                    ui.horizontal(|ui| {
+                        if ui.button(if sim_on { "Disable simulator" } else { "Enable simulator" }).clicked() {
+                            self.dev.send(Cmd::SimEnable(!sim_on));
+                        }
+                        ui.label("Rider effort");
+                        if ui.add(egui::Slider::new(&mut self.sim_effort, 50.0..=1500.0).logarithmic(true).suffix(" W")).changed() {
+                            self.dev.send(Cmd::SimEffort(self.sim_effort));
+                        }
+                    });
                 });
             });
 
             let ui = &mut cols[1];
             egui::ScrollArea::vertical().id_salt("devices-right").auto_shrink([false, false]).show(ui, |ui| {
-                ui.heading("Live data");
+                ui.add_space(4.0);
+                section(ui, "Live data", "What VeloForge is receiving now, and from which device.", |ui| {
                 let source = |m: &Option<Metric>| -> String {
                     m.as_ref()
                         .filter(|m| m.is_fresh())
@@ -128,9 +124,9 @@ impl App {
                 if fresh(&self.metrics.hr).is_none() && self.per_device.values().any(|d| d.hr_noisy == Some(true)) {
                     ui.colored_label(Color32::from_rgb(240, 150, 80), "Heart rate hidden: the strap's signal is noisy (see its card on the left).");
                 }
-                ui.add_space(10.0);
-                ui.horizontal(|ui| {
-                    ui.heading("Log");
+                });
+                section(ui, "Log", "What happened with your devices, newest first. Send it if something goes wrong.", |ui| {
+                ui.horizontal_wrapped(|ui| {
                     if ui.button("Copy log").on_hover_text("Copy the log to paste it into a message").clicked() {
                         let text: Vec<&str> = self.log.iter().rev().map(|s| s.as_str()).collect();
                         ui.ctx().copy_text(text.join("\n"));
@@ -151,16 +147,17 @@ impl App {
                         self.dev.send(Cmd::RawLog(self.raw_log));
                     }
                 });
+                ui.add_space(4.0);
                 for l in &self.log {
                     ui.label(RichText::new(l).monospace().small());
                 }
+                });
             });
         });
     }
 
     /// Virtual shifting: the option, the gear, and whether it can work.
     fn shifting_section(&mut self, ui: &mut egui::Ui) {
-        ui.heading("Virtual shifting");
         let s = &mut self.store.settings;
         if ui
             .checkbox(&mut s.virtual_shifting, "Virtual shifting (for a single-cog setup like Zwift Cog)")
@@ -580,4 +577,34 @@ fn is_fitness_device(d: &DeviceInfo) -> bool {
     ];
     let n = d.name.to_lowercase();
     !d.caps.is_empty() || NAMES.iter().any(|k| n.contains(k))
+}
+
+/// A section of the Devices tab: a card with a title, a line saying what
+/// it is for (if any), and its contents.
+fn section<R>(
+    ui: &mut egui::Ui,
+    title: &str,
+    hint: &str,
+    add: impl FnOnce(&mut egui::Ui) -> R,
+) -> R {
+    let r = egui::Frame::new()
+        .fill(CARD)
+        .corner_radius(12)
+        .inner_margin(14)
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(
+                RichText::new(title)
+                    .font(theme::semibold(16.0))
+                    .color(theme::TEXT),
+            );
+            if !hint.is_empty() {
+                ui.label(RichText::new(hint).color(theme::TEXT_DIM));
+            }
+            ui.add_space(6.0);
+            add(ui)
+        })
+        .inner;
+    ui.add_space(10.0);
+    r
 }
