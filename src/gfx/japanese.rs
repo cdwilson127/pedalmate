@@ -892,7 +892,7 @@ impl Mesh {
                 }
             }
             // Lattice windows in the bays either side: dark behind slim
-            // vermilion bars.
+            // vermilion bars by day, glowing at night.
             let (wy0, wy1) = (dy0 + 0.35, dy1 - 0.15);
             for side in [-1.0f32, 1.0] {
                 let (u0, u1) = if side < 0.0 {
@@ -903,7 +903,9 @@ impl Mesh {
                 if u1 - u0 < 0.3 || wy1 - wy0 < 0.3 {
                     continue;
                 }
+                // Paper behind the bars, lit from inside after dark.
                 let dark = [0.035, 0.02, 0.015];
+                self.mat = MAT_PAPER;
                 self.quad(
                     at(u0, wy0, 0.02),
                     at(u1, wy0, 0.02),
@@ -911,6 +913,7 @@ impl Mesh {
                     at(u0, wy1, 0.02),
                     dark,
                 );
+                self.mat = MAT_GLOSS;
                 let bars = ((u1 - u0) / 0.14) as usize;
                 for k in 1..bars {
                     let u = u0 + (u1 - u0) * k as f32 / bars as f32;
