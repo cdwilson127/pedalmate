@@ -461,15 +461,14 @@ impl App {
                 self.shift(true);
             }
         }
-        ui.label(RichText::new(" ? ").color(theme::TEXT_FAINT).underline())
-            .on_hover_text(
-                "Space: start / pause / resume\n\
+        keyboard_icon(ui).on_hover_text(
+            "Space: start / pause / resume\n\
                  Up / Down: workout intensity, slope, or trainer difficulty\n\
                  + / -  (or ] / [): shift gear, with virtual shifting on\n\
                  N: skip to the next workout step\n\
                  V: switch between 3D view and dashboard\n\
                  C: change the camera in the 3D view",
-            );
+        );
     }
 
     /// The ride's controls, floating over the top of the view, centred on

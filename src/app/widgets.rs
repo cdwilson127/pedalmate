@@ -637,3 +637,43 @@ pub(super) fn big_play_button(ui: &mut egui::Ui, text: &str, size: Vec2) -> egui
     }
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
+
+/// A small keyboard drawn in faint lines, brighter under the pointer: the
+/// sign for the keys' help.
+pub(super) fn keyboard_icon(ui: &mut egui::Ui) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(24.0, 18.0), egui::Sense::hover());
+    let colour = if resp.hovered() {
+        theme::TEXT
+    } else {
+        theme::TEXT_FAINT
+    };
+    let body = Rect::from_center_size(rect.center(), Vec2::new(20.0, 13.0));
+    let p = ui.painter();
+    p.rect_stroke(
+        body,
+        2.5,
+        egui::Stroke::new(1.2, colour),
+        egui::StrokeKind::Inside,
+    );
+    // Two rows of keys, and the space bar.
+    for (row, keys) in [(0.0, 5), (1.0, 4)] {
+        let y = body.top() + 3.5 + row * 2.8;
+        let w = 14.0;
+        for k in 0..keys {
+            let x = body.center().x - w / 2.0 + w * k as f32 / (keys - 1) as f32;
+            p.rect_filled(
+                Rect::from_center_size(egui::pos2(x, y), Vec2::splat(1.6)),
+                0.3,
+                colour,
+            );
+        }
+    }
+    p.line_segment(
+        [
+            egui::pos2(body.center().x - 4.5, body.bottom() - 3.2),
+            egui::pos2(body.center().x + 4.5, body.bottom() - 3.2),
+        ],
+        egui::Stroke::new(1.4, colour),
+    );
+    resp
+}
