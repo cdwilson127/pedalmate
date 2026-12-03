@@ -124,21 +124,29 @@ impl App {
                         .map(|m| self.links.get(&m.src).map(|l| l.name.clone()).unwrap_or_else(|| m.src.clone()))
                         .unwrap_or_default()
                 };
-                let row = |ui: &mut egui::Ui, k: &str, v: Option<f32>, unit: &str, src: String| {
+                let row = |ui: &mut egui::Ui, k: &str, v: Option<f32>, unit: &str, src: String, warn: Option<&str>| {
                     ui.horizontal(|ui| {
                         ui.label(RichText::new(k).weak());
                         ui.label(RichText::new(v.map(|v| format!("{v:.0} {unit}")).unwrap_or("—".into())).size(20.0).strong());
-                        if !src.is_empty() {
+                        if let Some(w) = warn {
+                            ui.label(RichText::new(w).color(Color32::from_rgb(240, 150, 80)));
+                        } else if !src.is_empty() {
                             ui.label(RichText::new(format!("from {src}")).weak());
                         }
                     });
                 };
-                row(ui, "Power", fresh(&self.metrics.power), "W", source(&self.metrics.power));
-                row(ui, "Cadence", fresh(&self.metrics.cadence), "rpm", source(&self.metrics.cadence));
-                row(ui, "Heart rate", fresh(&self.metrics.hr), "bpm", source(&self.metrics.hr));
-                if fresh(&self.metrics.hr).is_none() && self.per_device.values().any(|d| d.hr_noisy == Some(true)) {
-                    ui.colored_label(Color32::from_rgb(240, 150, 80), "Heart rate hidden: the strap's signal is noisy (see its card on the left).");
-                }
+                row(ui, "Power", fresh(&self.metrics.power), "W", source(&self.metrics.power), None);
+                row(ui, "Cadence", fresh(&self.metrics.cadence), "rpm", source(&self.metrics.cadence), None);
+                // Said on the same line, so the card keeps its height.
+                let hr_hidden = fresh(&self.metrics.hr).is_none() && self.per_device.values().any(|d| d.hr_noisy == Some(true));
+                row(
+                    ui,
+                    "Heart rate",
+                    fresh(&self.metrics.hr),
+                    "bpm",
+                    source(&self.metrics.hr),
+                    hr_hidden.then_some("hidden: the strap's signal is noisy"),
+                );
                 });
                 section(ui, "Log", "What happened with your devices, newest first. Send it if something goes wrong.", |ui| {
                 ui.horizontal_wrapped(|ui| {
@@ -377,27 +385,41 @@ impl App {
                     if let Some(b) = beat_hr {
                         parts.push(format!("from beat timing: {b:.0} bpm"));
                     }
-                    if !parts.is_empty() {
-                        ui.label(RichText::new(parts.join("  ·  ")).weak());
-                    }
                     let disagree = matches!((strap_hr, beat_hr), (Some(a), Some(b)) if (a - b).abs() > 20.0);
                     let noisy = live.and_then(|d| d.hr_noisy) == Some(true);
-                    if noisy {
-                        ui.colored_label(
-                            Color32::from_rgb(240, 150, 80),
-                            "The strap is detecting beats at random intervals, so it is measuring electrical noise rather than your heart. Its readings are ignored. Wet the electrodes, tighten the strap, and replace its battery (CR2032) if it is old.",
-                        );
+                    // One line, always there, so the card keeps its height as
+                    // the strap's signal comes and goes: its details, or what
+                    // is wrong (what to do about it behind the "?").
+                    let problem = if noisy {
+                        Some((
+                            "Signal noisy: readings ignored",
+                            "The strap is detecting beats at random intervals, so it is measuring electrical noise rather than your heart. Wet the electrodes, tighten the strap, and replace its battery (CR2032) if it is old.",
+                        ))
                     } else if contact == Some(false) {
-                        ui.colored_label(
-                            Color32::from_rgb(240, 150, 80),
-                            "The strap is not touching your skin properly, so its readings are ignored. Wet the two electrode pads and tighten the strap.",
-                        );
+                        Some((
+                            "No skin contact: readings ignored",
+                            "The strap is not touching your skin properly. Wet the two electrode pads and tighten the strap.",
+                        ))
                     } else if disagree {
-                        ui.colored_label(
-                            Color32::from_rgb(240, 150, 80),
-                            "The strap's heart rate and its beat timing disagree, so the reading is unreliable. Wet the electrodes, tighten the strap, and check its battery.",
-                        );
-                    }
+                        Some((
+                            "Reading unreliable",
+                            "The strap's heart rate and its beat timing disagree. Wet the electrodes, tighten the strap, and check its battery.",
+                        ))
+                    } else {
+                        None
+                    };
+                    ui.horizontal(|ui| match problem {
+                        Some((what, fix)) => {
+                            ui.label(RichText::new(what).color(Color32::from_rgb(240, 150, 80)));
+                            help_tip(ui, fix);
+                        }
+                        None => {
+                            if parts.is_empty() {
+                                parts.push("skin contact: —".to_string());
+                            }
+                            ui.label(RichText::new(parts.join("  ·  ")).weak());
+                        }
+                    });
                 }
                 if l.caps.is_empty() && id != SIM_ID {
                     ui.label(
