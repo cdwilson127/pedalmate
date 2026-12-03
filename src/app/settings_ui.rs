@@ -13,22 +13,27 @@ pub(super) enum SettingsPage {
     Riding,
     Display,
     Sound,
-    Remote,
-    Icu,
-    Strava,
+    Connections,
     Routes,
     Data,
 }
 
+/// The services on the Connections page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(super) enum Connection {
+    #[default]
+    Remote,
+    Icu,
+    Strava,
+}
+
 impl SettingsPage {
-    const ALL: [SettingsPage; 9] = [
+    const ALL: [SettingsPage; 7] = [
         SettingsPage::Profile,
         SettingsPage::Riding,
         SettingsPage::Display,
         SettingsPage::Sound,
-        SettingsPage::Remote,
-        SettingsPage::Icu,
-        SettingsPage::Strava,
+        SettingsPage::Connections,
         SettingsPage::Routes,
         SettingsPage::Data,
     ];
@@ -39,9 +44,7 @@ impl SettingsPage {
             SettingsPage::Riding => "Riding",
             SettingsPage::Display => "Display",
             SettingsPage::Sound => "Sound",
-            SettingsPage::Remote => "Phone remote",
-            SettingsPage::Icu => "intervals.icu",
-            SettingsPage::Strava => "Strava",
+            SettingsPage::Connections => "Connections",
             SettingsPage::Routes => "Routes",
             SettingsPage::Data => "Data & about",
         }
@@ -55,14 +58,8 @@ impl SettingsPage {
             SettingsPage::Riding => "How the trainer and the ride clock behave.",
             SettingsPage::Display => "Graphics, the ride screen, and the sky in the 3D world.",
             SettingsPage::Sound => "Beeps that tell you an interval is about to change.",
-            SettingsPage::Remote => {
-                "See your numbers on your phone and start, pause, skip steps or change the \
-                 intensity without reaching for the keyboard."
-            }
-            SettingsPage::Strava => "Upload your rides to Strava by themselves.",
-            SettingsPage::Icu => {
-                "Bring the rides you plan on intervals.icu into your calendar, and upload your \
-                 rides there automatically."
+            SettingsPage::Connections => {
+                "Your phone as a remote, and the services your rides and plans go to and come from."
             }
             SettingsPage::Routes => "Random routes, and routes you imported from GPX files.",
             SettingsPage::Data => "Where your rides and settings are kept.",
@@ -149,6 +146,50 @@ fn zone_list(ui: &mut egui::Ui, rows: impl Iterator<Item = (Color32, String)>) {
 }
 
 impl App {
+    /// The Connections page: the phone remote, intervals.icu and Strava, one
+    /// at a time.
+    fn settings_connections(&mut self, ui: &mut egui::Ui) {
+        let mut which = self.connection;
+        if segmented(
+            ui,
+            &mut which,
+            &[
+                (
+                    Connection::Remote,
+                    "Phone remote",
+                    "Your phone as a remote and a second screen",
+                ),
+                (
+                    Connection::Icu,
+                    "intervals.icu",
+                    "Plans from intervals.icu, and rides to it",
+                ),
+                (Connection::Strava, "Strava", "Rides to Strava"),
+            ],
+        ) {
+            self.connection = which;
+        }
+        ui.add_space(8.0);
+        let blurb = match self.connection {
+            Connection::Remote => {
+                "See your numbers on your phone and start, pause, skip steps or change the \
+                 intensity without reaching for the keyboard."
+            }
+            Connection::Icu => {
+                "Bring the rides you plan on intervals.icu into your calendar, and upload your \
+                 rides there automatically."
+            }
+            Connection::Strava => "Upload your rides to Strava by themselves.",
+        };
+        ui.label(RichText::new(blurb).color(theme::TEXT_DIM));
+        ui.add_space(10.0);
+        match self.connection {
+            Connection::Remote => self.settings_remote(ui),
+            Connection::Icu => self.settings_icu(ui),
+            Connection::Strava => self.settings_strava(ui),
+        }
+    }
+
     pub(super) fn settings_tab(&mut self, ui: &mut egui::Ui) {
         egui::Panel::left("settings-nav")
             .resizable(false)
@@ -194,9 +235,7 @@ impl App {
                     SettingsPage::Riding => self.settings_riding(ui),
                     SettingsPage::Display => self.settings_display(ui),
                     SettingsPage::Sound => self.settings_sound(ui),
-                    SettingsPage::Remote => self.settings_remote(ui),
-                    SettingsPage::Icu => self.settings_icu(ui),
-                    SettingsPage::Strava => self.settings_strava(ui),
+                    SettingsPage::Connections => self.settings_connections(ui),
                     SettingsPage::Routes => self.settings_routes(ui),
                     SettingsPage::Data => self.settings_data(ui),
                 }

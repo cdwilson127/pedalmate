@@ -92,7 +92,7 @@ impl Client {
                 "Strava did not accept the Client ID or Client Secret. Copy them again from strava.com/settings/api."
             ),
             401 | 403 => bail!(
-                "Strava did not accept VeloForge's access. Reconnect in Settings → Strava."
+                "Strava did not accept VeloForge's access. Reconnect in Settings → Connections → Strava."
             ),
             429 => bail!("Strava asked us to slow down; try again in a quarter of an hour."),
             _ => bail!(

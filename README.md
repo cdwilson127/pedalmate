@@ -18,7 +18,7 @@ A free, local indoor-cycling app for Linux, Windows and macOS: smart trainer con
 - **Metric or imperial**: km/h, km, metres and kg, or mph, miles, feet and pounds, everywhere in the app.
 - **Phone remote**: your phone shows the live numbers, the interval, the climb and drafting, and starts, pauses, skips steps, changes the intensity, the gear, the view or the camera, over your home Wi-Fi.
 - **intervals.icu**: the rides you plan there appear in your calendar, and finished rides upload by themselves.
-- **Strava**: finished rides upload by themselves, as indoor rides (connect once in **Settings → Strava**, through your own free Strava API application; VeloForge shows you how).
+- **Strava**: finished rides upload by themselves, as indoor rides (connect once in **Settings → Connections → Strava**, through your own free Strava API application; VeloForge shows you how).
 - **Progress**: fitness, fatigue and form, weekly hours, your power curve, FTP history and monthly totals.
 - **Heart rate, power and cadence sensors**, with heart rate zones from your max or your threshold heart rate (the 20-minute FTP test measures it), and noise detection that ignores a strap reading nonsense.
 - **Audio cues**: a 3-2-1 countdown before interval changes, a chime at the end, and a warning if the trainer disconnects.
@@ -142,12 +142,12 @@ Shortcuts: **Space** start/pause, **↑/↓** intensity / slope / difficulty / t
 - **Workouts**: browse the library, see each workout's profile and training stress, click **Ride now**, or **Add to calendar**. Use **New** or **Copy to custom** to build your own.
 - **Calendar & Plan**: pick a goal, a start date, the number of weeks and your riding days, then **Generate plan**. Click any day to ride, move, tick off or remove a workout.
 - **Missed and tired**: when you miss a planned workout, the calendar offers to move it to your next free day or skip it. When your form (Progress tab) shows you're very tired, the Ride screen suggests an easier ride for today.
-- **intervals.icu**: in **Settings → intervals.icu**, enter your athlete ID and API key (on intervals.icu: Settings → Developer Settings). Rides you plan on intervals.icu for the next four weeks appear in the calendar, and finished rides are uploaded automatically (or with **Upload** in History).
+- **intervals.icu**: in **Settings → Connections → intervals.icu**, enter your athlete ID and API key (on intervals.icu: Settings → Developer Settings). Rides you plan on intervals.icu for the next four weeks appear in the calendar, and finished rides are uploaded automatically (or with **Upload** in History).
 - **Other sources**: download a workout as **Zwift (.zwo)** and drag the file onto the VeloForge window.
 
 ### Phone remote
 
-Turn it on in **Settings → Phone remote** and scan the QR code with your phone's camera (the phone must be on the same Wi-Fi). The page shows power, heart rate, target or speed, cadence, gradient and distance, the current interval, the climb you're on (with your best time) and how much you save drafting, and has big buttons to start, pause, skip a step, change the intensity, shift gear (with virtual shifting on), switch between the 3D view and the dashboard, change the camera and finish the ride. Messages from the app, such as "Ride saved", appear on the phone too. The link contains an access code, so other devices on your network can't control your ride; **New code** makes a new link.
+Turn it on in **Settings → Connections → Phone remote** and scan the QR code with your phone's camera (the phone must be on the same Wi-Fi). The page shows power, heart rate, target or speed, cadence, gradient and distance, the current interval, the climb you're on (with your best time) and how much you save drafting, and has big buttons to start, pause, skip a step, change the intensity, shift gear (with virtual shifting on), switch between the 3D view and the dashboard, change the camera and finish the ride. Messages from the app, such as "Ride saved", appear on the phone too. The link contains an access code, so other devices on your network can't control your ride; **New code** makes a new link.
 
 If the phone can't connect, allow the port in the firewall:
 

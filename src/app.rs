@@ -271,6 +271,8 @@ pub struct App {
     remote_error: Option<String>,
     remote_pushed: Instant,
     settings_page: settings_ui::SettingsPage,
+    /// The service shown on Settings › Connections.
+    connection: settings_ui::Connection,
     /// When you last changed gear (virtual shifting), for the flash on the
     /// gear shown.
     gear_flash: Option<Instant>,
@@ -388,6 +390,7 @@ impl App {
             remote_error: None,
             remote_pushed: Instant::now(),
             settings_page: Default::default(),
+            connection: Default::default(),
             update: None,
             update_rx: None,
             gear_flash: None,
