@@ -33,6 +33,9 @@ pub enum Camera {
     Close,
     Side,
     Overhead,
+    /// Close beside the rider and a little ahead (Settings' preview of
+    /// your rider; not one of the cameras C goes through).
+    Portrait,
 }
 
 impl Camera {
@@ -43,6 +46,7 @@ impl Camera {
             Camera::Close => "Close behind",
             Camera::Side => "Alongside",
             Camera::Overhead => "Overhead",
+            Camera::Portrait => "Portrait",
         }
     }
     /// The next one, for the C key.
@@ -80,6 +84,13 @@ impl Camera {
                 (eye, target)
             }
             Camera::Overhead => (behind(9.0, 7.5), at(d + 5.0, lane, 0.0)),
+            Camera::Portrait => {
+                let mut eye = at(d + 1.1, lane + 2.2, 0.0);
+                eye[1] = ground + 1.15;
+                let mut target = at(d + 0.15, lane, 0.0);
+                target[1] = ground + 0.8;
+                (eye, target)
+            }
         }
     }
 }

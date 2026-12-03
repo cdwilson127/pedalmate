@@ -493,6 +493,43 @@ impl App {
             });
     }
 
+    /// The 3D world as it is now: `riders` on `route`, seen from `camera`,
+    /// moved on by `dt` (held at `still` metres for screenshots).
+    pub(super) fn scene_of<'a>(
+        s: &crate::store::Settings,
+        route: &'a Route,
+        mut riders: Vec<Figure>,
+        still: Option<f64>,
+        mut dt: f64,
+        camera: crate::world::Camera,
+    ) -> Scene<'a> {
+        if let Some(d) = still {
+            dt = 0.0;
+            for r in &mut riders {
+                r.d = d;
+                r.crank = 0.0;
+            }
+        }
+        Scene {
+            riders,
+            route,
+            sky: Sky {
+                time: s.time_of_day,
+                weather: s.weather,
+            },
+            camera,
+            dt,
+            bike: s.aero_bike.then_some(s.bike_colour),
+            kit: [
+                s.helmet_colour,
+                s.glove_colour,
+                s.sock_colour,
+                s.shoe_colour,
+            ],
+            bottle: s.bottle_colour,
+        }
+    }
+
     pub(super) fn ride_tab(&mut self, ui: &mut egui::Ui) {
         // The size the controls took last frame (the panel behind them is
         // laid out before they are drawn).
@@ -552,40 +589,15 @@ impl App {
             self.log_line(format!("3D graphics: {e}"));
             self.notify("Using the simple 3D view (the detailed one is not supported here — see the log in Devices)");
         }
-        let mut riders = self.scene_riders();
-        let mut dt = dt;
-        if let Some(d) = self.still {
-            dt = 0.0;
-            for r in &mut riders {
-                r.d = d;
-                r.crank = 0.0;
-            }
-        }
-        let scene = Scene {
+        let riders = self.scene_riders();
+        let scene = Self::scene_of(
+            &self.store.settings,
+            &self.routes[self.route_idx],
             riders,
-            route: &self.routes[self.route_idx],
-            sky: Sky {
-                time: self.store.settings.time_of_day,
-                weather: self.store.settings.weather,
-            },
-            camera: self.store.settings.camera,
+            self.still,
             dt,
-            bike: self
-                .store
-                .settings
-                .aero_bike
-                .then_some(self.store.settings.bike_colour),
-            kit: {
-                let s = &self.store.settings;
-                [
-                    s.helmet_colour,
-                    s.glove_colour,
-                    s.sock_colour,
-                    s.shoe_colour,
-                ]
-            },
-            bottle: self.store.settings.bottle_colour,
-        };
+            self.store.settings.camera,
+        );
         let plan = self.hud_plan(view, controls);
         let gpu = self.store.settings.gpu_3d && self.gpu_capable && self.gpu.error().is_none();
         let clip = painter.with_clip_rect(view);
@@ -653,7 +665,7 @@ impl App {
     }
 
     /// You, and whoever you ride with, for the 3D views.
-    fn scene_riders(&self) -> Vec<Figure> {
+    pub(super) fn scene_riders(&self) -> Vec<Figure> {
         let [r, g, b] = self.store.settings.jersey;
         // Whoever is behind moves into the other's line to draft: from
         // 15 m back, but never on top of them when level.

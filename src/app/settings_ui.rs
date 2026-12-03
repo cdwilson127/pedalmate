@@ -190,6 +190,107 @@ impl App {
         }
     }
 
+    /// Profile: how your rider and bike look, with a preview of them.
+    fn settings_look(&mut self, ui: &mut egui::Ui) {
+        card(ui, "Preview", |ui| self.rider_preview(ui));
+        let s = &mut self.store.settings;
+        let mut changed = false;
+        card(ui, "Your kit", |ui| {
+            ui.label(
+                RichText::new(
+                    "What your rider wears in the 3D world. Click a colour to change it.",
+                )
+                .color(theme::TEXT_DIM),
+            );
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = 18.0;
+                for (name, colour) in [
+                    ("Jersey", &mut s.jersey),
+                    ("Helmet", &mut s.helmet_colour),
+                    ("Gloves", &mut s.glove_colour),
+                    ("Socks", &mut s.sock_colour),
+                    ("Shoes", &mut s.shoe_colour),
+                ] {
+                    ui.allocate_ui_with_layout(
+                        Vec2::new(64.0, 52.0),
+                        egui::Layout::top_down(egui::Align::Center),
+                        |ui| {
+                            changed |= ui.color_edit_button_srgb(colour).changed();
+                            ui.label(RichText::new(name).color(theme::TEXT_DIM));
+                        },
+                    );
+                }
+            });
+            let d = crate::store::Settings::default();
+            if ui
+                .small_button("Back to the usual kit")
+                .on_hover_text("Jersey, helmet, gloves, socks and shoes as they first were")
+                .clicked()
+            {
+                s.jersey = d.jersey;
+                s.helmet_colour = d.helmet_colour;
+                s.glove_colour = d.glove_colour;
+                s.sock_colour = d.sock_colour;
+                s.shoe_colour = d.shoe_colour;
+                changed = true;
+            }
+        });
+        card(ui, "Your bike", |ui| {
+            changed |= row(ui, "Bike", "The bike you ride in the 3D world.", |ui| {
+                ui.horizontal(|ui| {
+                    let mut c = ui.radio_value(&mut s.aero_bike, true, "Aero").changed();
+                    c |= ui.radio_value(&mut s.aero_bike, false, "Classic").changed();
+                    c
+                })
+                .inner
+            });
+            if s.aero_bike {
+                changed |= row(ui, "Frame colour", "The aero bike's paint.", |ui| {
+                    ui.color_edit_button_srgb(&mut s.bike_colour).changed()
+                });
+            }
+            changed |= row(ui, "Water bottle", "Its cap matches your jersey.", |ui| {
+                ui.color_edit_button_srgb(&mut s.bottle_colour).changed()
+            });
+        });
+        if changed {
+            self.mark_dirty();
+        }
+    }
+
+    /// Your rider and bike in the 3D world, from the side, in the colours
+    /// chosen here.
+    fn rider_preview(&mut self, ui: &mut egui::Ui) {
+        let (rect, _) =
+            ui.allocate_exact_size(Vec2::new(ui.available_width(), 300.0), Sense::hover());
+        let dt = ui.ctx().input(|i| i.unstable_dt as f64).clamp(0.0, 0.1);
+        let riders = self.scene_riders();
+        let scene = Self::scene_of(
+            &self.store.settings,
+            &self.routes[self.route_idx],
+            riders,
+            self.still,
+            dt,
+            crate::world::Camera::Portrait,
+        );
+        let painter = ui.painter_at(rect);
+        let s = &self.store.settings;
+        if s.gpu_3d && self.gpu_capable && self.gpu.error().is_none() {
+            let scale = match s.resolution {
+                0 => s.gfx_quality.render_scale(),
+                pct => pct as f32 / 100.0,
+            };
+            self.gpu
+                .draw(&painter, rect, &scene, s.gfx_quality, scale, &[]);
+        } else {
+            self.world.draw(&painter, rect, &scene);
+        }
+        // Keep it moving while it is on screen (the land comes in as it is
+        // made, the wind and the sky move).
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(50));
+    }
+
     pub(super) fn settings_tab(&mut self, ui: &mut egui::Ui) {
         egui::Panel::left("settings-nav")
             .resizable(false)
@@ -334,70 +435,13 @@ impl App {
                 weight_value(ui, &mut s.bike_kg, 3.0..=30.0, units)
             });
         });
-        card(ui, "Your kit", |ui| {
-            ui.label(
-                RichText::new(
-                    "What your rider wears in the 3D world. Click a colour to change it.",
-                )
-                .color(theme::TEXT_DIM),
-            );
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing.x = 18.0;
-                for (name, colour) in [
-                    ("Jersey", &mut s.jersey),
-                    ("Helmet", &mut s.helmet_colour),
-                    ("Gloves", &mut s.glove_colour),
-                    ("Socks", &mut s.sock_colour),
-                    ("Shoes", &mut s.shoe_colour),
-                ] {
-                    ui.allocate_ui_with_layout(
-                        Vec2::new(64.0, 52.0),
-                        egui::Layout::top_down(egui::Align::Center),
-                        |ui| {
-                            changed |= ui.color_edit_button_srgb(colour).changed();
-                            ui.label(RichText::new(name).color(theme::TEXT_DIM));
-                        },
-                    );
-                }
-            });
-            let d = crate::store::Settings::default();
-            if ui
-                .small_button("Back to the usual kit")
-                .on_hover_text("Jersey, helmet, gloves, socks and shoes as they first were")
-                .clicked()
-            {
-                s.jersey = d.jersey;
-                s.helmet_colour = d.helmet_colour;
-                s.glove_colour = d.glove_colour;
-                s.sock_colour = d.sock_colour;
-                s.shoe_colour = d.shoe_colour;
-                changed = true;
-            }
-        });
-        card(ui, "Your bike", |ui| {
-            changed |= row(ui, "Bike", "The bike you ride in the 3D world.", |ui| {
-                ui.horizontal(|ui| {
-                    let mut c = ui.radio_value(&mut s.aero_bike, true, "Aero").changed();
-                    c |= ui.radio_value(&mut s.aero_bike, false, "Classic").changed();
-                    c
-                })
-                .inner
-            });
-            if s.aero_bike {
-                changed |= row(ui, "Frame colour", "The aero bike's paint.", |ui| {
-                    ui.color_edit_button_srgb(&mut s.bike_colour).changed()
-                });
-            }
-            changed |= row(ui, "Water bottle", "Its cap matches your jersey.", |ui| {
-                ui.color_edit_button_srgb(&mut s.bottle_colour).changed()
-            });
-        });
         if mass_changed {
             self.dev.send(Cmd::SetMass(s.rider_kg + s.bike_kg));
         }
         if changed || mass_changed {
             self.mark_dirty();
         }
+        self.settings_look(ui);
 
         let set = &self.store.settings;
         let ftp = set.ftp;
