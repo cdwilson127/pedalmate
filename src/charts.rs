@@ -150,7 +150,7 @@ pub fn workout_profile(
         4.0,
     ));
     // (Not on a thumbnail, where it would cover the workout.)
-    if plot.width() > 160.0 {
+    if plot.width() > 160.0 && plot.height() > 30.0 {
         painter.text(
             Pos2::new(plot.left() + 2.0, fy - 2.0),
             Align2::LEFT_BOTTOM,

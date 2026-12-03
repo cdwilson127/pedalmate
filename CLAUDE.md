@@ -116,7 +116,8 @@ the Release workflow run and look again a few minutes later.
 
 - `src/app.rs`: the app's state, startup and command-line arguments, the
   frame loop, top bar, trainer events and ticking the ride; `src/app/`
-  holds the rest of the app, a file per screen or part: `ride_screen.rs`
+  holds the rest of the app, a file per screen or part: `home_screen.rs`
+  (Home; `postcard.rs` paints its picture of the route), `ride_screen.rs`
   (ride tab, dashboard), `workouts_screen.rs`, `calendar_screen.rs`,
   `progress_screen.rs`, `history_screen.rs`, `devices_screen.rs`,
   `settings_ui.rs`, `hud.rs` (glass panels over the 3D view), `windows.rs`

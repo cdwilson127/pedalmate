@@ -49,17 +49,6 @@ fn form_word(tsb: f32) -> &'static str {
     }
 }
 
-/// A workout's length and training load, as the lists show them.
-fn meta(w: &Workout) -> String {
-    let (_, tss) = w.load();
-    format!(
-        "{} · {:.0} TSS · {}",
-        fmt_dur(w.duration()),
-        tss,
-        w.category.label()
-    )
-}
-
 impl App {
     pub(super) fn home_tab(&mut self, ui: &mut egui::Ui) {
         let today = Local::now().date_naive();
@@ -171,83 +160,51 @@ impl App {
             egui::ScrollArea::vertical()
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
-                    ui.add_space(6.0);
-                    let greeting = match Local::now().hour() {
-                        5..=11 => "Good morning",
-                        12..=17 => "Good afternoon",
-                        _ => "Good evening",
-                    };
-                    ui.label(
-                        RichText::new(greeting)
-                            .font(theme::semibold(26.0))
-                            .color(theme::TEXT),
-                    );
-                    ui.add_space(14.0);
-
-                    // Today's workout, or a free ride.
+                    // Clear of the scroll bar floating over the right edge.
+                    ui.set_max_width(ui.available_width() - 14.0);
+                    ui.add_space(4.0);
+                    // Today's workout, or a free ride, on a postcard of the
+                    // route.
                     let todays = plan
                         .iter()
                         .find(|(p, _)| p.date == today && !p.done && !p.skipped)
                         .or_else(|| plan.iter().find(|(p, _)| p.date == today));
-                    self.today_card(ui, todays, today);
-                    ui.add_space(22.0);
+                    self.hero(ui, todays);
+                    ui.add_space(16.0);
 
-                    // This week.
+                    // The week in figures.
                     let week: Vec<&(PlannedWorkout, Workout)> = plan
                         .iter()
                         .filter(|(p, _)| (monday..=sunday).contains(&p.date))
                         .collect();
-                    let planned_secs: f32 = week.iter().map(|(_, w)| w.duration()).sum();
-                    // (An empty sum of floats is -0: kept at 0 so it never shows as "-0".)
-                    let planned_tss: f32 =
-                        week.iter().map(|(_, w)| w.load().1).sum::<f32>().max(0.0);
-                    let done = crate::progress::totals_between(&self.store.history, monday, today);
-                    let (_, _, tsb) =
-                        crate::progress::fitness(&self.store.history, today, 120).today();
-                    ui.horizontal(|ui| {
-                        ui.label(
-                            RichText::new("This week")
-                                .font(theme::semibold(18.0))
-                                .color(theme::TEXT),
-                        );
-                        // Nothing planned or ridden this week: nothing to sum up.
-                        let anything = !week.is_empty() || done.rides > 0;
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if !anything {
-                                return;
-                            }
-                            ui.label(
-                                RichText::new(format!(
-                                    "{} of {} · {:.0} of {:.0} TSS · Form {:+.0}, {}",
-                                    fmt_hours(done.secs),
-                                    fmt_hours(planned_secs),
-                                    done.tss,
-                                    planned_tss,
-                                    tsb,
-                                    form_word(tsb)
-                                ))
-                                .color(theme::TEXT_DIM),
-                            );
-                        });
-                    });
-                    ui.add_space(8.0);
+                    self.week_tiles(ui, &week, monday, today);
+                    ui.add_space(26.0);
+
+                    // The week day by day.
+                    section_heading(ui, "This week", None);
+                    if let Some(day) = self.week_strip(ui, &week, monday, today) {
+                        self.sel_day = day;
+                        self.month = plan::first_of_month(day);
+                        self.tab = Tab::Plan;
+                    }
                     if week.is_empty() {
+                        ui.add_space(8.0);
                         ui.label(
                             RichText::new(
                                 "No workouts planned this week. Plan one, or let VeloForge \
                                  build a plan in Calendar & Plan.",
                             )
-                            .color(theme::TEXT_DIM),
+                            .color(theme::TEXT_FAINT),
                         );
                     }
-                    for (p, w) in week {
-                        let status = Status::of(p, today);
-                        if self.week_row(ui, p.date, w, status).clicked() {
-                            self.sel_day = p.date;
-                            self.month = plan::first_of_month(p.date);
-                            self.tab = Tab::Plan;
-                        }
+                    ui.add_space(26.0);
+
+                    // The last few rides.
+                    if section_heading(ui, "Recent rides", Some("All rides")) {
+                        self.tab = Tab::History;
                     }
+                    self.recent_rides(ui);
+                    ui.add_space(12.0);
                 });
         });
     }
@@ -283,99 +240,158 @@ impl App {
         )
     }
 
-    /// The card at the top: today's workout with its profile and a start
-    /// button, or a free ride when nothing is planned.
-    fn today_card(
-        &mut self,
-        ui: &mut egui::Ui,
-        todays: Option<&(PlannedWorkout, Workout)>,
-        today: NaiveDate,
-    ) {
-        let ftp = self.store.settings.ftp;
-        let route = self.routes[self.route_idx].name.clone();
-        egui::Frame::new()
-            .fill(CARD)
-            .corner_radius(12)
-            .inner_margin(18)
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                let (caption, title, line, done) = match todays {
-                    Some((p, w)) => {
-                        let (ifac, tss) = w.load();
-                        (
-                            if p.done {
-                                "Done today"
-                            } else {
-                                "Planned for today"
-                            },
-                            w.name.clone(),
-                            format!(
-                                "{} · {:.0} TSS · IF {:.2} · on {}",
-                                fmt_dur(w.duration()),
-                                tss,
-                                ifac,
-                                route
-                            ),
-                            p.done,
-                        )
-                    }
-                    None => (
-                        "Nothing planned today",
-                        "Free ride".to_string(),
-                        format!("Ride {route} at your own pace"),
-                        false,
+    /// The card at the top: a postcard of the route, painted for the time
+    /// of day, with a greeting, today's workout (and its profile) or a free
+    /// ride, the route's figures, and a button to start.
+    fn hero(&mut self, ui: &mut egui::Ui, todays: Option<&(PlannedWorkout, Workout)>) {
+        let hour = Local::now().hour();
+        let greeting = match hour {
+            5..=11 => "Good morning",
+            12..=17 => "Good afternoon",
+            _ => "Good evening",
+        };
+        let done = todays.is_some_and(|(p, _)| p.done);
+        let height = if todays.is_some() { 262.0 } else { 232.0 };
+        let (rect, _) =
+            ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::hover());
+        if !ui.is_rect_visible(rect) {
+            return;
+        }
+        let route = &self.routes[self.route_idx];
+        let units = self.store.settings.units;
+        postcard::paint(
+            ui.painter(),
+            rect,
+            route,
+            postcard::Light::at_hour(hour),
+            ui.visuals().panel_fill,
+        );
+        let p = ui.painter();
+        let white = |a: u8| Color32::from_white_alpha(a);
+        let left = rect.left() + 28.0;
+        let room = (rect.width() - 230.0).max(160.0);
+
+        let (caption, title, line) = match todays {
+            Some((p, w)) => {
+                let (ifac, tss) = w.load();
+                (
+                    if p.done {
+                        "Done today"
+                    } else {
+                        "Planned for today"
+                    },
+                    w.name.clone(),
+                    format!(
+                        "{} · {:.0} TSS · IF {:.2} · {}",
+                        fmt_dur(w.duration()),
+                        tss,
+                        ifac,
+                        w.category.label()
                     ),
-                };
-                ui.horizontal(|ui| {
-                    ui.vertical(|ui| {
-                        ui.label(
-                            RichText::new(caption)
-                                .font(theme::medium(12.5))
-                                .color(if done { theme::GOOD } else { theme::TEXT_FAINT }),
-                        );
-                        ui.label(
-                            RichText::new(title)
-                                .font(theme::semibold(22.0))
-                                .color(theme::TEXT),
-                        );
-                        ui.label(RichText::new(line).color(theme::TEXT_DIM));
-                    });
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let label = if todays.is_some() && !done {
-                            "Start workout"
-                        } else {
-                            "Ride"
-                        };
-                        if icon_button(ui, Icon::Play, label, Some(Color32::from_rgb(36, 150, 84)))
-                            .clicked()
-                        {
-                            match todays {
-                                Some((p, w)) if !done => {
-                                    self.load_ride(Some(w.id.clone()), Some(p.date));
-                                }
-                                _ => self.load_ride(None, None),
-                            }
-                            self.go_ride();
-                        }
-                    });
-                });
-                if let Some((_, w)) = todays {
-                    ui.add_space(12.0);
-                    let (r, _) = ui
-                        .allocate_exact_size(Vec2::new(ui.available_width(), 74.0), Sense::hover());
-                    charts::workout_profile(
-                        ui.painter(),
-                        r,
-                        &w.segments(),
-                        ftp,
-                        1.0,
-                        None,
-                        &[],
-                        Some(theme::WELL),
-                    );
-                }
-                let _ = today;
-            });
+                )
+            }
+            None => (
+                "Nothing planned today",
+                "Free ride".to_string(),
+                "Ride the road at your own pace: the trainer follows its climbs.".to_string(),
+            ),
+        };
+        let mut y = rect.top() + 24.0;
+        let g = one_line(
+            p,
+            format!("{greeting}  ·  {caption}").to_uppercase(),
+            theme::semibold(12.0),
+            if done { theme::GOOD } else { white(190) },
+            room,
+        );
+        y += g.size().y;
+        p.galley(Pos2::new(left, y - g.size().y), g, white(190));
+        y += 6.0;
+        let g = one_line(p, title, theme::semibold(34.0), white(255), room);
+        p.galley(Pos2::new(left, y), g.clone(), white(255));
+        y += g.size().y + 2.0;
+        let g = one_line(p, line, theme::regular(14.5), white(215), room);
+        p.galley(Pos2::new(left, y), g.clone(), white(215));
+        y += g.size().y + 14.0;
+
+        // The route: its name, length and climbing (as its name gives them,
+        // "Col Loop · 14 km, 420 m climb", so they match it everywhere), and
+        // its scenery.
+        let full = units.route_name(&route.name);
+        let mut chips: Vec<String> = match full.split_once(" · ") {
+            Some((name, figures)) => std::iter::once(name.to_string())
+                .chain(figures.split(", ").map(str::to_string))
+                .collect(),
+            None => vec![
+                full.clone(),
+                units.fmt_distance(route.length, 1),
+                format!("{} climb", units.fmt_height(route.ascent)),
+            ],
+        };
+        chips.push(route.scenery.label().to_string());
+        let mut x = left;
+        for (i, text) in chips.into_iter().enumerate() {
+            let font = if i == 0 {
+                theme::semibold(13.0)
+            } else {
+                theme::medium(13.0)
+            };
+            let g = p.layout_no_wrap(text, font, white(235));
+            let r = Rect::from_min_size(
+                Pos2::new(x, y),
+                Vec2::new(g.size().x + 22.0, g.size().y + 10.0),
+            );
+            if r.right() > rect.left() + room + 28.0 {
+                break;
+            }
+            p.rect_filled(r, CornerRadius::same(255), Color32::from_black_alpha(95));
+            p.rect_stroke(
+                r,
+                CornerRadius::same(255),
+                Stroke::new(1.0, white(28)),
+                egui::StrokeKind::Inside,
+            );
+            p.galley(Pos2::new(r.left() + 11.0, r.top() + 5.0), g, white(235));
+            x = r.right() + 8.0;
+        }
+
+        // Today's workout, step by step.
+        if let Some((_, w)) = todays {
+            let r = Rect::from_min_size(
+                Pos2::new(left, rect.bottom() - 74.0),
+                Vec2::new((rect.width() * 0.5).min(560.0).min(room), 52.0),
+            );
+            charts::workout_profile(
+                p,
+                r,
+                &w.segments(),
+                self.store.settings.ftp,
+                1.0,
+                None,
+                &[],
+                Some(Color32::from_black_alpha(110)),
+            );
+        }
+
+        // Start.
+        let label = if todays.is_some() && !done {
+            "Start workout"
+        } else {
+            "Ride"
+        };
+        let size = Vec2::new(if label == "Ride" { 150.0 } else { 196.0 }, 58.0);
+        let r = Rect::from_min_size(rect.right_bottom() - size - Vec2::new(24.0, 24.0), size);
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(r));
+        if big_play_button(&mut child, label, size)
+            .on_hover_text("Open the ride and start it")
+            .clicked()
+        {
+            match todays {
+                Some((p, w)) if !done => self.load_ride(Some(w.id.clone()), Some(p.date)),
+                _ => self.load_ride(None, None),
+            }
+            self.go_ride();
+        }
     }
 
     /// A row of the "Coming up" list: a date badge, the workout's name and
@@ -412,70 +428,333 @@ impl App {
         resp
     }
 
-    /// A row of "This week": the day, a small profile of the workout, its
-    /// name and details, and where it stands.
-    fn week_row(
+    /// The week in four tiles: time and training load against the plan,
+    /// distance, and form.
+    fn week_tiles(
         &self,
         ui: &mut egui::Ui,
-        date: NaiveDate,
-        w: &Workout,
-        status: Status,
-    ) -> egui::Response {
-        let (rect, resp) =
-            ui.allocate_exact_size(Vec2::new(ui.available_width(), 56.0), Sense::click());
-        if ui.is_rect_visible(rect) {
-            let p = ui.painter();
-            if status == Status::Today {
-                p.rect_filled(rect, CornerRadius::same(10), theme::CARD_HI);
-            } else if resp.hovered() {
-                p.rect_filled(rect, CornerRadius::same(10), Color32::from_white_alpha(9));
-            }
-            p.text(
-                Pos2::new(rect.left() + 14.0, rect.center().y),
-                Align2::LEFT_CENTER,
-                date.format("%a %-d").to_string(),
-                theme::medium(13.5),
-                theme::TEXT_DIM,
-            );
-            let thumb = Rect::from_min_size(
-                Pos2::new(rect.left() + 78.0, rect.center().y - 18.0),
-                Vec2::new(64.0, 36.0),
-            );
-            charts::workout_profile(
-                p,
-                thumb,
-                &w.segments(),
-                self.store.settings.ftp,
-                1.0,
-                None,
-                &[],
-                Some(theme::WELL),
-            );
-            let x = thumb.right() + 14.0;
-            p.text(
-                Pos2::new(x, rect.center().y - 9.0),
-                Align2::LEFT_CENTER,
-                &w.name,
-                theme::medium(14.5),
-                theme::TEXT,
-            );
-            p.text(
-                Pos2::new(x, rect.center().y + 10.0),
-                Align2::LEFT_CENTER,
-                meta(w),
-                theme::regular(12.5),
-                theme::TEXT_DIM,
-            );
-            let (word, colour) = status.label();
-            p.text(
-                Pos2::new(rect.right() - 16.0, rect.center().y),
-                Align2::RIGHT_CENTER,
-                word,
-                theme::medium(13.0),
-                colour,
-            );
+        week: &[&(PlannedWorkout, Workout)],
+        monday: NaiveDate,
+        today: NaiveDate,
+    ) {
+        let planned_secs: f32 = week.iter().map(|(_, w)| w.duration()).sum();
+        // (An empty sum of floats is -0: kept at 0 so it never shows as "-0".)
+        let planned_tss: f32 = week.iter().map(|(_, w)| w.load().1).sum::<f32>().max(0.0);
+        let done = crate::progress::totals_between(&self.store.history, monday, today);
+        let (fitness, fatigue, form) =
+            crate::progress::fitness(&self.store.history, today, 120).today();
+        let units = self.store.settings.units;
+        let rides = match done.rides {
+            0 => "No rides yet".to_string(),
+            1 => "1 ride".to_string(),
+            n => format!("{n} rides"),
+        };
+        let share = |a: f32, b: f32| (b > 0.0).then(|| (a / b).clamp(0.0, 1.0));
+        let form_colour = match form {
+            t if t > 10.0 => theme::GOOD,
+            t if t > -10.0 => Color32::from_rgb(96, 166, 245),
+            t if t > -25.0 => theme::WARN,
+            _ => theme::BAD,
+        };
+        let tiles = [
+            Tile {
+                label: "Time this week",
+                value: fmt_hours(done.secs),
+                sub: if planned_secs > 0.0 {
+                    format!("of {} planned", fmt_hours(planned_secs))
+                } else {
+                    rides.clone()
+                },
+                bar: share(done.secs, planned_secs),
+                accent: ACCENT,
+                value_colour: theme::TEXT,
+            },
+            Tile {
+                label: "Training load",
+                value: format!("{:.0} TSS", done.tss),
+                sub: if planned_tss > 0.0 {
+                    format!("of {planned_tss:.0} planned")
+                } else {
+                    "this week".to_string()
+                },
+                bar: share(done.tss, planned_tss),
+                accent: Color32::from_rgb(168, 118, 246),
+                value_colour: theme::TEXT,
+            },
+            Tile {
+                label: "Distance",
+                value: units.fmt_distance(done.km * 1000.0, 1),
+                sub: rides,
+                bar: None,
+                accent: Color32::from_rgb(64, 190, 206),
+                value_colour: theme::TEXT,
+            },
+            Tile {
+                label: "Form",
+                value: format!("{form:+.0}"),
+                sub: format!(
+                    "{}  ·  fitness {fitness:.0}, fatigue {fatigue:.0}",
+                    form_word(form)
+                ),
+                bar: None,
+                accent: form_colour,
+                value_colour: form_colour,
+            },
+        ];
+        let gap = 12.0;
+        let per_row = if ui.available_width() < 720.0 { 2 } else { 4 };
+        let w = (ui.available_width() - gap * (per_row - 1) as f32) / per_row as f32;
+        for row in tiles.chunks(per_row) {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = gap;
+                for t in row {
+                    let (r, _) = ui.allocate_exact_size(Vec2::new(w, 104.0), Sense::hover());
+                    t.paint(ui.painter(), r);
+                }
+            });
+            ui.add_space(gap - ui.spacing().item_spacing.y);
         }
-        resp
+    }
+
+    /// Monday to Sunday side by side: each day's workout with its profile
+    /// and where it stands, a ride ridden without one, or a rest. Gives the
+    /// day clicked.
+    fn week_strip(
+        &self,
+        ui: &mut egui::Ui,
+        week: &[&(PlannedWorkout, Workout)],
+        monday: NaiveDate,
+        today: NaiveDate,
+    ) -> Option<NaiveDate> {
+        let gap = 10.0;
+        let w = (ui.available_width() - gap * 6.0) / 7.0;
+        let mut clicked = None;
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            for i in 0..7 {
+                let day = monday + Duration::days(i);
+                let (r, resp) = ui.allocate_exact_size(Vec2::new(w, 138.0), Sense::click());
+                if resp.clicked() {
+                    clicked = Some(day);
+                }
+                let p = ui.painter();
+                let is_today = day == today;
+                let fill = if is_today || resp.hovered() {
+                    theme::CARD_HI
+                } else {
+                    CARD
+                };
+                p.rect_filled(r, CornerRadius::same(12), fill);
+                if is_today {
+                    p.rect_stroke(
+                        r,
+                        CornerRadius::same(12),
+                        Stroke::new(1.5, ACCENT),
+                        egui::StrokeKind::Inside,
+                    );
+                }
+                let inner = r.shrink2(Vec2::new(12.0, 12.0));
+                p.text(
+                    inner.left_top(),
+                    Align2::LEFT_TOP,
+                    day.format("%a").to_string().to_uppercase(),
+                    theme::semibold(11.0),
+                    if is_today { ACCENT } else { theme::TEXT_FAINT },
+                );
+                p.text(
+                    inner.right_top() + Vec2::new(0.0, -3.0),
+                    Align2::RIGHT_TOP,
+                    day.day().to_string(),
+                    theme::semibold(18.0),
+                    if is_today {
+                        theme::TEXT
+                    } else {
+                        theme::TEXT_DIM
+                    },
+                );
+                let planned: Vec<&&(PlannedWorkout, Workout)> =
+                    week.iter().filter(|(p, _)| p.date == day).collect();
+                let ridden: Vec<&crate::ride::Summary> = self
+                    .store
+                    .history
+                    .iter()
+                    .filter(|h| h.start.date_naive() == day)
+                    .collect();
+                let thumb = Rect::from_min_size(
+                    inner.left_top() + Vec2::new(0.0, 30.0),
+                    Vec2::new(inner.width(), 34.0),
+                );
+                if let Some((pw, w)) = planned.first().map(|x| (&x.0, &x.1)) {
+                    charts::workout_profile(
+                        p,
+                        thumb,
+                        &w.segments(),
+                        self.store.settings.ftp,
+                        1.0,
+                        None,
+                        &[],
+                        Some(theme::WELL),
+                    );
+                    let name = if planned.len() > 1 {
+                        format!("{} +{}", w.name, planned.len() - 1)
+                    } else {
+                        w.name.clone()
+                    };
+                    let g = one_line(p, name, theme::medium(13.0), theme::TEXT, inner.width());
+                    p.galley(
+                        Pos2::new(inner.left(), thumb.bottom() + 8.0),
+                        g,
+                        theme::TEXT,
+                    );
+                    let (word, colour) = Status::of(pw, today).label();
+                    p.circle_filled(
+                        Pos2::new(inner.left() + 4.0, inner.bottom() - 7.0),
+                        3.5,
+                        colour,
+                    );
+                    p.text(
+                        Pos2::new(inner.left() + 13.0, inner.bottom() - 7.0),
+                        Align2::LEFT_CENTER,
+                        word,
+                        theme::medium(12.0),
+                        colour,
+                    );
+                } else if let Some(h) = ridden.first() {
+                    let secs: f32 = ridden.iter().map(|h| h.secs).sum();
+                    let g = one_line(
+                        p,
+                        h.name.clone(),
+                        theme::medium(13.0),
+                        theme::TEXT,
+                        inner.width(),
+                    );
+                    p.galley(Pos2::new(inner.left(), thumb.top() + 6.0), g, theme::TEXT);
+                    p.text(
+                        Pos2::new(inner.left(), thumb.top() + 28.0),
+                        Align2::LEFT_TOP,
+                        fmt_hours(secs),
+                        theme::regular(12.5),
+                        theme::TEXT_DIM,
+                    );
+                    p.circle_filled(
+                        Pos2::new(inner.left() + 4.0, inner.bottom() - 7.0),
+                        3.5,
+                        theme::GOOD,
+                    );
+                    p.text(
+                        Pos2::new(inner.left() + 13.0, inner.bottom() - 7.0),
+                        Align2::LEFT_CENTER,
+                        "Ridden",
+                        theme::medium(12.0),
+                        theme::GOOD,
+                    );
+                } else {
+                    p.text(
+                        Pos2::new(inner.center().x, thumb.center().y + 14.0),
+                        Align2::CENTER_CENTER,
+                        "Rest",
+                        theme::medium(13.0),
+                        theme::TEXT_FAINT,
+                    );
+                }
+            }
+        });
+        clicked
+    }
+
+    /// The last few rides, newest first.
+    fn recent_rides(&mut self, ui: &mut egui::Ui) {
+        let units = self.store.settings.units;
+        let mut rides: Vec<&crate::ride::Summary> = self.store.history.iter().collect();
+        rides.sort_by_key(|h| std::cmp::Reverse(h.start));
+        if rides.is_empty() {
+            ui.label(
+                RichText::new("Your rides will show here once you have ridden.")
+                    .color(theme::TEXT_FAINT),
+            );
+            return;
+        }
+        let mut open = false;
+        egui::Frame::new()
+            .fill(CARD)
+            .corner_radius(14)
+            .inner_margin(egui::Margin::symmetric(8, 6))
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                for (i, h) in rides.iter().take(4).enumerate() {
+                    if i > 0 {
+                        let (r, _) = ui.allocate_exact_size(
+                            Vec2::new(ui.available_width(), 1.0),
+                            Sense::hover(),
+                        );
+                        ui.painter().hline(
+                            r.x_range().shrink(10.0),
+                            r.center().y,
+                            Stroke::new(1.0, Color32::from_white_alpha(10)),
+                        );
+                    }
+                    let (rect, resp) = ui
+                        .allocate_exact_size(Vec2::new(ui.available_width(), 58.0), Sense::click());
+                    open |= resp.clicked();
+                    let p = ui.painter();
+                    if resp.hovered() {
+                        p.rect_filled(rect, CornerRadius::same(8), Color32::from_white_alpha(7));
+                    }
+                    day_badge(
+                        p,
+                        Pos2::new(rect.left() + 8.0, rect.center().y),
+                        h.start.date_naive(),
+                    );
+                    let x = rect.left() + 60.0;
+                    let figures = [
+                        units.fmt_distance(h.distance_m, 1),
+                        fmt_dur(h.secs),
+                        format!("{:.0} W", h.avg_power),
+                        format!("{:.0} TSS", h.tss),
+                    ];
+                    // The figures in columns on the right where there is room.
+                    let col = 92.0;
+                    let cols = if rect.width() > 640.0 {
+                        figures.len()
+                    } else {
+                        0
+                    };
+                    let room = rect.right() - x - 16.0 - col * cols as f32;
+                    let g = one_line(p, h.name.clone(), theme::medium(14.5), theme::TEXT, room);
+                    p.galley(
+                        Pos2::new(x, rect.center().y - 9.0 - g.size().y / 2.0),
+                        g,
+                        theme::TEXT,
+                    );
+                    let when = h.start.format("%A %-d %B, %H:%M").to_string();
+                    let sub = if cols == 0 {
+                        format!("{when}  ·  {}", figures.join(" · "))
+                    } else {
+                        when
+                    };
+                    let g = one_line(p, sub, theme::regular(12.5), theme::TEXT_DIM, room);
+                    p.galley(
+                        Pos2::new(x, rect.center().y + 9.0 - g.size().y / 2.0),
+                        g,
+                        theme::TEXT_DIM,
+                    );
+                    for (k, f) in figures.iter().take(cols).enumerate() {
+                        p.text(
+                            Pos2::new(
+                                rect.right() - 16.0 - col * (cols - 1 - k) as f32,
+                                rect.center().y,
+                            ),
+                            Align2::RIGHT_CENTER,
+                            f,
+                            theme::medium(14.0),
+                            if k == 0 { theme::TEXT } else { theme::TEXT_DIM },
+                        );
+                    }
+                }
+            });
+        if open {
+            self.tab = Tab::History;
+        }
     }
 }
 
@@ -513,4 +792,103 @@ fn one_line(
     let mut job = egui::text::LayoutJob::simple_singleline(text, font, colour);
     job.wrap = egui::text::TextWrapping::truncate_at_width(width);
     p.layout_job(job)
+}
+
+/// One of the week's tiles: a label with a dot of its colour, a big
+/// figure, a line under it and perhaps a bar of how much is done.
+struct Tile {
+    label: &'static str,
+    value: String,
+    sub: String,
+    bar: Option<f32>,
+    accent: Color32,
+    value_colour: Color32,
+}
+
+impl Tile {
+    fn paint(&self, p: &egui::Painter, r: Rect) {
+        p.rect_filled(r, CornerRadius::same(14), CARD);
+        let inner = r.shrink2(Vec2::new(16.0, 14.0));
+        p.circle_filled(
+            Pos2::new(inner.left() + 4.0, inner.top() + 8.0),
+            4.0,
+            self.accent,
+        );
+        p.text(
+            Pos2::new(inner.left() + 15.0, inner.top() + 8.0),
+            Align2::LEFT_CENTER,
+            self.label,
+            theme::medium(12.5),
+            theme::TEXT_DIM,
+        );
+        let g = one_line(
+            p,
+            self.value.clone(),
+            theme::semibold(26.0),
+            self.value_colour,
+            inner.width(),
+        );
+        p.galley(
+            Pos2::new(inner.left(), inner.top() + 22.0),
+            g,
+            self.value_colour,
+        );
+        let sub_y = if self.bar.is_some() {
+            inner.bottom() - 16.0
+        } else {
+            inner.bottom() - 7.0
+        };
+        let g = one_line(
+            p,
+            self.sub.clone(),
+            theme::regular(12.5),
+            theme::TEXT_FAINT,
+            inner.width(),
+        );
+        p.galley(
+            Pos2::new(inner.left(), sub_y - g.size().y / 2.0),
+            g,
+            theme::TEXT_FAINT,
+        );
+        if let Some(f) = self.bar {
+            let track = Rect::from_min_size(
+                Pos2::new(inner.left(), inner.bottom() - 4.0),
+                Vec2::new(inner.width(), 5.0),
+            );
+            p.rect_filled(track, CornerRadius::same(3), theme::WELL);
+            if f > 0.0 {
+                let mut done = track;
+                done.set_width((track.width() * f).max(5.0));
+                p.rect_filled(done, CornerRadius::same(3), self.accent);
+            }
+        }
+    }
+}
+
+/// A section's heading, with a link on the right if `link` is given.
+/// Whether the link was clicked.
+fn section_heading(ui: &mut egui::Ui, title: &str, link: Option<&str>) -> bool {
+    let mut clicked = false;
+    ui.horizontal(|ui| {
+        ui.label(
+            RichText::new(title)
+                .font(theme::semibold(18.0))
+                .color(theme::TEXT),
+        );
+        if let Some(link) = link {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                clicked = ui
+                    .add(
+                        egui::Label::new(
+                            RichText::new(format!("{link}  ›")).color(theme::TEXT_DIM),
+                        )
+                        .sense(Sense::click()),
+                    )
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .clicked();
+            });
+        }
+    });
+    ui.add_space(8.0);
+    clicked
 }

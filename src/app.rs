@@ -30,6 +30,7 @@ mod devices_screen;
 mod history_screen;
 mod home_screen;
 mod hud;
+mod postcard;
 mod progress_screen;
 mod recording;
 mod ride_screen;
