@@ -41,7 +41,7 @@ impl App {
                 // What is connected now, first: the cards say what each one does.
                 section(ui, "Connected", "Your trainer and sensors. VeloForge reconnects them next time.", |ui| {
                     if self.links.is_empty() {
-                        ui.label(RichText::new("Nothing connected yet: find your devices below.").color(theme::TEXT_DIM));
+                        ui.label(RichText::new("Nothing connected yet.").color(theme::TEXT_DIM));
                     }
                     let ids: Vec<String> = self.links.keys().cloned().collect();
                     for id in ids {
@@ -53,36 +53,54 @@ impl App {
                         None => {
                             ui.label("Starting Bluetooth…");
                         }
-                        Some(Ok(name)) => {
-                            ui.label(RichText::new(format!("Bluetooth adapter: {name}")).color(theme::TEXT_FAINT));
-                        }
+                        Some(Ok(_)) => {}
                         Some(Err(e)) => {
                             ui.colored_label(theme::BAD, format!("Bluetooth unavailable: {e}"));
                         }
                     }
+                    let (shown, hidden): (Vec<DeviceInfo>, Vec<DeviceInfo>) =
+                        self.found.iter().cloned().partition(|d| self.show_all_devices || is_fitness_device(d));
+                    let adapter = match &self.adapter {
+                        Some(Ok(name)) => format!("Bluetooth adapter: {name}"),
+                        _ => "Look for trainers and sensors nearby".to_string(),
+                    };
                     ui.horizontal(|ui| {
                         if self.scanning {
                             ui.spinner();
-                            if ui.button("Stop scan").clicked() {
+                            if ui.button("Stop scan").on_hover_text(&adapter).clicked() {
                                 self.dev.send(Cmd::StopScan);
                             }
-                        } else if ui.button(RichText::new("Scan for devices").strong()).clicked() {
+                        } else if ui.button(RichText::new("Scan for devices").strong()).on_hover_text(&adapter).clicked() {
                             self.dev.send(Cmd::StartScan);
                         }
-                        ui.checkbox(&mut self.show_all_devices, "Show all Bluetooth devices");
+                        let all = if hidden.is_empty() || self.show_all_devices {
+                            "Show all Bluetooth devices".to_string()
+                        } else {
+                            format!("Show all Bluetooth devices ({} hidden)", hidden.len())
+                        };
+                        ui.checkbox(&mut self.show_all_devices, all)
+                            .on_hover_text("Phones, TVs, headphones… which aren't trainers or sensors");
                     });
                     ui.add_space(4.0);
-                    let (shown, hidden): (Vec<DeviceInfo>, Vec<DeviceInfo>) =
-                        self.found.iter().cloned().partition(|d| self.show_all_devices || is_fitness_device(d));
                     for d in shown {
                         self.device_card(ui, &d);
                     }
-                    if !hidden.is_empty() {
-                        ui.label(RichText::new(format!("{} other Bluetooth devices hidden (phones, TVs, …)", hidden.len())).color(theme::TEXT_FAINT));
-                    }
                 });
-                section(ui, "Virtual shifting", "", |ui| self.shifting_section(ui));
-                section(ui, "Simulated trainer", "Try everything without hardware. The simulator follows ERG targets and grade like a real trainer. Real sensors always take priority over it.", |ui| {
+                section(
+                    ui,
+                    "Virtual shifting",
+                    "For a bike with one fixed sprocket on the trainer, like a Zwift Cog. VeloForge gives it \
+                     gears (a 34/50 chainset with an 11-34 cassette): your cadence in the gear you are in sets \
+                     how fast you would go, and the trainer is asked for the power that speed needs, so the same \
+                     pedalling is harder in a bigger gear and up a steeper hill. Shift with + and - on the \
+                     keyboard, the phone remote, or a Zwift Click. In a workout's power targets (ERG) the trainer \
+                     holds the power and the gears rest.\n\nZwift Click: press one of its buttons to wake it, \
+                     Scan, then Connect it above. A Click v2 shows as two devices, one per half: connect both. \
+                     Zwift locks the left half (−) to its own app until Zwift has unlocked it; while it is \
+                     locked, B on the right half shifts down.",
+                    |ui| self.shifting_section(ui),
+                );
+                section(ui, "Simulated trainer", "Try everything without hardware: the simulator follows ERG targets and grade like a real trainer. Real sensors always take priority over it.", |ui| {
                     let sim_on = self.links.get(SIM_ID).is_some_and(|l| l.link == Link::Connected);
                     ui.horizontal(|ui| {
                         if ui.button(if sim_on { "Disable simulator" } else { "Enable simulator" }).clicked() {
@@ -99,7 +117,7 @@ impl App {
             let ui = &mut cols[1];
             egui::ScrollArea::vertical().id_salt("devices-right").auto_shrink([false, false]).show(ui, |ui| {
                 ui.add_space(4.0);
-                section(ui, "Live data", "What VeloForge is receiving now, and from which device.", |ui| {
+                section(ui, "Live data", "", |ui| {
                 let source = |m: &Option<Metric>| -> String {
                     m.as_ref()
                         .filter(|m| m.is_fresh())
@@ -117,9 +135,6 @@ impl App {
                 };
                 row(ui, "Power", fresh(&self.metrics.power), "W", source(&self.metrics.power));
                 row(ui, "Cadence", fresh(&self.metrics.cadence), "rpm", source(&self.metrics.cadence));
-                if !self.has_cadence() {
-                    ui.label(RichText::new("No cadence sensor connected. Cadence is optional: pair a cadence sensor, or a power meter that measures it, to see rpm.").weak());
-                }
                 row(ui, "Heart rate", fresh(&self.metrics.hr), "bpm", source(&self.metrics.hr));
                 if fresh(&self.metrics.hr).is_none() && self.per_device.values().any(|d| d.hr_noisy == Some(true)) {
                     ui.colored_label(Color32::from_rgb(240, 150, 80), "Heart rate hidden: the strap's signal is noisy (see its card on the left).");
@@ -160,21 +175,12 @@ impl App {
     fn shifting_section(&mut self, ui: &mut egui::Ui) {
         let s = &mut self.store.settings;
         if ui
-            .checkbox(&mut s.virtual_shifting, "Virtual shifting (for a single-cog setup like Zwift Cog)")
+            .checkbox(&mut s.virtual_shifting, "Use virtual shifting")
             .on_hover_text("Leave this off if your bike has a real cassette: then you shift your own gears and the trainer follows the road.")
             .changed()
         {
             self.mark_dirty();
         }
-        ui.label(
-            RichText::new(
-                "For a bike with one fixed sprocket on the trainer. VeloForge gives it gears (a 34/50 chainset with an 11-34 cassette): \
-                 your cadence in the gear you are in sets how fast you would go, and the trainer is asked for the power that speed needs \
-                 on the road, so the same pedalling is harder in a bigger gear and up a steeper hill. Shift with + and - on the keyboard, \
-                 the phone remote, or a Zwift Click. In a workout's power targets (ERG) the trainer holds the power and the gears rest.",
-            )
-            .weak(),
-        );
         if self.gears_arg && !self.store.settings.virtual_shifting {
             ui.label(
                 RichText::new("On for this run (started with --gears).").color(theme::TEXT_DIM),
@@ -213,8 +219,7 @@ impl App {
         if !self.has_cadence() {
             ui.colored_label(
                 theme::WARN,
-                "No cadence coming in. Virtual shifting needs your cadence, from the trainer or a cadence sensor: pedal to wake them, \
-                 or pair a cadence sensor. Until there is one, the trainer follows the road as without gears.",
+                "No cadence yet: pedal to wake the trainer, or pair a cadence sensor.",
             );
         }
         let clicks = self
@@ -222,24 +227,11 @@ impl App {
             .values()
             .filter(|l| l.link == Link::Connected && l.caps.contains(&Capability::Shifter))
             .count();
-        ui.label(
-            RichText::new(if clicks > 0 {
-                "Zwift Click connected: + shifts up, − shifts down.".to_string()
-            } else {
-                "Shifting with a Zwift Click: press one of its buttons to wake it, Scan, then Connect it above. \
-                 A Click v2 shows as two devices, one per half: connect both. Zwift locks the left half (−) to \
-                 its own app until Zwift has unlocked it; while it is locked, B on the right half shifts down."
-                    .to_string()
-            })
-            .weak(),
-        );
+        if clicks > 0 {
+            ui.label(RichText::new("Zwift Click connected").color(theme::GOOD));
+        }
         if self.trainer_link().is_none() {
-            ui.label(
-                RichText::new(
-                    "Connect a smart trainer (or the simulator below) to feel the gears.",
-                )
-                .weak(),
-            );
+            ui.label(RichText::new("Connect a trainer to feel the gears.").weak());
         }
     }
 
@@ -579,8 +571,8 @@ fn is_fitness_device(d: &DeviceInfo) -> bool {
     !d.caps.is_empty() || NAMES.iter().any(|k| n.contains(k))
 }
 
-/// A section of the Devices tab: a card with a title, a line saying what
-/// it is for (if any), and its contents.
+/// A section of the Devices tab: a card with a title (and a "?" to hover
+/// for what it is for, if `hint` says), and its contents.
 fn section<R>(
     ui: &mut egui::Ui,
     title: &str,
@@ -593,14 +585,16 @@ fn section<R>(
         .inner_margin(14)
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.label(
-                RichText::new(title)
-                    .font(theme::semibold(16.0))
-                    .color(theme::TEXT),
-            );
-            if !hint.is_empty() {
-                ui.label(RichText::new(hint).color(theme::TEXT_DIM));
-            }
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new(title)
+                        .font(theme::semibold(16.0))
+                        .color(theme::TEXT),
+                );
+                if !hint.is_empty() {
+                    help_tip(ui, hint);
+                }
+            });
             ui.add_space(6.0);
             add(ui)
         })

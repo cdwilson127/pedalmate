@@ -1,6 +1,6 @@
 //! The Settings tab: a sidebar of pages, each made of a few cards with one
-//! setting per row (name and a short explanation on the left, the control
-//! on the right).
+//! setting per row (its name on the left, with a "?" to hover for an
+//! explanation where one is needed, and the control on the right).
 
 use super::*;
 use crate::store::HrBasis;
@@ -49,28 +49,22 @@ impl SettingsPage {
             SettingsPage::Data => "Data & about",
         }
     }
-
-    fn blurb(self) -> &'static str {
-        match self {
-            SettingsPage::Profile => {
-                "Your numbers. Workout targets, zones and virtual speed are based on them."
-            }
-            SettingsPage::Riding => "How the trainer and the ride clock behave.",
-            SettingsPage::Display => "Graphics, the ride screen, and the sky in the 3D world.",
-            SettingsPage::Sound => "Beeps that tell you an interval is about to change.",
-            SettingsPage::Connections => {
-                "Your phone as a remote, and the services your rides and plans go to and come from."
-            }
-            SettingsPage::Routes => "Random routes, and routes you imported from GPX files.",
-            SettingsPage::Data => "Where your rides and settings are kept.",
-        }
-    }
 }
 
 const LABEL_WIDTH: f32 = 220.0;
 
 /// A titled group of settings.
 fn card<R>(ui: &mut egui::Ui, title: &str, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    card_tip(ui, title, "", add)
+}
+
+/// `card`, with a "?" by its title explaining the group.
+fn card_tip<R>(
+    ui: &mut egui::Ui,
+    title: &str,
+    tip: &str,
+    add: impl FnOnce(&mut egui::Ui) -> R,
+) -> R {
     let r = egui::Frame::new()
         .fill(CARD)
         .corner_radius(10)
@@ -78,7 +72,12 @@ fn card<R>(ui: &mut egui::Ui, title: &str, add: impl FnOnce(&mut egui::Ui) -> R)
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             if !title.is_empty() {
-                ui.label(RichText::new(title).strong().size(15.0));
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(title).strong().size(15.0));
+                    if !tip.is_empty() {
+                        help_tip(ui, tip);
+                    }
+                });
                 ui.add_space(8.0);
             }
             ui.spacing_mut().item_spacing.y = 10.0;
@@ -89,8 +88,6 @@ fn card<R>(ui: &mut egui::Ui, title: &str, add: impl FnOnce(&mut egui::Ui) -> R)
     r
 }
 
-/// One setting: its name (and a short explanation) on the left, the control
-/// on the right.
 /// A weight kept in kg, edited in the chosen units.
 pub(super) fn weight_value(
     ui: &mut egui::Ui,
@@ -116,17 +113,21 @@ pub(super) fn weight_value(
     changed
 }
 
-fn row<R>(ui: &mut egui::Ui, label: &str, hint: &str, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+/// One setting: its name on the left (with a "?" to hover for `tip`, if
+/// any), the control on the right.
+fn row<R>(ui: &mut egui::Ui, label: &str, tip: &str, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
     ui.horizontal_top(|ui| {
         ui.allocate_ui_with_layout(
             Vec2::new(LABEL_WIDTH, 0.0),
             egui::Layout::top_down(egui::Align::LEFT),
             |ui| {
                 ui.set_width(LABEL_WIDTH);
-                ui.label(label);
-                if !hint.is_empty() {
-                    ui.label(RichText::new(hint).weak().size(12.5));
-                }
+                ui.horizontal(|ui| {
+                    ui.label(label);
+                    if !tip.is_empty() {
+                        help_tip(ui, tip);
+                    }
+                });
             },
         );
         ui.add_space(12.0);
@@ -169,20 +170,7 @@ impl App {
         ) {
             self.connection = which;
         }
-        ui.add_space(8.0);
-        let blurb = match self.connection {
-            Connection::Remote => {
-                "See your numbers on your phone and start, pause, skip steps or change the \
-                 intensity without reaching for the keyboard."
-            }
-            Connection::Icu => {
-                "Bring the rides you plan on intervals.icu into your calendar, and upload your \
-                 rides there automatically."
-            }
-            Connection::Strava => "Upload your rides to Strava by themselves.",
-        };
-        ui.label(RichText::new(blurb).color(theme::TEXT_DIM));
-        ui.add_space(10.0);
+        ui.add_space(12.0);
         match self.connection {
             Connection::Remote => self.settings_remote(ui),
             Connection::Icu => self.settings_icu(ui),
@@ -196,12 +184,6 @@ impl App {
         let s = &mut self.store.settings;
         let mut changed = false;
         card(ui, "Your kit", |ui| {
-            ui.label(
-                RichText::new(
-                    "What your rider wears in the 3D world. Click a colour to change it.",
-                )
-                .color(theme::TEXT_DIM),
-            );
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = 18.0;
                 for (name, colour) in [
@@ -236,7 +218,7 @@ impl App {
             }
         });
         card(ui, "Your bike", |ui| {
-            changed |= row(ui, "Bike", "The bike you ride in the 3D world.", |ui| {
+            changed |= row(ui, "Bike", "", |ui| {
                 ui.horizontal(|ui| {
                     let mut c = ui.radio_value(&mut s.aero_bike, true, "Aero").changed();
                     c |= ui.radio_value(&mut s.aero_bike, false, "Classic").changed();
@@ -245,11 +227,11 @@ impl App {
                 .inner
             });
             if s.aero_bike {
-                changed |= row(ui, "Frame colour", "The aero bike's paint.", |ui| {
+                changed |= row(ui, "Frame colour", "", |ui| {
                     ui.color_edit_button_srgb(&mut s.bike_colour).changed()
                 });
             }
-            changed |= row(ui, "Water bottle", "Its cap matches your jersey.", |ui| {
+            changed |= row(ui, "Water bottle", "", |ui| {
                 ui.color_edit_button_srgb(&mut s.bottle_colour).changed()
             });
         });
@@ -356,8 +338,7 @@ impl App {
                         .strong()
                         .color(Color32::from_gray(235)),
                 );
-                ui.label(RichText::new(page.blurb()).color(Color32::from_gray(160)));
-                ui.add_space(12.0);
+                ui.add_space(10.0);
                 match page {
                     SettingsPage::Profile => self.settings_profile(ui),
                     SettingsPage::Riding => self.settings_riding(ui),
@@ -378,7 +359,8 @@ impl App {
             changed |= row(
                 ui,
                 "FTP",
-                "Functional threshold power: what you can hold for about an hour. Not sure? Ride the Ramp Test.",
+                "Functional threshold power: what you can hold for about an hour. Workout targets \
+                 and power zones follow it. Not sure? Ride the Ramp Test.",
                 |ui| {
                     ui.add(
                         egui::DragValue::new(&mut s.ftp)
@@ -388,24 +370,19 @@ impl App {
                     .changed()
                 },
             );
-            changed |= row(
-                ui,
-                "Max heart rate",
-                "Your highest heart rate. VeloForge offers to raise it when a ride goes higher.",
-                |ui| {
-                    ui.add(
-                        egui::DragValue::new(&mut s.max_hr)
-                            .range(120.0..=230.0)
-                            .suffix(" bpm"),
-                    )
-                    .changed()
-                },
-            );
+            changed |= row(ui, "Max heart rate", "", |ui| {
+                ui.add(
+                    egui::DragValue::new(&mut s.max_hr)
+                        .range(120.0..=230.0)
+                        .suffix(" bpm"),
+                )
+                .changed()
+            });
             changed |= row(
                 ui,
                 "Threshold heart rate",
                 "The heart rate you can hold for about an hour (LTHR). The 20-minute FTP test \
-                 measures it with a heart rate strap, or enter one you know.",
+                 measures it with a heart rate strap.",
                 |ui| {
                     ui.add(
                         egui::DragValue::new(&mut s.lthr)
@@ -455,7 +432,7 @@ impl App {
                 },
             );
             let units = s.units;
-            mass_changed |= row(ui, "Your weight", "For W/kg and virtual speed.", |ui| {
+            mass_changed |= row(ui, "Your weight", "", |ui| {
                 weight_value(ui, &mut s.rider_kg, 30.0..=200.0, units)
             });
             mass_changed |= row(ui, "Bike weight", "", |ui| {
@@ -477,12 +454,8 @@ impl App {
             HrBasis::Threshold if set.lthr > 0.0 => "threshold heart rate",
             _ => "max heart rate",
         };
-        card(ui, "Your zones", |ui| {
-            ui.label(
-                RichText::new(format!("Worked out from your FTP and {basis} above."))
-                    .weak()
-                    .size(12.5),
-            );
+        let tip = format!("Worked out from your FTP and {basis}.");
+        card_tip(ui, "Your zones", &tip, |ui| {
             ui.columns(2, |cols| {
                 cols[0].label(RichText::new("Power").strong());
                 zone_list(
@@ -525,7 +498,7 @@ impl App {
             changed |= row(
                 ui,
                 "Trainer difficulty",
-                "How much of the road's gradient you feel: 100% is the real hill, 0% feels flat. Also on the Ride screen.",
+                "How much of the road's gradient you feel: 100% is the real hill, 0% feels flat.",
                 |ui| {
                     ui.add(
                         egui::Slider::new(&mut s.difficulty, 0.0..=1.0)
@@ -536,24 +509,20 @@ impl App {
             );
         });
         card(ui, "Speed and clock", |ui| {
-            changed |= row(
-                ui,
-                "Units",
-                "How speed, distance, climbing and weight are shown.",
-                |ui| {
-                    let a = ui
-                        .radio_value(&mut s.units, Units::Metric, "Metric (km/h, km, m, kg)")
-                        .changed();
-                    let b = ui
-                        .radio_value(&mut s.units, Units::Imperial, "Imperial (mph, mi, ft, lb)")
-                        .changed();
-                    a || b
-                },
-            );
+            changed |= row(ui, "Units", "", |ui| {
+                let a = ui
+                    .radio_value(&mut s.units, Units::Metric, "Metric (km/h, km, m, kg)")
+                    .changed();
+                let b = ui
+                    .radio_value(&mut s.units, Units::Imperial, "Imperial (mph, mi, ft, lb)")
+                    .changed();
+                a || b
+            });
             changed |= row(
                 ui,
                 "Speed",
-                "Wheel-on trainers like the KICKR SNAP report wheel speed.",
+                "Wheel-on trainers like the KICKR SNAP report their wheel's speed. Virtual \
+                 speed is the same on any trainer.",
                 |ui| {
                     let a = ui
                         .radio_value(
@@ -576,20 +545,15 @@ impl App {
                 ui.checkbox(&mut s.auto_pause, "Pause the clock when you stop pedalling")
                     .changed()
             });
-            changed |= row(
-                ui,
-                "Auto-start",
-                "No need to press Start: the ride screen counts down while you pedal.",
-                |ui| {
-                    ui.checkbox(&mut s.auto_start, "Start the ride after 10 s of pedalling")
-                        .changed()
-                },
-            );
+            changed |= row(ui, "Auto-start", "", |ui| {
+                ui.checkbox(&mut s.auto_start, "Start the ride after 10 s of pedalling")
+                    .changed()
+            });
             changed |= row(
                 ui,
                 "Drafting",
                 "Close behind the pacer or a ghost you push less air: up to a third less \
-                 at half a metre, fading out by 15 m. Your speed and the trainer follow.",
+                 at half a metre, fading out by 15 m.",
                 |ui| {
                     ui.checkbox(&mut s.drafting, "Riding behind someone saves effort")
                         .changed()
@@ -598,52 +562,49 @@ impl App {
             changed |= row(
                 ui,
                 "Workouts",
-                "The trainer always holds a workout's power. On the flat, the route's hills \
-                 don't change your speed, distance or climbing either, so rides of the same \
-                 workout compare. Free-ride steps then ride flat too.",
+                "The route's hills then don't change your speed, distance or climbing, so \
+                 rides of the same workout compare. Free-ride steps ride flat too.",
                 |ui| {
                     ui.checkbox(&mut s.flat_workouts, "Ride workouts on the flat")
                         .changed()
                 },
             );
         });
-        card(ui, "Advanced: virtual speed", |ui| {
-            ui.label(
-                RichText::new(
-                    "Only used when speed is calculated rather than read from the trainer.",
-                )
-                .weak()
-                .size(12.5),
-            );
-            changed |= row(
-                ui,
-                "Aero drag (CdA)",
-                "Drag area in m²: about 0.32 on the hoods, 0.25 in a tuck.",
-                |ui| {
-                    ui.add(
-                        egui::DragValue::new(&mut s.cda)
-                            .range(0.15..=0.6)
-                            .speed(0.005)
-                            .max_decimals(3),
-                    )
-                    .changed()
-                },
-            );
-            changed |= row(
-                ui,
-                "Rolling resistance (Crr)",
-                "About 0.004 for good road tyres.",
-                |ui| {
-                    ui.add(
-                        egui::DragValue::new(&mut s.crr)
-                            .range(0.001..=0.02)
-                            .speed(0.0002)
-                            .max_decimals(4),
-                    )
-                    .changed()
-                },
-            );
-        });
+        card_tip(
+            ui,
+            "Advanced: virtual speed",
+            "Only used when speed is calculated rather than read from the trainer.",
+            |ui| {
+                changed |= row(
+                    ui,
+                    "Aero drag (CdA)",
+                    "Drag area in m²: about 0.32 on the hoods, 0.25 in a tuck.",
+                    |ui| {
+                        ui.add(
+                            egui::DragValue::new(&mut s.cda)
+                                .range(0.15..=0.6)
+                                .speed(0.005)
+                                .max_decimals(3),
+                        )
+                        .changed()
+                    },
+                );
+                changed |= row(
+                    ui,
+                    "Rolling resistance (Crr)",
+                    "About 0.004 for good road tyres.",
+                    |ui| {
+                        ui.add(
+                            egui::DragValue::new(&mut s.crr)
+                                .range(0.001..=0.02)
+                                .speed(0.0002)
+                                .max_decimals(4),
+                        )
+                        .changed()
+                    },
+                );
+            },
+        );
         if changed {
             self.mark_dirty();
         }
@@ -661,7 +622,7 @@ impl App {
             changed |= row(
                 ui,
                 "Renderer",
-                "Choose Simple if the 3D view looks wrong or will not start.",
+                "Choose Simple if the 3D view looks wrong or won't start.",
                 |ui| {
                     let a = ui
                         .radio_value(&mut s.gpu_3d, true, "Detailed (uses your graphics card)")
@@ -724,8 +685,8 @@ impl App {
             changed |= row(
                 ui,
                 "Frame rate",
-                "How often the ride screen is drawn. 30 fps is smooth enough for riding and \
-                 halves the work for older graphics cards and laptop batteries.",
+                "30 fps is smooth enough for riding and halves the work for older graphics \
+                 cards and laptop batteries.",
                 |ui| {
                     ui.horizontal(|ui| {
                         let mut c = false;
@@ -740,24 +701,15 @@ impl App {
         });
         let mut scale = s.ui_scale;
         card(ui, "Interface", |ui| {
-            row(
-                ui,
-                "Interface size",
-                "Makes the text, buttons and panels bigger or smaller; the 3D view stays sharp.",
-                |ui| {
-                    egui::ComboBox::from_id_salt("ui-scale")
-                        .selected_text(format!("{:.0}%", scale * 100.0))
-                        .show_ui(ui, |ui| {
-                            for pct in [75, 80, 90, 100, 110, 125, 150, 175, 200] {
-                                ui.selectable_value(
-                                    &mut scale,
-                                    pct as f32 / 100.0,
-                                    format!("{pct}%"),
-                                );
-                            }
-                        });
-                },
-            );
+            row(ui, "Interface size", "", |ui| {
+                egui::ComboBox::from_id_salt("ui-scale")
+                    .selected_text(format!("{:.0}%", scale * 100.0))
+                    .show_ui(ui, |ui| {
+                        for pct in [75, 80, 90, 100, 110, 125, 150, 175, 200] {
+                            ui.selectable_value(&mut scale, pct as f32 / 100.0, format!("{pct}%"));
+                        }
+                    });
+            });
         });
         if scale != s.ui_scale {
             s.ui_scale = scale;
@@ -777,9 +729,8 @@ impl App {
                 ui,
                 "Screen",
                 "Pedalling isn't keyboard or mouse input, so without this the screen can \
-                 dim, blank or lock, or the computer sleep, mid-ride. Only while a ride is \
-                 running: pausing, finishing or ten minutes without pedalling lets them \
-                 sleep as usual.",
+                 dim or lock mid-ride. Pausing, finishing or ten minutes without pedalling \
+                 lets it sleep as usual.",
                 |ui| {
                     ui.checkbox(&mut s.keep_awake, "Keep the screen awake while riding")
                         .changed()
@@ -787,36 +738,26 @@ impl App {
             );
         });
         card(ui, "Sky", |ui| {
-            changed |= row(
-                ui,
-                "Time of day",
-                "Night rides get stars and a bike light.",
-                |ui| {
-                    ui.horizontal(|ui| {
-                        let mut c = false;
-                        for t in TimeOfDay::ALL {
-                            c |= ui.radio_value(&mut s.time_of_day, t, t.label()).changed();
-                        }
-                        c
-                    })
-                    .inner
-                },
-            );
-            changed |= row(
-                ui,
-                "Weather",
-                "Also on the Ride screen, next to 3D view.",
-                |ui| {
-                    ui.horizontal(|ui| {
-                        let mut c = false;
-                        for w in Weather::ALL {
-                            c |= ui.radio_value(&mut s.weather, w, w.label()).changed();
-                        }
-                        c
-                    })
-                    .inner
-                },
-            );
+            changed |= row(ui, "Time of day", "", |ui| {
+                ui.horizontal(|ui| {
+                    let mut c = false;
+                    for t in TimeOfDay::ALL {
+                        c |= ui.radio_value(&mut s.time_of_day, t, t.label()).changed();
+                    }
+                    c
+                })
+                .inner
+            });
+            changed |= row(ui, "Weather", "", |ui| {
+                ui.horizontal(|ui| {
+                    let mut c = false;
+                    for w in Weather::ALL {
+                        c |= ui.radio_value(&mut s.weather, w, w.label()).changed();
+                    }
+                    c
+                })
+                .inner
+            });
         });
         if changed {
             self.mark_dirty();
@@ -833,7 +774,8 @@ impl App {
             changed |= row(
                 ui,
                 "Beeps",
-                "A 3-2-1 countdown before each interval, a chime at the end, and a warning if the trainer disconnects.",
+                "A 3-2-1 countdown before each interval, a chime at the end, and a warning if \
+                 the trainer disconnects.",
                 |ui| ui.checkbox(&mut s.sounds, "Play audio cues").changed(),
             );
             row(ui, "Volume", "", |ui| {
@@ -849,17 +791,12 @@ impl App {
                     }
                     test = ui.button("Test").clicked();
                 });
-                match &player {
-                    Some(p) => ui.label(
-                        RichText::new(format!("Playing through {p}"))
-                            .weak()
-                            .size(12.5),
-                    ),
-                    None => ui.colored_label(
+                if player.is_none() {
+                    ui.colored_label(
                         Color32::from_rgb(240, 150, 80),
                         "No audio player found. Install one with: sudo dnf install pipewire-utils",
-                    ),
-                };
+                    );
+                }
             });
         });
         if let Some(v) = volume {
@@ -878,17 +815,20 @@ impl App {
         let mut on = self.store.settings.remote_enabled;
         let mut toggled = false;
         card(ui, "", |ui| {
-            toggled = ui
-                .checkbox(
-                    &mut on,
-                    RichText::new("Turn on the phone remote").size(15.0),
-                )
-                .changed();
-            ui.label(
-                RichText::new("Your phone must be on the same Wi-Fi as this computer.")
-                    .weak()
-                    .size(12.5),
-            );
+            ui.horizontal(|ui| {
+                toggled = ui
+                    .checkbox(
+                        &mut on,
+                        RichText::new("Turn on the phone remote").size(15.0),
+                    )
+                    .changed();
+                help_tip(
+                    ui,
+                    "See your numbers on your phone and start, pause, skip steps or change \
+                     the intensity from it. Your phone must be on the same Wi-Fi as this \
+                     computer.",
+                );
+            });
         });
         if toggled {
             self.store.settings.remote_enabled = on;
@@ -926,7 +866,7 @@ impl App {
                 qr_code(ui, &url, 4.0);
                 ui.add_space(16.0);
                 ui.vertical(|ui| {
-                    ui.label("Scan this with your phone's camera, or open:");
+                    ui.label("Scan with your phone, or open:");
                     ui.horizontal(|ui| {
                         ui.add(egui::Label::new(RichText::new(&url).monospace()).selectable(true));
                         if ui.small_button("Copy").clicked() {
@@ -945,17 +885,22 @@ impl App {
                 });
             });
         });
-        card(ui, "Phone can't connect?", |ui| {
-            let (why, cmd) = crate::platform::firewall_hint(port);
-            ui.label(RichText::new(why).weak());
-            ui.horizontal(|ui| {
-                ui.add(
-                    egui::Label::new(RichText::new(&cmd).monospace().size(12.5)).selectable(true),
-                );
-                if ui.small_button("Copy").clicked() {
-                    ui.ctx().copy_text(cmd.clone());
-                }
-            });
+        card(ui, "", |ui| {
+            egui::CollapsingHeader::new("Phone can't connect?")
+                .default_open(false)
+                .show(ui, |ui| {
+                    let (why, cmd) = crate::platform::firewall_hint(port);
+                    ui.label(RichText::new(why).weak());
+                    ui.horizontal(|ui| {
+                        ui.add(
+                            egui::Label::new(RichText::new(&cmd).monospace().size(12.5))
+                                .selectable(true),
+                        );
+                        if ui.small_button("Copy").clicked() {
+                            ui.ctx().copy_text(cmd.clone());
+                        }
+                    });
+                });
         });
         if rotate {
             self.store.settings.remote_token = crate::remote::new_token();
@@ -970,15 +915,14 @@ impl App {
         let connected = self.strava_creds.is_connected();
         card(ui, "Connect", |ui| {
             if !connected {
-                ui.label(
-                    RichText::new(
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Set up once, in two minutes:").weak());
+                    help_tip(
+                        ui,
                         "Strava lets each person connect apps through their own free Strava \
-                         API application. Setting it up takes two minutes, once:",
-                    )
-                    .weak()
-                    .size(12.5),
-                );
-                ui.add_space(4.0);
+                         API application.",
+                    );
+                });
                 for (i, step) in [
                     "Open strava.com/settings/api (the button below) and sign in.",
                     "Fill in the form: any name (e.g. VeloForge), category Training, any \
@@ -1006,7 +950,7 @@ impl App {
                         .desired_width(240.0),
                 );
             });
-            row(ui, "Client Secret", "Stored only on this computer.", |ui| {
+            row(ui, "Client Secret", "Kept only on this computer.", |ui| {
                 ui.add_enabled(
                     !connected,
                     egui::TextEdit::singleline(&mut self.strava_edit.client_secret)
@@ -1074,7 +1018,7 @@ impl App {
             changed |= row(
                 ui,
                 "Finished rides",
-                "Sent as FIT files and marked as indoor (trainer) rides.",
+                "Sent as indoor (trainer) rides.",
                 |ui| {
                     ui.checkbox(&mut s.strava_upload, "Upload when I press Finish")
                         .changed()
@@ -1089,54 +1033,54 @@ impl App {
     fn settings_icu(&mut self, ui: &mut egui::Ui) {
         let mut connect = false;
         let mut disconnect = false;
-        card(ui, "Account", |ui| {
-            ui.label(
-                RichText::new(
-                    "Find your athlete ID and API key on intervals.icu under Settings → Developer Settings.",
-                )
-                .weak()
-                .size(12.5),
-            );
-            row(ui, "Athlete ID", "", |ui| {
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.icu_edit.athlete)
-                        .hint_text("e.g. i12345 (or 0)")
-                        .desired_width(240.0),
-                );
-            });
-            row(ui, "API key", "Stored only on this computer.", |ui| {
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.icu_edit.key)
-                        .password(true)
-                        .hint_text("paste your API key")
-                        .desired_width(240.0),
-                );
-            });
-            ui.horizontal(|ui| {
-                let can = self.icu_edit.is_set() && !self.icu_busy;
-                let label = if self.icu_creds.is_set() {
-                    "Reconnect"
-                } else {
-                    "Connect"
-                };
-                connect = ui.add_enabled(can, egui::Button::new(label)).clicked();
-                if self.icu_creds.is_set() {
-                    disconnect = ui.button("Disconnect").clicked();
-                }
-                if self.icu_busy {
-                    ui.spinner();
-                }
-                match &self.icu_status {
-                    Some(Ok(m)) => {
-                        ui.colored_label(Color32::from_rgb(110, 210, 130), m);
+        card_tip(
+            ui,
+            "Account",
+            "Bring the rides you plan on intervals.icu into your calendar, and upload your rides \
+             there. Find your athlete ID and API key on intervals.icu under Settings › \
+             Developer Settings.",
+            |ui| {
+                row(ui, "Athlete ID", "", |ui| {
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.icu_edit.athlete)
+                            .hint_text("e.g. i12345 (or 0)")
+                            .desired_width(240.0),
+                    );
+                });
+                row(ui, "API key", "Kept only on this computer.", |ui| {
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.icu_edit.key)
+                            .password(true)
+                            .hint_text("paste your API key")
+                            .desired_width(240.0),
+                    );
+                });
+                ui.horizontal(|ui| {
+                    let can = self.icu_edit.is_set() && !self.icu_busy;
+                    let label = if self.icu_creds.is_set() {
+                        "Reconnect"
+                    } else {
+                        "Connect"
+                    };
+                    connect = ui.add_enabled(can, egui::Button::new(label)).clicked();
+                    if self.icu_creds.is_set() {
+                        disconnect = ui.button("Disconnect").clicked();
                     }
-                    Some(Err(e)) => {
-                        ui.colored_label(Color32::from_rgb(240, 130, 90), e);
+                    if self.icu_busy {
+                        ui.spinner();
                     }
-                    None => {}
-                }
-            });
-        });
+                    match &self.icu_status {
+                        Some(Ok(m)) => {
+                            ui.colored_label(Color32::from_rgb(110, 210, 130), m);
+                        }
+                        Some(Err(e)) => {
+                            ui.colored_label(Color32::from_rgb(240, 130, 90), e);
+                        }
+                        None => {}
+                    }
+                });
+            },
+        );
         if connect {
             self.icu_busy = true;
             self.icu_status = None;
@@ -1200,48 +1144,47 @@ impl App {
         let mut forget = None;
         let mut changed = false;
         let units = self.store.settings.units;
-        card(ui, "Random routes", |ui| {
-            ui.label(
-                RichText::new(
-                    "A new road each time, with its own bends, hills, farms and forest. Make one here or from the route menu on the Ride tab (+ New random route).",
-                )
-                .weak()
-                .size(12.5),
-            );
-            let r = &mut self.store.settings.random_route;
-            changed |= row(ui, "Scenery", "", |ui| {
-                let mut c = false;
-                egui::ComboBox::from_id_salt("random-scenery")
-                    .width(130.0)
-                    .truncate()
-                    .selected_text(r.scenery.label())
-                    .show_ui(ui, |ui| {
-                        for option in route::Scenery::ALL {
-                            c |= ui
-                                .selectable_value(&mut r.scenery, option, option.label())
-                                .changed();
-                        }
-                    });
-                c
-            });
-            changed |= row(ui, "Length", "", |ui| {
-                let mut km = r.km as f64;
-                let lo = *crate::routegen::KM_RANGE.start() as f64;
-                let hi = *crate::routegen::KM_RANGE.end() as f64;
-                let c = ui
-                    .add(
-                        egui::Slider::new(&mut km, lo..=hi)
-                            .step_by(1.0)
-                            .custom_formatter(|v, _| units.route_name(&format!("{v:.0} km"))),
-                    )
-                    .changed();
-                r.km = km.round() as u32;
-                c
-            });
-            changed |= row(
+        card_tip(
+            ui,
+            "Random routes",
+            "A new road each time, with its own bends, hills, farms and forest. You can also \
+             make one from the route menu (+ New random route).",
+            |ui| {
+                let r = &mut self.store.settings.random_route;
+                changed |= row(ui, "Scenery", "", |ui| {
+                    let mut c = false;
+                    egui::ComboBox::from_id_salt("random-scenery")
+                        .width(130.0)
+                        .truncate()
+                        .selected_text(r.scenery.label())
+                        .show_ui(ui, |ui| {
+                            for option in route::Scenery::ALL {
+                                c |= ui
+                                    .selectable_value(&mut r.scenery, option, option.label())
+                                    .changed();
+                            }
+                        });
+                    c
+                });
+                changed |= row(ui, "Length", "", |ui| {
+                    let mut km = r.km as f64;
+                    let lo = *crate::routegen::KM_RANGE.start() as f64;
+                    let hi = *crate::routegen::KM_RANGE.end() as f64;
+                    let c = ui
+                        .add(
+                            egui::Slider::new(&mut km, lo..=hi)
+                                .step_by(1.0)
+                                .custom_formatter(|v, _| units.route_name(&format!("{v:.0} km"))),
+                        )
+                        .changed();
+                    r.km = km.round() as u32;
+                    c
+                });
+                changed |= row(
                 ui,
                 "Shape",
-                "A loop is ridden lap after lap. Point to point finishes somewhere else; the road carries on past the finish if your workout is still going.",
+                "A loop is ridden lap after lap. Point to point finishes somewhere else; the road \
+                 carries on past the finish if your workout is still going.",
                 |ui| {
                     let mut c = false;
                     ui.horizontal(|ui| {
@@ -1254,10 +1197,11 @@ impl App {
                     c
                 },
             );
-            changed |= row(
+                changed |= row(
                 ui,
                 "Hills",
-                "Flat: under 2 %. Rolling: up to 5 %. Hilly: up to 8.5 %. Mountains: long climbs up to 10 %.",
+                "Flat: under 2 %. Rolling: up to 5 %. Hilly: up to 8.5 %. Mountains: long climbs \
+                 up to 10 %.",
                 |ui| {
                     let mut c = false;
                     ui.horizontal(|ui| {
@@ -1268,30 +1212,34 @@ impl App {
                     c
                 },
             );
-            row(ui, "", "", |ui| {
-                if ui.button("Make a new route and ride it").clicked() {
-                    make = true;
-                }
-            });
-            if !self.store.random_routes.is_empty() {
-                ui.add_space(6.0);
-                ui.label(RichText::new("Made so far").strong());
-            }
-            for (i, spec) in self.store.random_routes.iter().enumerate() {
-                let id = spec.id();
-                let name = self
-                    .routes
-                    .iter()
-                    .find(|r| r.base_id() == id)
-                    .map(|r| units.route_name(&r.name))
-                    .unwrap_or_default();
-                row(ui, &name, spec.scenery.label(), |ui| {
-                    if ui.small_button("Remove").clicked() {
-                        forget = Some(i);
+                row(ui, "", "", |ui| {
+                    if ui.button("Make a new route and ride it").clicked() {
+                        make = true;
                     }
                 });
-            }
-        });
+                if !self.store.random_routes.is_empty() {
+                    ui.add_space(6.0);
+                    ui.label(RichText::new("Made so far").strong());
+                }
+                for (i, spec) in self.store.random_routes.iter().enumerate() {
+                    let id = spec.id();
+                    let name = self
+                        .routes
+                        .iter()
+                        .find(|r| r.base_id() == id)
+                        .map(|r| units.route_name(&r.name))
+                        .unwrap_or_default();
+                    row(ui, &name, "", |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new(spec.scenery.label()).color(theme::TEXT_DIM));
+                            if ui.small_button("Remove").clicked() {
+                                forget = Some(i);
+                            }
+                        });
+                    });
+                }
+            },
+        );
         if changed {
             self.mark_dirty();
         }
@@ -1309,72 +1257,72 @@ impl App {
         let mut renamed = None;
         let mut pick = false;
         let picking = self.picking.is_some();
-        card(ui, "Imported routes", |ui| {
-            ui.label(
-                RichText::new(
-                    "Ride a real route: import a .gpx file from Strava, Komoot, RideWithGPS… (or drop one onto the window). A climb or any route that ends away from its start is ridden point to point.",
-                )
-                .weak()
-                .size(12.5),
-            );
-            if ui
-                .add_enabled(!picking, egui::Button::new("Import a GPX route…"))
-                .clicked()
-            {
-                pick = true;
-            }
-            if self.store.gpx_routes.is_empty() {
-                ui.label(RichText::new("No imported routes yet.").italics());
-            }
-            for (i, g) in self.store.gpx_routes.iter_mut().enumerate() {
-                ui.horizontal_top(|ui| {
-                    // Its name, to change as you like.
-                    if ui
-                        .add(egui::TextEdit::singleline(&mut g.name).desired_width(LABEL_WIDTH))
-                        .on_hover_text("The route's name")
-                        .changed()
-                    {
-                        renamed = Some((g.id.clone(), g.name.clone()));
-                    }
-                    ui.add_space(12.0);
-                    ui.horizontal(|ui| {
-                        let mut sc = g.scenery.unwrap_or(route::Scenery::Hills);
-                        egui::ComboBox::from_id_salt(("scenery", i))
-                            .width(130.0)
-                            .truncate()
-                            .selected_text(sc.label())
-                            .show_ui(ui, |ui| {
-                                for option in route::Scenery::ALL {
-                                    ui.selectable_value(&mut sc, option, option.label());
-                                }
-                            });
-                        if Some(sc) != g.scenery
-                            && !(g.scenery.is_none() && sc == route::Scenery::Hills)
+        card_tip(
+            ui,
+            "Imported routes",
+            "Ride a real route: import a .gpx file from Strava, Komoot, RideWithGPS… or drop \
+             one onto the window. A route that ends away from its start is ridden point to \
+             point.",
+            |ui| {
+                if ui
+                    .add_enabled(!picking, egui::Button::new("Import a GPX route…"))
+                    .clicked()
+                {
+                    pick = true;
+                }
+                if self.store.gpx_routes.is_empty() {
+                    ui.label(RichText::new("None yet.").color(theme::TEXT_DIM));
+                }
+                for (i, g) in self.store.gpx_routes.iter_mut().enumerate() {
+                    ui.horizontal_top(|ui| {
+                        // Its name, to change as you like.
+                        if ui
+                            .add(egui::TextEdit::singleline(&mut g.name).desired_width(LABEL_WIDTH))
+                            .on_hover_text("The route's name")
+                            .changed()
                         {
-                            g.scenery = Some(sc);
-                            rebuild = true;
+                            renamed = Some((g.id.clone(), g.name.clone()));
                         }
-                        let mut shape = g.shape();
-                        egui::ComboBox::from_id_salt(("shape", i))
-                            .width(130.0)
-                            .truncate()
-                            .selected_text(shape.label())
-                            .show_ui(ui, |ui| {
-                                for option in route::Shape::ALL {
-                                    ui.selectable_value(&mut shape, option, option.label());
-                                }
-                            });
-                        if shape != g.shape() {
-                            g.shape = Some(shape);
-                            rebuild = true;
-                        }
-                        if ui.small_button("Remove").clicked() {
-                            remove = Some(i);
-                        }
+                        ui.add_space(12.0);
+                        ui.horizontal(|ui| {
+                            let mut sc = g.scenery.unwrap_or(route::Scenery::Hills);
+                            egui::ComboBox::from_id_salt(("scenery", i))
+                                .width(130.0)
+                                .truncate()
+                                .selected_text(sc.label())
+                                .show_ui(ui, |ui| {
+                                    for option in route::Scenery::ALL {
+                                        ui.selectable_value(&mut sc, option, option.label());
+                                    }
+                                });
+                            if Some(sc) != g.scenery
+                                && !(g.scenery.is_none() && sc == route::Scenery::Hills)
+                            {
+                                g.scenery = Some(sc);
+                                rebuild = true;
+                            }
+                            let mut shape = g.shape();
+                            egui::ComboBox::from_id_salt(("shape", i))
+                                .width(130.0)
+                                .truncate()
+                                .selected_text(shape.label())
+                                .show_ui(ui, |ui| {
+                                    for option in route::Shape::ALL {
+                                        ui.selectable_value(&mut shape, option, option.label());
+                                    }
+                                });
+                            if shape != g.shape() {
+                                g.shape = Some(shape);
+                                rebuild = true;
+                            }
+                            if ui.small_button("Remove").clicked() {
+                                remove = Some(i);
+                            }
+                        });
                     });
-                });
-            }
-        });
+                }
+            },
+        );
         if pick {
             self.pick_file("Import a route", &[("Routes (.gpx)", &["gpx"])]);
         }
@@ -1431,7 +1379,8 @@ impl App {
             row(
                 ui,
                 "Folder",
-                "Settings, calendar, rides (.tcx) and the log. Nothing about you or your rides leaves your computer unless you turn on intervals.icu.",
+                "Settings, calendar, rides (.tcx) and the log. Nothing about you or your rides \
+                 leaves your computer unless you connect intervals.icu or Strava.",
                 |ui| {
                     ui.add(
                         egui::Label::new(RichText::new(data.display().to_string()).monospace())
@@ -1452,7 +1401,7 @@ impl App {
                         1 => "1 file".to_string(),
                         n => format!("{n} files"),
                     },
-                    "Ride files in the activities folder that aren't in History any more, from rides you deleted earlier.",
+                    "Ride files that aren't in History any more, from rides you deleted earlier.",
                     |ui| {
                         clean = ui.button(format!("Move them to the {TRASH}")).clicked();
                     },
@@ -1463,7 +1412,7 @@ impl App {
             row(
                 ui,
                 "Remembered devices",
-                "VeloForge reconnects these automatically when it starts.",
+                "VeloForge reconnects these when it starts.",
                 |ui| {
                     ui.label(match remembered {
                         0 => "None".to_string(),
@@ -1493,7 +1442,8 @@ impl App {
             row(
                 ui,
                 "Updates",
-                "Asks GitHub once at start-up whether a newer version exists. Nothing about you or your rides is sent.",
+                "Asks GitHub once at start-up whether a newer version exists. Nothing about you \
+                 or your rides is sent.",
                 |ui| {
                     changed |= ui
                         .checkbox(

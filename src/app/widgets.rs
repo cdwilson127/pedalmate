@@ -601,19 +601,28 @@ pub(super) fn fixed_menu<R>(
     egui::InnerResponse::new(inner.map(|i| i.inner), resp)
 }
 
-/// A big green button with a play sign: the way into a ride.
+/// A big green button with a play sign: the way into a ride. Glass, like
+/// the panels over the 3D view: green you can see a little through, with a
+/// light edge.
 pub(super) fn big_play_button(ui: &mut egui::Ui, text: &str, size: Vec2) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
     if ui.is_rect_visible(rect) {
         let p = ui.painter();
-        let fill = if resp.is_pointer_button_down_on() {
-            Color32::from_rgb(28, 124, 70)
+        let alpha = if resp.is_pointer_button_down_on() {
+            215
         } else if resp.hovered() {
-            Color32::from_rgb(44, 170, 98)
+            200
         } else {
-            Color32::from_rgb(36, 150, 84)
+            165
         };
+        let fill = Color32::from_rgba_unmultiplied(40, 168, 94, alpha);
         p.rect_filled(rect, CornerRadius::same(14), fill);
+        p.rect_stroke(
+            rect,
+            CornerRadius::same(14),
+            Stroke::new(1.0, Color32::from_white_alpha(46)),
+            egui::StrokeKind::Inside,
+        );
         let font = theme::semibold(18.0);
         let galley = p.layout_no_wrap(text.to_string(), font, Color32::WHITE);
         let icon = 16.0;
@@ -676,4 +685,28 @@ pub(super) fn keyboard_icon(ui: &mut egui::Ui) -> egui::Response {
         egui::Stroke::new(1.4, colour),
     );
     resp
+}
+
+/// A small "?" in a circle: hovering it shows `text`, an explanation kept
+/// out of the way until it is wanted.
+pub(super) fn help_tip(ui: &mut egui::Ui, text: &str) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(16.0), Sense::hover());
+    let colour = if resp.hovered() {
+        theme::TEXT
+    } else {
+        theme::TEXT_FAINT
+    };
+    let p = ui.painter();
+    p.circle_stroke(rect.center(), 7.0, Stroke::new(1.2, colour));
+    p.text(
+        rect.center() + Vec2::new(0.0, 0.5),
+        Align2::CENTER_CENTER,
+        "?",
+        theme::semibold(10.5),
+        colour,
+    );
+    resp.on_hover_ui(|ui| {
+        ui.set_max_width(340.0);
+        ui.label(text);
+    })
 }
