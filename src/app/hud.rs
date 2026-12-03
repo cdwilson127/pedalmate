@@ -187,7 +187,9 @@ impl App {
                 ));
             }
             if ready {
-                lines.push(hint("Press Start (or Space) when you're ready"));
+                lines.push(hint(
+                    &self.start_hint("Press Start (or Space) when you're ready"),
+                ));
             }
             lines
         } else if self.ride.mode == Mode::HeartRate {
@@ -200,7 +202,7 @@ impl App {
                     false,
                 ),
                 (Some(h), Some(_)) => (format!("Heart rate {h:.0} bpm"), 12.5, dim, false),
-                _ if ready => hint("Press Start (or Space) to begin"),
+                _ if ready => hint(&self.start_hint("Press Start (or Space) to begin")),
                 _ => ("Waiting for heart rate…".into(), 12.5, dim, false),
             };
             vec![
@@ -224,7 +226,7 @@ impl App {
                     Color32::WHITE,
                     true,
                 ),
-                hint("Press Start (or Space) to roll out"),
+                hint(&self.start_hint("Press Start (or Space) to roll out")),
             ]
         } else {
             Vec::new()

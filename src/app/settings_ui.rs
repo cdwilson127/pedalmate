@@ -507,6 +507,15 @@ impl App {
             });
             changed |= row(
                 ui,
+                "Auto-start",
+                "No need to press Start: the ride screen counts down while you pedal.",
+                |ui| {
+                    ui.checkbox(&mut s.auto_start, "Start the ride after 10 s of pedalling")
+                        .changed()
+                },
+            );
+            changed |= row(
+                ui,
                 "Drafting",
                 "Close behind the pacer or a ghost you push less air: up to a third less \
                  at half a metre, fading out by 15 m. Your speed and the trainer follow.",

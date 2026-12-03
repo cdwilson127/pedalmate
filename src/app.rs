@@ -57,6 +57,9 @@ enum Tab {
     Settings,
 }
 
+/// Seconds of pedalling before a ride starts by itself (auto-start).
+const AUTO_START: f32 = 10.0;
+
 struct LinkInfo {
     name: String,
     link: Link,
@@ -271,6 +274,9 @@ pub struct App {
     remote_error: Option<String>,
     remote_pushed: Instant,
     settings_page: settings_ui::SettingsPage,
+    /// Since when you have been pedalling with the ride ready to start
+    /// (for starting it by itself).
+    pedalling_since: Option<Instant>,
     /// The service shown on Settings › Connections.
     connection: settings_ui::Connection,
     /// When you last changed gear (virtual shifting), for the flash on the
@@ -392,6 +398,7 @@ impl App {
             remote_error: None,
             remote_pushed: Instant::now(),
             settings_page: Default::default(),
+            pedalling_since: None,
             connection: Default::default(),
             update: None,
             update_rx: None,
@@ -947,6 +954,40 @@ impl App {
         }
     }
 
+    /// With auto-start on, start a ready ride once you have pedalled for
+    /// `AUTO_START` seconds without stopping (and open it).
+    fn auto_start(&mut self) {
+        let pedalling = fresh(&self.metrics.power).unwrap_or(0.0) > 30.0
+            || fresh(&self.metrics.cadence).unwrap_or(0.0) > 30.0;
+        let ready = self.store.settings.auto_start
+            && self.ride.state == ride::State::Ready
+            && self.can_start()
+            && self.trainer_link().is_some()
+            && self.modal.is_none();
+        if !(ready && pedalling) {
+            self.pedalling_since = None;
+            return;
+        }
+        let since = *self.pedalling_since.get_or_insert_with(Instant::now);
+        if since.elapsed().as_secs_f32() >= AUTO_START {
+            self.pedalling_since = None;
+            self.ride.start();
+            self.tab = Tab::Ride;
+        }
+    }
+
+    /// What the ride screen asks of you before the start: `ask`, or how
+    /// long until the ride starts by itself while you pedal.
+    fn start_hint(&self, ask: &str) -> String {
+        match self.pedalling_since {
+            Some(t) => format!(
+                "Keep pedalling: starting in {:.0} s",
+                (AUTO_START - t.elapsed().as_secs_f32()).max(0.0).ceil()
+            ),
+            None => ask.to_string(),
+        }
+    }
+
     fn tick_ride(&mut self) {
         // While the window is hidden ticks can be a second or more apart;
         // integrate in small steps so physics and timing stay accurate.
@@ -1124,6 +1165,7 @@ impl eframe::App for App {
         }
         self.frame_marks.0 = Some(now);
         self.pump_events();
+        self.auto_start();
         self.tick_ride();
         self.check_auto_finish();
         self.check_picked_file();

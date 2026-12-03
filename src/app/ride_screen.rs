@@ -392,7 +392,7 @@ impl App {
                 ui.label(RichText::new(charts::HR_ZONE_NAMES[z]).color(charts::hr_zone_color(z)));
             }
             Mode::Route => {
-                ui.label(RichText::new("Difficulty").color(theme::TEXT_DIM));
+                ui.label(RichText::new("Hills").color(theme::TEXT_DIM));
                 if ui
                     .add(
                         egui::Slider::new(&mut self.store.settings.difficulty, 0.0..=1.0)
@@ -473,6 +473,7 @@ impl App {
                         ui.set_max_width(max_w - 24.0);
                         ui.horizontal_wrapped(|ui| {
                             ui.spacing_mut().item_spacing.x = 5.0;
+                            ui.spacing_mut().slider_width = 80.0;
                             self.ride_controls(ui);
                         });
                     });
@@ -1289,7 +1290,7 @@ impl App {
             painter.text(
                 panel.center_top() + Vec2::new(0.0, 10.0),
                 Align2::CENTER_TOP,
-                "Press Start (or Space) when you're ready",
+                self.start_hint("Press Start (or Space) when you're ready"),
                 small.clone(),
                 Color32::from_rgb(240, 200, 90),
             );
