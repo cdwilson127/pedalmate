@@ -281,6 +281,8 @@ pub struct App {
     preview_yaw: f32,
     /// Which view of the Progress tab is open.
     progress_view: progress_screen::ProgressView,
+    /// The welcome's step: 0 hello, 1 about you, 2 your trainer.
+    welcome_step: u8,
     /// Since when you have been pedalling with the ride ready to start
     /// (for starting it by itself).
     pedalling_since: Option<Instant>,
@@ -409,6 +411,7 @@ impl App {
             settings_page: Default::default(),
             preview_yaw: 0.7,
             progress_view: Default::default(),
+            welcome_step: 0,
             pedalling_since: None,
             connection: Default::default(),
             update: None,
