@@ -274,7 +274,25 @@ impl App {
         let lines = self.banner_lines();
         let banner = (!lines.is_empty()).then(|| {
             let h: f32 = lines.iter().map(|l| l.1 + 7.0).sum::<f32>() + 15.0;
-            let w = (view.width() - 2.0 * (PANEL_W + MARGIN + 12.0)).clamp(260.0, 440.0);
+            // As wide as its widest line (a long route name, say), within
+            // the room between the side panels; a line wider still ends in
+            // "…".
+            let measure = egui::Painter::new(
+                self.egui_ctx.clone(),
+                egui::LayerId::background(),
+                Rect::EVERYTHING,
+            );
+            let widest = lines
+                .iter()
+                .map(|(text, size, _, strong)| {
+                    measure
+                        .layout_no_wrap(text.clone(), banner_font(*size, *strong), Color32::WHITE)
+                        .size()
+                        .x
+                })
+                .fold(0.0, f32::max);
+            let room = (view.width() - 2.0 * (PANEL_W + MARGIN + 12.0)).max(260.0);
+            let w = (widest + 2.0 * BANNER_PAD).clamp(260.0, room);
             Rect::from_min_size(
                 Pos2::new(view.center().x - w / 2.0, controls.bottom() + 8.0),
                 Vec2::new(w, h),
@@ -306,18 +324,15 @@ impl App {
         if let Some(b) = plan.banner {
             let mut y = b.top() + 10.0;
             for (text, size, color, strong) in self.banner_lines() {
-                let font = if strong {
-                    theme::semibold(size)
-                } else {
-                    theme::regular(size)
-                };
-                painter.text(
-                    Pos2::new(b.center().x, y),
-                    Align2::CENTER_TOP,
+                let mut job = egui::text::LayoutJob::simple_singleline(
                     text,
-                    font,
+                    banner_font(size, strong),
                     color,
                 );
+                job.wrap =
+                    egui::text::TextWrapping::truncate_at_width(b.width() - 2.0 * BANNER_PAD);
+                let g = painter.layout_job(job);
+                painter.galley(Pos2::new(b.center().x - g.size().x / 2.0, y), g, color);
                 y += size + 7.0;
             }
         }
@@ -725,5 +740,17 @@ impl App {
     /// The elevation (or the workout) along the bottom.
     fn hud_profile(&self, painter: &egui::Painter, r: Rect) {
         self.ride_profile(painter, r, None);
+    }
+}
+
+/// Room either side of the banner's text.
+const BANNER_PAD: f32 = 22.0;
+
+/// A banner line's typeface.
+fn banner_font(size: f32, strong: bool) -> FontId {
+    if strong {
+        theme::semibold(size)
+    } else {
+        theme::regular(size)
     }
 }
