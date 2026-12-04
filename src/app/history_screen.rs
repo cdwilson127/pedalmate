@@ -251,27 +251,29 @@ impl App {
             right = z.left() - 22.0;
         }
         // The figures, each a value over a faint label, right-aligned.
+        use theme::measure as m;
         let mut figures = vec![
-            ("time", fmt_dur(h.secs)),
-            ("distance", units.fmt_distance(h.distance_m, 1)),
-            ("avg power", format!("{:.0} W", h.avg_power)),
-            ("TSS", format!("{:.0}", h.tss)),
+            ("time", fmt_dur(h.secs), m::TIME),
+            ("distance", units.fmt_distance(h.distance_m, 1), m::DISTANCE),
+            ("avg power", format!("{:.0} W", h.avg_power), m::POWER),
+            ("TSS", format!("{:.0}", h.tss), m::LOAD),
         ];
         if wide {
-            figures.insert(3, ("NP", format!("{:.0} W", h.np)));
+            figures.insert(3, ("NP", format!("{:.0} W", h.np), m::POWER));
             figures.push((
                 "heart rate",
                 h.avg_hr.map_or("—".to_string(), |v| format!("{v:.0}")),
+                m::HEART,
             ));
         }
         let col = 86.0;
-        for (label, value) in figures.iter().rev() {
+        for (label, value, colour) in figures.iter().rev() {
             p.text(
                 Pos2::new(right, cy - 8.0),
                 Align2::RIGHT_CENTER,
                 value,
                 theme::medium(14.5),
-                theme::TEXT,
+                *colour,
             );
             p.text(
                 Pos2::new(right, cy + 11.0),
@@ -462,30 +464,31 @@ pub(super) fn ride_figures(
     s: &ride::Summary,
     units: crate::units::Units,
     intensity: Option<f32>,
-) -> Vec<(&'static str, String)> {
+) -> Vec<(&'static str, String, Color32)> {
+    use theme::measure as m;
     let mut v = vec![
-        ("Time", fmt_dur(s.secs)),
-        ("Distance", units.fmt_distance(s.distance_m, 2)),
+        ("Time", fmt_dur(s.secs), m::TIME),
+        ("Distance", units.fmt_distance(s.distance_m, 2), m::DISTANCE),
     ];
     // No climbing (a workout or heart rate ride): left out rather than "0 m".
     if s.ascent_m >= 0.5 {
-        v.push(("Climbing", units.fmt_height(s.ascent_m)));
+        v.push(("Climbing", units.fmt_height(s.ascent_m), m::CLIMB));
     }
-    v.push(("Avg power", format!("{:.0} W", s.avg_power)));
-    v.push(("Normalized", format!("{:.0} W", s.np)));
+    v.push(("Avg power", format!("{:.0} W", s.avg_power), m::POWER));
+    v.push(("Normalized", format!("{:.0} W", s.np), m::POWER));
     if let Some(i) = intensity {
-        v.push(("Intensity", format!("{i:.2}")));
+        v.push(("Intensity", format!("{i:.2}"), m::LOAD));
     }
-    v.push(("TSS", format!("{:.0}", s.tss)));
-    v.push(("Work", format!("{:.0} kJ", s.kj)));
+    v.push(("TSS", format!("{:.0}", s.tss), m::LOAD));
+    v.push(("Work", format!("{:.0} kJ", s.kj), m::WORK));
     if let Some(h) = s.avg_hr {
-        v.push(("Avg HR", format!("{h:.0} bpm")));
+        v.push(("Avg HR", format!("{h:.0} bpm"), m::HEART));
     }
     if let Some(h) = s.max_hr {
-        v.push(("Max HR", format!("{h:.0} bpm")));
+        v.push(("Max HR", format!("{h:.0} bpm"), m::HEART));
     }
     if let Some(c) = s.avg_cadence {
-        v.push(("Cadence", format!("{c:.0} rpm")));
+        v.push(("Cadence", format!("{c:.0} rpm"), m::CADENCE));
     }
     v
 }

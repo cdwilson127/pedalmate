@@ -727,7 +727,7 @@ pub fn ride_chart(
             Pos2::new(inner.right() + 6.0, yh(h)),
             Align2::LEFT_CENTER,
             format!("{h:.0}"),
-            Color32::from_rgb(230, 110, 120),
+            crate::theme::measure::HEART,
         );
     }
     // Time axis every 10 or 30 minutes.
@@ -776,7 +776,7 @@ pub fn ride_chart(
                 if seg.len() > 1 {
                     painter.add(Shape::line(
                         std::mem::take(&mut seg),
-                        Stroke::new(1.6, Color32::from_rgb(230, 70, 90)),
+                        Stroke::new(1.6, crate::theme::measure::HEART),
                     ));
                 }
                 seg.clear();
@@ -786,7 +786,7 @@ pub fn ride_chart(
     if seg.len() > 1 {
         painter.add(Shape::line(
             seg,
-            Stroke::new(1.6, Color32::from_rgb(230, 70, 90)),
+            Stroke::new(1.6, crate::theme::measure::HEART),
         ));
     }
     label(
@@ -799,7 +799,7 @@ pub fn ride_chart(
         Pos2::new(rect.left() + 170.0, rect.top() + 6.0),
         Align2::LEFT_TOP,
         "Heart rate (bpm)".into(),
-        Color32::from_rgb(230, 70, 90),
+        crate::theme::measure::HEART,
     );
     let (what, col) = if targets.is_some() {
         ("Workout target", Color32::from_rgb(240, 196, 90))
@@ -822,7 +822,7 @@ pub fn ride_chart(
     hover_line(painter, px, inner.top(), inner.bottom());
     let s = &samples[i];
     painter.circle_filled(Pos2::new(px, yp(avg[i])), 4.0, Color32::WHITE);
-    let red = Color32::from_rgb(230, 70, 90);
+    let red = crate::theme::measure::HEART;
     let mut card = vec![(crate::workout::fmt_dur(i as f32), Color32::from_gray(210))];
     card.push((format!("Power {:.0} W", s.power), Color32::WHITE));
     card.push((
@@ -1166,7 +1166,7 @@ pub fn ftp_history(
     let lo = entries.iter().map(|e| e.ftp).fold(f32::MAX, f32::min) * 0.9;
     let hi = entries.iter().map(|e| e.ftp).fold(0.0f32, f32::max) * 1.08;
     let y = |f: f32| inner.bottom() - (f - lo) / (hi - lo).max(1.0) * inner.height();
-    let col = Color32::from_rgb(240, 200, 80);
+    let col = crate::theme::measure::POWER;
     let mut pts = Vec::new();
     for (i, e) in entries.iter().enumerate() {
         if i > 0 {

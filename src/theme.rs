@@ -20,6 +20,22 @@ pub const TEXT_FAINT: Color32 = Color32::from_rgb(108, 115, 130);
 pub const GOOD: Color32 = Color32::from_rgb(74, 201, 120);
 pub const WARN: Color32 = Color32::from_rgb(240, 182, 62);
 pub const BAD: Color32 = Color32::from_rgb(236, 88, 78);
+/// One colour for each measure, the same on every screen: a number in
+/// one of these is always that measure. (Orange, the accent, stays for
+/// buttons and highlights.)
+pub mod measure {
+    use super::Color32;
+    pub const TIME: Color32 = Color32::from_rgb(245, 211, 63);
+    pub const DISTANCE: Color32 = Color32::from_rgb(77, 163, 255);
+    pub const SPEED: Color32 = Color32::from_rgb(63, 208, 224);
+    pub const POWER: Color32 = Color32::from_rgb(184, 230, 74);
+    pub const CADENCE: Color32 = Color32::from_rgb(110, 231, 183);
+    pub const HEART: Color32 = Color32::from_rgb(255, 77, 106);
+    pub const LOAD: Color32 = Color32::from_rgb(179, 136, 255);
+    pub const WORK: Color32 = Color32::from_rgb(247, 143, 208);
+    pub const CLIMB: Color32 = Color32::from_rgb(111, 208, 140);
+}
+
 /// Hairline around cards and panels.
 pub const HAIRLINE: Color32 = Color32::from_rgba_premultiplied(18, 19, 22, 18);
 

@@ -391,7 +391,7 @@ impl App {
             &power.map(|p| format!("{p:.0}")).unwrap_or("—".into()),
             "W",
             56.0,
-            Color32::WHITE,
+            theme::measure::POWER,
         );
         if let Some(p) = power {
             painter.text(
@@ -495,7 +495,7 @@ impl App {
             &cadence.map(|c| format!("{c:.0}")).unwrap_or("—".into()),
             "rpm",
             28.0,
-            Color32::WHITE,
+            theme::measure::CADENCE,
         );
         let hx = x0 + half + 4.0;
         let hr = fresh(&self.metrics.hr);
@@ -522,7 +522,7 @@ impl App {
             &hr.map(|h| format!("{h:.0}")).unwrap_or("—".into()),
             "bpm",
             28.0,
-            Color32::WHITE,
+            theme::measure::HEART,
         );
     }
 
@@ -595,7 +595,7 @@ impl App {
             &format!("{:.1}", units.speed(self.ride.speed * 3.6)),
             units.speed_unit(),
             46.0,
-            Color32::WHITE,
+            theme::measure::SPEED,
         );
         y += 10.0;
         let half = (x1 - x0) / 2.0;
@@ -623,7 +623,7 @@ impl App {
             "DISTANCE",
             format!("{:.2}", units.distance(self.ride.distance)),
             units.distance_unit(),
-            Color32::WHITE,
+            theme::measure::DISTANCE,
         );
         cell(
             1,
@@ -631,7 +631,7 @@ impl App {
             "TIME",
             fmt_dur(self.ride.elapsed as f32),
             "",
-            Color32::WHITE,
+            theme::measure::TIME,
         );
         y += 46.0;
         // The gradient takes its colour from the profile below.
@@ -652,7 +652,7 @@ impl App {
             } else {
                 ""
             },
-            Color32::WHITE,
+            theme::measure::CLIMB,
         );
         y += 52.0;
         if let Some((title, text, unit, col)) = self.companion_status() {

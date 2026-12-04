@@ -68,7 +68,7 @@ impl App {
                 sub: src.map_or("nothing sending it".to_string(), |s| format!("from {s}")),
                 bar: None,
                 accent,
-                value_colour: theme::TEXT,
+                value_colour: accent,
             }
         };
         let mut hr = tile(
@@ -76,7 +76,7 @@ impl App {
             fresh(&self.metrics.hr),
             "bpm",
             source(&self.metrics.hr),
-            Color32::from_rgb(236, 88, 110),
+            theme::measure::HEART,
         );
         if hr_hidden {
             hr.sub = "hidden: the strap's signal is noisy".to_string();
@@ -88,14 +88,14 @@ impl App {
                 fresh(&self.metrics.power),
                 "W",
                 source(&self.metrics.power),
-                ACCENT,
+                theme::measure::POWER,
             ),
             tile(
                 "Cadence",
                 fresh(&self.metrics.cadence),
                 "rpm",
                 source(&self.metrics.cadence),
-                Color32::from_rgb(64, 190, 206),
+                theme::measure::CADENCE,
             ),
             hr,
         ];

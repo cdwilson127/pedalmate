@@ -466,8 +466,8 @@ impl App {
                     rides.clone()
                 },
                 bar: share(done.secs, planned_secs),
-                accent: ACCENT,
-                value_colour: theme::TEXT,
+                accent: theme::measure::TIME,
+                value_colour: theme::measure::TIME,
             },
             Tile {
                 label: "Training load",
@@ -478,16 +478,16 @@ impl App {
                     "this week".to_string()
                 },
                 bar: share(done.tss, planned_tss),
-                accent: Color32::from_rgb(168, 118, 246),
-                value_colour: theme::TEXT,
+                accent: theme::measure::LOAD,
+                value_colour: theme::measure::LOAD,
             },
             Tile {
                 label: "Distance",
                 value: units.fmt_distance(done.km * 1000.0, 1),
                 sub: rides,
                 bar: None,
-                accent: Color32::from_rgb(64, 190, 206),
-                value_colour: theme::TEXT,
+                accent: theme::measure::DISTANCE,
+                value_colour: theme::measure::DISTANCE,
             },
             Tile {
                 label: "Form",
@@ -706,12 +706,14 @@ impl App {
                         h.start.date_naive(),
                     );
                     let x = rect.left() + 60.0;
-                    let figures = [
-                        units.fmt_distance(h.distance_m, 1),
-                        fmt_dur(h.secs),
-                        format!("{:.0} W", h.avg_power),
-                        format!("{:.0} TSS", h.tss),
+                    use theme::measure as m;
+                    let coloured = [
+                        (units.fmt_distance(h.distance_m, 1), m::DISTANCE),
+                        (fmt_dur(h.secs), m::TIME),
+                        (format!("{:.0} W", h.avg_power), m::POWER),
+                        (format!("{:.0} TSS", h.tss), m::LOAD),
                     ];
+                    let figures = coloured.clone().map(|(f, _)| f);
                     // The figures in columns on the right where there is room.
                     let col = 92.0;
                     let cols = if rect.width() > 640.0 {
@@ -738,7 +740,7 @@ impl App {
                         g,
                         theme::TEXT_DIM,
                     );
-                    for (k, f) in figures.iter().take(cols).enumerate() {
+                    for (k, (f, colour)) in coloured.iter().take(cols).enumerate() {
                         p.text(
                             Pos2::new(
                                 rect.right() - 16.0 - col * (cols - 1 - k) as f32,
@@ -747,7 +749,7 @@ impl App {
                             Align2::RIGHT_CENTER,
                             f,
                             theme::medium(14.0),
-                            if k == 0 { theme::TEXT } else { theme::TEXT_DIM },
+                            *colour,
                         );
                     }
                 }

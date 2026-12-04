@@ -956,7 +956,7 @@ impl App {
             "POWER (3s)",
             &power.map(|p| format!("{p:.0}")).unwrap_or_else(dash),
             "W",
-            pcol,
+            theme::measure::POWER,
         );
         if let Some(p) = power {
             sub(
@@ -997,7 +997,7 @@ impl App {
                     .map(|c| format!("{c:.0}"))
                     .unwrap_or_else(dash),
                 "rpm",
-                Color32::from_rgb(90, 170, 230),
+                theme::measure::CADENCE,
             );
             if let Some(t) = self.ride.target_cadence() {
                 let live = fresh(&self.metrics.cadence);
@@ -1019,7 +1019,7 @@ impl App {
                     self.store.settings.units.speed(self.ride.speed * 3.6)
                 ),
                 self.store.settings.units.speed_unit(),
-                Color32::from_rgb(90, 170, 230),
+                theme::measure::SPEED,
             );
         }
         let hr = fresh(&self.metrics.hr);
@@ -1032,7 +1032,7 @@ impl App {
             "HEART RATE",
             &hr.map(|c| format!("{c:.0}")).unwrap_or_else(dash),
             "bpm",
-            hr_col,
+            theme::measure::HEART,
         );
         if let Some(h) = hr {
             let z = s.hr_zones().zone(h);
@@ -1348,7 +1348,7 @@ impl App {
             "TIME",
             &fmt_dur(self.ride.elapsed as f32),
             "",
-            grey,
+            theme::measure::TIME,
         );
         tile(
             painter,
@@ -1364,7 +1364,7 @@ impl App {
                 self.store.settings.units.distance(self.ride.distance)
             ),
             self.store.settings.units.distance_unit(),
-            grey,
+            theme::measure::DISTANCE,
         );
         if let Some((title, value, unit, col)) = self.companion_status() {
             let who = title.split(' ').next().unwrap_or("").to_lowercase();
@@ -1380,7 +1380,7 @@ impl App {
                     self.store.settings.units.speed(self.ride.speed * 3.6)
                 ),
                 self.store.settings.units.speed_unit(),
-                grey,
+                theme::measure::SPEED,
             );
         } else {
             tile(
@@ -1397,7 +1397,7 @@ impl App {
                 } else {
                     ""
                 },
-                grey,
+                theme::measure::CLIMB,
             );
         }
         tile(
@@ -1410,7 +1410,7 @@ impl App {
                 format!("{:.0}", self.ride.avg_power())
             },
             "W",
-            grey,
+            theme::measure::POWER,
         );
         tile(
             painter,
@@ -1422,7 +1422,7 @@ impl App {
                 format!("{:.0}", workout::normalized_power(&p))
             },
             "W",
-            grey,
+            theme::measure::POWER,
         );
         tile(
             painter,
@@ -1433,7 +1433,7 @@ impl App {
                 avg_hr.map(|h| format!("{h:.0}")).unwrap_or_else(dash)
             ),
             "bpm · kJ",
-            grey,
+            theme::measure::HEART,
         );
 
         // Row 4: live chart.

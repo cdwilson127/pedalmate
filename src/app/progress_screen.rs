@@ -139,7 +139,7 @@ impl App {
             ),
             bar: None,
             accent,
-            value_colour: theme::TEXT,
+            value_colour: theme::measure::TIME,
         };
         let (word, form_colour) = match tsb {
             t if t > 10.0 => ("Fresh", theme::GOOD),
@@ -150,17 +150,17 @@ impl App {
         let tiles = [
             total(
                 "This week",
-                ACCENT,
+                theme::measure::TIME,
                 progress::totals_between(history, monday, today),
             ),
             total(
                 "Last 4 weeks",
-                Color32::from_rgb(168, 118, 246),
+                theme::measure::TIME,
                 progress::totals_between(history, today - Duration::days(27), today),
             ),
             total(
                 "This year",
-                Color32::from_rgb(64, 190, 206),
+                theme::measure::TIME,
                 progress::totals_between(history, year_start, today),
             ),
             Tile {
@@ -288,7 +288,7 @@ impl App {
                     ui.painter(),
                     r,
                     &items,
-                    ACCENT,
+                    theme::measure::TIME,
                     theme::WELL,
                     resp.hover_pos(),
                     &describe,
@@ -324,9 +324,18 @@ impl App {
                         for (m, t) in months {
                             ui.label(m.format("%B %Y").to_string());
                             ui.label(t.rides.to_string());
-                            ui.label(RichText::new(fmt_hours(t.secs)).strong());
-                            ui.label(units.fmt_distance(t.km * 1000.0, 0));
-                            ui.label(format!("{:.0}", t.tss));
+                            ui.label(
+                                RichText::new(fmt_hours(t.secs))
+                                    .strong()
+                                    .color(theme::measure::TIME),
+                            );
+                            ui.label(
+                                RichText::new(units.fmt_distance(t.km * 1000.0, 0))
+                                    .color(theme::measure::DISTANCE),
+                            );
+                            ui.label(
+                                RichText::new(format!("{:.0}", t.tss)).color(theme::measure::LOAD),
+                            );
                             ui.end_row();
                         }
                     });
@@ -376,8 +385,8 @@ impl App {
                 None => "none in the last 6 weeks".to_string(),
             },
             bar: None,
-            accent: ACCENT,
-            value_colour: theme::TEXT,
+            accent: theme::measure::POWER,
+            value_colour: theme::measure::POWER,
         })
         .collect();
         panel(
@@ -393,7 +402,7 @@ impl App {
                     ui.painter(),
                     r,
                     &[
-                        ("All time", ACCENT, all.clone()),
+                        ("All time", theme::measure::POWER, all.clone()),
                         ("Last 6 weeks", Color32::WHITE, recent.clone()),
                     ],
                     ftp,

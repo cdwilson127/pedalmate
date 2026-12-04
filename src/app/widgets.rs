@@ -578,7 +578,7 @@ pub(super) fn zone_breakdown(ui: &mut egui::Ui, s: &Summary) {
 
 /// A ride's figures as small tiles side by side, as many to a row as fit,
 /// each a faint label over its value.
-pub(super) fn stat_tiles(ui: &mut egui::Ui, items: &[(&str, String)]) {
+pub(super) fn stat_tiles(ui: &mut egui::Ui, items: &[(&str, String, Color32)]) {
     let gap = 8.0;
     let width = ui.available_width();
     let per_row = ((width + gap) / (118.0 + gap))
@@ -588,7 +588,7 @@ pub(super) fn stat_tiles(ui: &mut egui::Ui, items: &[(&str, String)]) {
     for row in items.chunks(per_row) {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = gap;
-            for (label, value) in row {
+            for (label, value, colour) in row {
                 let (r, _) = ui.allocate_exact_size(Vec2::new(w, 60.0), Sense::hover());
                 let p = ui.painter();
                 p.rect_filled(r, CornerRadius::same(10), theme::WELL);
@@ -604,7 +604,7 @@ pub(super) fn stat_tiles(ui: &mut egui::Ui, items: &[(&str, String)]) {
                     Align2::LEFT_BOTTOM,
                     value,
                     theme::semibold(19.0),
-                    theme::TEXT,
+                    *colour,
                 );
             }
         });
