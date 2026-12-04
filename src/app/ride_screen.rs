@@ -852,7 +852,7 @@ impl App {
     /// phone or a Zwift Click.
     pub(super) fn shift(&mut self, up: bool) {
         if !self.gears_on() {
-            self.notify("Virtual shifting is off: turn it on in Devices to use gears");
+            self.notify("Virtual shifting is off: turn it on in Settings › Riding to use gears");
             return;
         }
         let s = &mut self.store.settings;

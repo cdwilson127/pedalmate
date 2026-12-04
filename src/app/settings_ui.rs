@@ -577,6 +577,19 @@ impl App {
         });
         card_tip(
             ui,
+            "Virtual shifting",
+            "For a bike with one fixed sprocket on the trainer, like a Zwift Cog. VeloForge gives it \
+                 gears (a 34/50 chainset with an 11-34 cassette): your cadence in the gear you are in \
+                 sets how fast you would go, and the trainer is asked for the power that speed needs, so \
+                 the same pedalling is harder in a bigger gear and up a steeper hill. Shift with + and - \
+                 on the keyboard, the phone remote, or a Zwift Click (connect it in Devices). In a \
+                 workout's power targets (ERG) the trainer holds the power and the gears rest. Leave \
+                 it off if your bike has a real cassette.",
+            |ui| self.shifting_section(ui),
+        );
+        let s = &mut self.store.settings;
+        card_tip(
+            ui,
             "Advanced: virtual speed",
             "Only used when speed is calculated rather than read from the trainer.",
             |ui| {

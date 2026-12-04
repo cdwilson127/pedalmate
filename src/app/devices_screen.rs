@@ -48,7 +48,7 @@ impl App {
                         self.connection_card(ui, &id);
                     }
                 });
-                section(ui, "Find devices", "Wake your trainer by pedalling (and sensors by moving them), then scan.", |ui| {
+                section(ui, "Find devices", "Wake your trainer by pedalling (and sensors by moving them), then scan.\n\nZwift Click: press one of its buttons to wake it, then scan. A Click v2 shows as two devices, one per half: connect both. Zwift locks the left half (−) to its own app until Zwift has unlocked it; while it is locked, B on the right half shifts down.", |ui| {
                     match &self.adapter {
                         None => {
                             ui.label("Starting Bluetooth…");
@@ -86,20 +86,26 @@ impl App {
                         self.device_card(ui, &d);
                     }
                 });
-                section(
-                    ui,
-                    "Virtual shifting",
-                    "For a bike with one fixed sprocket on the trainer, like a Zwift Cog. VeloForge gives it \
-                     gears (a 34/50 chainset with an 11-34 cassette): your cadence in the gear you are in sets \
-                     how fast you would go, and the trainer is asked for the power that speed needs, so the same \
-                     pedalling is harder in a bigger gear and up a steeper hill. Shift with + and - on the \
-                     keyboard, the phone remote, or a Zwift Click. In a workout's power targets (ERG) the trainer \
-                     holds the power and the gears rest.\n\nZwift Click: press one of its buttons to wake it, \
-                     Scan, then Connect it above. A Click v2 shows as two devices, one per half: connect both. \
-                     Zwift locks the left half (−) to its own app until Zwift has unlocked it; while it is \
-                     locked, B on the right half shifts down.",
-                    |ui| self.shifting_section(ui),
-                );
+                // Virtual shifting is set in Settings › Riding; here, whether it is on.
+                section(ui, "Virtual shifting", "", |ui| {
+                    ui.horizontal(|ui| {
+                        if self.gears_on() {
+                            ui.label(RichText::new("On").color(theme::GOOD));
+                            ui.label(
+                                RichText::new(format!("·  gear {}", crate::gears::label(self.store.settings.gear)))
+                                    .color(theme::TEXT_DIM),
+                            );
+                        } else {
+                            ui.label(RichText::new("Off").color(theme::TEXT_DIM));
+                        }
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui.link("Settings › Riding").clicked() {
+                                self.settings_page = super::settings_ui::SettingsPage::Riding;
+                                self.tab = Tab::Settings;
+                            }
+                        });
+                    });
+                });
                 section(ui, "Simulated trainer", "Try everything without hardware: the simulator follows ERG targets and grade like a real trainer. Real sensors always take priority over it.", |ui| {
                     let sim_on = self.links.get(SIM_ID).is_some_and(|l| l.link == Link::Connected);
                     ui.horizontal(|ui| {
@@ -179,12 +185,12 @@ impl App {
         });
     }
 
-    /// Virtual shifting: the option, the gear, and whether it can work.
-    fn shifting_section(&mut self, ui: &mut egui::Ui) {
+    /// Virtual shifting (in Settings › Riding): the option, the gear, and
+    /// whether it can work.
+    pub(super) fn shifting_section(&mut self, ui: &mut egui::Ui) {
         let s = &mut self.store.settings;
         if ui
             .checkbox(&mut s.virtual_shifting, "Use virtual shifting")
-            .on_hover_text("Leave this off if your bike has a real cassette: then you shift your own gears and the trainer follows the road.")
             .changed()
         {
             self.mark_dirty();
@@ -358,7 +364,7 @@ impl App {
                 };
                 ui.label(RichText::new(msg).color(Color32::from_rgb(140, 220, 160)));
                 if !self.gears_on() {
-                    ui.label(RichText::new("Turn on virtual shifting below for its presses to change gear.").color(theme::WARN));
+                    ui.label(RichText::new("Turn on virtual shifting (Settings › Riding) for its presses to change gear.").color(theme::WARN));
                 }
             } else if l.link == Link::Connected {
                 if data.is_empty() {
