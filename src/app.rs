@@ -310,6 +310,7 @@ impl App {
 
         let paths = Paths::new();
         let mut store = Store::load(&paths.state_file());
+        let dropped = store.drop_workout_efforts();
         // People who already ride with VeloForge do not need the welcome.
         if !store.history.is_empty() || !store.settings.auto_connect.is_empty() {
             store.settings.onboarded = true;
@@ -427,6 +428,12 @@ impl App {
             store,
         };
         app.rebuild_routes();
+        if dropped > 0 {
+            app.log_line(format!(
+                "Forgot {dropped} climb times set in workouts: only free rides set climb records now"
+            ));
+            app.mark_dirty();
+        }
         app.log_line(format!(
             "VeloForge {} started ({} graphics)",
             env!("CARGO_PKG_VERSION"),

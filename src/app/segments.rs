@@ -26,10 +26,18 @@ impl App {
             .reduce(f32::min)
     }
 
+    /// Whether this ride's climbs are timed: only on a free ride, where the
+    /// trainer follows the road. In a workout (it holds a power), a slope
+    /// ride (a gradient you chose) or a heart rate ride the hills are not
+    /// really climbed, so a time on them would be no record.
+    pub(super) fn timing_segments(&self) -> bool {
+        self.ride.mode == Mode::Route
+    }
+
     /// Time the segments ridden since the last frame, and say how each
     /// finished one went.
     pub(super) fn track_segments(&mut self, power: f32, hr: Option<f32>) {
-        if self.ride.state != ride::State::Running {
+        if self.ride.state != ride::State::Running || !self.timing_segments() {
             return;
         }
         // Climbs come round each lap; point to point, only once.
@@ -106,6 +114,7 @@ impl App {
         }
         if self.segments.0 != self.routes[self.route_idx].id
             || self.ride.state == ride::State::Ready
+            || !self.timing_segments()
         {
             return Vec::new();
         }

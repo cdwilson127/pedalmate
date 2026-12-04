@@ -226,6 +226,23 @@ impl Paths {
 }
 
 impl Store {
+    /// Forget climb times set in workouts (rides with a workout), from
+    /// before climbs were timed only on free rides: the trainer held the
+    /// workout's power, not the road, so they are no records. Gives how many
+    /// were forgotten.
+    pub fn drop_workout_efforts(&mut self) -> usize {
+        let workouts: std::collections::HashSet<(i64, &str)> = self
+            .history
+            .iter()
+            .filter(|h| h.workout_id.is_some())
+            .filter_map(|h| Some((h.start.timestamp(), h.route_id.as_deref()?)))
+            .collect();
+        let before = self.efforts.len();
+        self.efforts
+            .retain(|e| !workouts.contains(&(e.date.timestamp(), e.route_id.as_str())));
+        before - self.efforts.len()
+    }
+
     pub fn load(path: &Path) -> Store {
         let Ok(text) = std::fs::read_to_string(path) else {
             return Store::default();
@@ -316,6 +333,41 @@ impl Store {
 mod tests {
     use super::*;
     use crate::route::Scenery;
+
+    /// Climb times set in a workout are forgotten; a free ride's stay.
+    #[test]
+    fn climb_times_from_workouts_are_forgotten() {
+        let ride = |start: &str, workout: Option<&str>| -> crate::ride::Summary {
+            serde_json::from_value(serde_json::json!({
+                "start": start, "name": "ride", "workout_id": workout, "secs": 3600.0,
+                "distance_m": 30000.0, "ascent_m": 200.0, "avg_power": 200.0, "np": 210.0,
+                "tss": 60.0, "kj": 700.0, "avg_hr": null, "avg_cadence": null, "file": "",
+                "route_id": "col-loop"
+            }))
+            .unwrap()
+        };
+        let effort = |h: &crate::ride::Summary, secs: f32| crate::segment::Effort {
+            route_id: "col-loop".into(),
+            key: "climb-1".into(),
+            name: "Col".into(),
+            date: h.start,
+            secs,
+            avg_power: 250.0,
+            avg_hr: None,
+        };
+        let workout = ride("2026-11-19T11:07:00+00:00", Some("ftp20"));
+        let free = ride("2026-11-20T18:00:00+00:00", None);
+        let mut store = Store {
+            efforts: vec![effort(&workout, 300.0), effort(&free, 420.0)],
+            history: vec![workout, free],
+            ..Default::default()
+        };
+        assert_eq!(store.drop_workout_efforts(), 1);
+        assert_eq!(store.efforts.len(), 1);
+        assert_eq!(store.efforts[0].secs, 420.0);
+        // Nothing more the second time.
+        assert_eq!(store.drop_workout_efforts(), 0);
+    }
 
     /// State saved by a newer version, with a scenery this one does not
     /// know, keeps everything: the routes with that scenery read as
