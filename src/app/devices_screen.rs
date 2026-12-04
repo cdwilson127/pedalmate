@@ -34,43 +34,134 @@ impl App {
     }
 
     pub(super) fn devices_tab(&mut self, ui: &mut egui::Ui) {
-        ui.columns(2, |cols| {
-            let ui = &mut cols[0];
-            egui::ScrollArea::vertical().id_salt("devices-left").auto_shrink([false, false]).show(ui, |ui| {
+        egui::ScrollArea::vertical()
+            .id_salt("devices")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                // Clear of the scroll bar floating over the right edge.
+                ui.set_max_width(ui.available_width() - 14.0);
                 ui.add_space(4.0);
-                // What is connected now, first: the cards say what each one does.
-                section(ui, "Connected", "Your trainer and sensors. VeloForge reconnects them next time.", |ui| {
-                    if self.links.is_empty() {
-                        ui.label(RichText::new("Nothing connected yet.").color(theme::TEXT_DIM));
-                    }
-                    let ids: Vec<String> = self.links.keys().cloned().collect();
-                    for id in ids {
-                        self.connection_card(ui, &id);
-                    }
-                });
-                section(ui, "Find devices", "Wake your trainer by pedalling (and sensors by moving them), then scan.\n\nZwift Click: press one of its buttons to wake it, then scan. A Click v2 shows as two devices, one per half: connect both. Zwift locks the left half (−) to its own app until Zwift has unlocked it; while it is locked, B on the right half shifts down.", |ui| {
-                    match &self.adapter {
-                        None => {
-                            ui.label("Starting Bluetooth…");
-                        }
-                        Some(Ok(_)) => {}
-                        Some(Err(e)) => {
-                            ui.colored_label(theme::BAD, format!("Bluetooth unavailable: {e}"));
-                        }
-                    }
-                    let (shown, hidden): (Vec<DeviceInfo>, Vec<DeviceInfo>) =
-                        self.found.iter().cloned().partition(|d| self.show_all_devices || is_fitness_device(d));
-                    let adapter = match &self.adapter {
-                        Some(Ok(name)) => format!("Bluetooth adapter: {name}"),
-                        _ => "Look for trainers and sensors nearby".to_string(),
-                    };
-                    ui.horizontal(|ui| {
+                self.live_tiles(ui);
+                ui.add_space(14.0);
+                self.devices_card(ui);
+                self.log_card(ui);
+            });
+    }
+
+    /// What is coming in now, as three tiles: power, cadence and heart rate,
+    /// each with the device it comes from.
+    fn live_tiles(&self, ui: &mut egui::Ui) {
+        let source = |m: &Option<Metric>| -> Option<String> {
+            m.as_ref().filter(|m| m.is_fresh()).map(|m| {
+                self.links
+                    .get(&m.src)
+                    .map(|l| l.name.clone())
+                    .unwrap_or_else(|| m.src.clone())
+            })
+        };
+        let hr_hidden = fresh(&self.metrics.hr).is_none()
+            && self.per_device.values().any(|d| d.hr_noisy == Some(true));
+        let tile = |label, v: Option<f32>, unit: &str, src: Option<String>, accent| {
+            super::home_screen::Tile {
+                label,
+                value: v.map_or("—".to_string(), |v| format!("{v:.0} {unit}")),
+                sub: src.map_or("nothing sending it".to_string(), |s| format!("from {s}")),
+                bar: None,
+                accent,
+                value_colour: theme::TEXT,
+            }
+        };
+        let mut hr = tile(
+            "Heart rate",
+            fresh(&self.metrics.hr),
+            "bpm",
+            source(&self.metrics.hr),
+            Color32::from_rgb(236, 88, 110),
+        );
+        if hr_hidden {
+            hr.sub = "hidden: the strap's signal is noisy".to_string();
+            hr.value_colour = theme::WARN;
+        }
+        let tiles = [
+            tile(
+                "Power",
+                fresh(&self.metrics.power),
+                "W",
+                source(&self.metrics.power),
+                ACCENT,
+            ),
+            tile(
+                "Cadence",
+                fresh(&self.metrics.cadence),
+                "rpm",
+                source(&self.metrics.cadence),
+                Color32::from_rgb(64, 190, 206),
+            ),
+            hr,
+        ];
+        let gap = 12.0;
+        let w = (ui.available_width() - gap * 2.0) / 3.0;
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            for t in &tiles {
+                let (r, _) = ui.allocate_exact_size(Vec2::new(w, 96.0), Sense::hover());
+                t.paint(ui.painter(), r);
+            }
+        });
+    }
+
+    /// Your trainer and sensors: those connected, then while scanning what
+    /// is found nearby, with the scan button in the card's corner.
+    fn devices_card(&mut self, ui: &mut egui::Ui) {
+        let (shown, hidden): (Vec<DeviceInfo>, Vec<DeviceInfo>) = self
+            .found
+            .iter()
+            .cloned()
+            .filter(|d| !self.links.contains_key(&d.id))
+            .partition(|d| self.show_all_devices || is_fitness_device(d));
+        egui::Frame::new()
+            .fill(CARD)
+            .corner_radius(14)
+            .inner_margin(egui::Margin::symmetric(18, 14))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new("Your devices")
+                            .font(theme::semibold(16.0))
+                            .color(theme::TEXT),
+                    );
+                    help_tip(
+                        ui,
+                        "Your trainer and sensors. VeloForge reconnects them next time. To add \
+                         one, wake it (pedal the trainer, move a sensor) and scan.\n\nZwift Click: \
+                         press one of its buttons to wake it, then scan. A Click v2 shows as two \
+                         devices, one per half: connect both. Zwift locks the left half (−) to its \
+                         own app until Zwift has unlocked it; while it is locked, B on the right \
+                         half shifts down.",
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let adapter = match &self.adapter {
+                            Some(Ok(name)) => format!("Bluetooth adapter: {name}"),
+                            _ => "Look for trainers and sensors nearby".to_string(),
+                        };
                         if self.scanning {
-                            ui.spinner();
                             if ui.button("Stop scan").on_hover_text(&adapter).clicked() {
                                 self.dev.send(Cmd::StopScan);
                             }
-                        } else if ui.button(RichText::new("Scan for devices").strong()).on_hover_text(&adapter).clicked() {
+                            ui.spinner();
+                        } else if ui
+                            .add(
+                                egui::Button::new(
+                                    RichText::new("Scan for devices")
+                                        .font(theme::semibold(13.5))
+                                        .color(Color32::WHITE),
+                                )
+                                .fill(ACCENT),
+                            )
+                            .on_hover_text(&adapter)
+                            .clicked()
+                        {
                             self.dev.send(Cmd::StartScan);
                         }
                         let all = if hidden.is_empty() || self.show_all_devices {
@@ -78,111 +169,165 @@ impl App {
                         } else {
                             format!("Show all Bluetooth devices ({} hidden)", hidden.len())
                         };
-                        ui.checkbox(&mut self.show_all_devices, all)
-                            .on_hover_text("Phones, TVs, headphones… which aren't trainers or sensors");
+                        ui.checkbox(&mut self.show_all_devices, all).on_hover_text(
+                            "Phones, TVs, headphones… which aren't trainers or sensors",
+                        );
                     });
-                    ui.add_space(4.0);
+                });
+                match &self.adapter {
+                    None => {
+                        ui.label(RichText::new("Starting Bluetooth…").color(theme::TEXT_DIM));
+                    }
+                    Some(Ok(_)) => {}
+                    Some(Err(e)) => {
+                        ui.colored_label(theme::BAD, format!("Bluetooth unavailable: {e}"));
+                    }
+                }
+                ui.add_space(8.0);
+                if self.links.is_empty() && shown.is_empty() {
+                    ui.label(
+                        RichText::new(if self.scanning {
+                            "Looking… pedal to wake your trainer, and move your sensors."
+                        } else {
+                            "Nothing connected yet. Pedal to wake your trainer, then scan."
+                        })
+                        .color(theme::TEXT_DIM),
+                    );
+                }
+                let ids: Vec<String> = self.links.keys().cloned().collect();
+                for id in ids {
+                    self.connection_card(ui, &id);
+                }
+                if !shown.is_empty() {
+                    ui.add_space(6.0);
+                    ui.label(
+                        RichText::new("Nearby")
+                            .font(theme::medium(13.0))
+                            .color(theme::TEXT_DIM),
+                    );
                     for d in shown {
                         self.device_card(ui, &d);
                     }
-                });
-                // Virtual shifting is set in Settings › Riding; here, whether it is on.
-                section(ui, "Virtual shifting", "", |ui| {
-                    ui.horizontal(|ui| {
-                        if self.gears_on() {
-                            ui.label(RichText::new("On").color(theme::GOOD));
-                            ui.label(
-                                RichText::new(format!("·  gear {}", crate::gears::label(self.store.settings.gear)))
-                                    .color(theme::TEXT_DIM),
-                            );
-                        } else {
-                            ui.label(RichText::new("Off").color(theme::TEXT_DIM));
-                        }
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.link("Settings › Riding").clicked() {
-                                self.settings_page = super::settings_ui::SettingsPage::Riding;
-                                self.tab = Tab::Settings;
-                            }
-                        });
-                    });
-                });
-                section(ui, "Simulated trainer", "Try everything without hardware: the simulator follows ERG targets and grade like a real trainer. Real sensors always take priority over it.", |ui| {
-                    let sim_on = self.links.get(SIM_ID).is_some_and(|l| l.link == Link::Connected);
-                    ui.horizontal(|ui| {
-                        if ui.button(if sim_on { "Disable simulator" } else { "Enable simulator" }).clicked() {
-                            self.dev.send(Cmd::SimEnable(!sim_on));
-                        }
-                        ui.label("Rider effort");
-                        if ui.add(egui::Slider::new(&mut self.sim_effort, 50.0..=1500.0).logarithmic(true).suffix(" W")).changed() {
-                            self.dev.send(Cmd::SimEffort(self.sim_effort));
-                        }
-                    });
-                });
-            });
-
-            let ui = &mut cols[1];
-            egui::ScrollArea::vertical().id_salt("devices-right").auto_shrink([false, false]).show(ui, |ui| {
-                ui.add_space(4.0);
-                section(ui, "Live data", "", |ui| {
-                let source = |m: &Option<Metric>| -> String {
-                    m.as_ref()
-                        .filter(|m| m.is_fresh())
-                        .map(|m| self.links.get(&m.src).map(|l| l.name.clone()).unwrap_or_else(|| m.src.clone()))
-                        .unwrap_or_default()
-                };
-                let row = |ui: &mut egui::Ui, k: &str, v: Option<f32>, unit: &str, src: String, warn: Option<&str>| {
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new(k).weak());
-                        ui.label(RichText::new(v.map(|v| format!("{v:.0} {unit}")).unwrap_or("—".into())).size(20.0).strong());
-                        if let Some(w) = warn {
-                            ui.label(RichText::new(w).color(Color32::from_rgb(240, 150, 80)));
-                        } else if !src.is_empty() {
-                            ui.label(RichText::new(format!("from {src}")).weak());
-                        }
-                    });
-                };
-                row(ui, "Power", fresh(&self.metrics.power), "W", source(&self.metrics.power), None);
-                row(ui, "Cadence", fresh(&self.metrics.cadence), "rpm", source(&self.metrics.cadence), None);
-                // Said on the same line, so the card keeps its height.
-                let hr_hidden = fresh(&self.metrics.hr).is_none() && self.per_device.values().any(|d| d.hr_noisy == Some(true));
-                row(
-                    ui,
-                    "Heart rate",
-                    fresh(&self.metrics.hr),
-                    "bpm",
-                    source(&self.metrics.hr),
-                    hr_hidden.then_some("hidden: the strap's signal is noisy"),
+                }
+                // No hardware? The simulator, last, as one more device.
+                ui.add_space(10.0);
+                let (r, _) =
+                    ui.allocate_exact_size(Vec2::new(ui.available_width(), 1.0), Sense::hover());
+                ui.painter().hline(
+                    r.x_range(),
+                    r.center().y,
+                    Stroke::new(1.0, Color32::from_white_alpha(12)),
                 );
-                });
-                section(ui, "Log", "What happened with your devices, newest first. Send it if something goes wrong.", |ui| {
+                ui.add_space(10.0);
+                self.simulator_row(ui);
+            });
+        ui.add_space(14.0);
+    }
+
+    /// The simulated trainer: on or off, and how hard the make-believe
+    /// rider pushes.
+    fn simulator_row(&mut self, ui: &mut egui::Ui) {
+        let sim_on = self
+            .links
+            .get(SIM_ID)
+            .is_some_and(|l| l.link == Link::Connected);
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Simulated trainer").color(theme::TEXT));
+            help_tip(
+                ui,
+                "Try everything without hardware: the simulator follows ERG targets and grade \
+                 like a real trainer. Real sensors always take priority over it.",
+            );
+            ui.add_space(10.0);
+            if ui
+                .button(if sim_on { "Turn it off" } else { "Turn it on" })
+                .clicked()
+            {
+                self.dev.send(Cmd::SimEnable(!sim_on));
+            }
+            ui.add_space(10.0);
+            ui.label(RichText::new("Rider effort").color(theme::TEXT_DIM));
+            if ui
+                .add(
+                    egui::Slider::new(&mut self.sim_effort, 50.0..=1500.0)
+                        .logarithmic(true)
+                        .suffix(" W"),
+                )
+                .changed()
+            {
+                self.dev.send(Cmd::SimEffort(self.sim_effort));
+            }
+        });
+    }
+
+    /// The log: what happened with your devices, newest first, in a box of
+    /// its own height, and ways to send it.
+    fn log_card(&mut self, ui: &mut egui::Ui) {
+        section(
+            ui,
+            "Log",
+            "What happened with your devices, newest first. Send it if something goes wrong.",
+            |ui| {
                 ui.horizontal_wrapped(|ui| {
-                    if ui.button("Copy log").on_hover_text("Copy the log to paste it into a message").clicked() {
+                    if ui
+                        .button("Copy log")
+                        .on_hover_text("Copy the log to paste it into a message")
+                        .clicked()
+                    {
                         let text: Vec<&str> = self.log.iter().rev().map(|s| s.as_str()).collect();
                         ui.ctx().copy_text(text.join("\n"));
                         self.toast = Some(("Log copied to clipboard".into(), Instant::now()));
                     }
-                    if ui.button("Open full log").on_hover_text(self.paths.log_file().display().to_string()).clicked() {
+                    if ui
+                        .button("Open full log")
+                        .on_hover_text(self.paths.log_file().display().to_string())
+                        .clicked()
+                    {
                         crate::platform::open(self.paths.log_file());
                     }
                     if ui.button("Save log to file").clicked() {
                         let text: Vec<&str> = self.log.iter().rev().map(|s| s.as_str()).collect();
-                        let path = std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_default().join("veloforge-log.txt");
+                        let path = std::env::var_os("HOME")
+                            .map(std::path::PathBuf::from)
+                            .unwrap_or_default()
+                            .join("veloforge-log.txt");
                         self.toast = Some(match std::fs::write(&path, text.join("\n")) {
                             Ok(()) => (format!("Log saved to {}", path.display()), Instant::now()),
                             Err(e) => (format!("Could not save log: {e}"), Instant::now()),
                         });
                     }
-                    if ui.checkbox(&mut self.raw_log, "Log raw sensor data").on_hover_text("Record every packet from your sensors, useful for diagnosing odd readings").changed() {
+                    if ui
+                        .checkbox(&mut self.raw_log, "Log raw sensor data")
+                        .on_hover_text(
+                            "Record every packet from your sensors, useful for diagnosing odd \
+                             readings",
+                        )
+                        .changed()
+                    {
                         self.dev.send(Cmd::RawLog(self.raw_log));
                     }
                 });
-                ui.add_space(4.0);
-                for l in &self.log {
-                    ui.label(RichText::new(l).monospace().small());
-                }
-                });
-            });
-        });
+                ui.add_space(6.0);
+                egui::Frame::new()
+                    .fill(theme::WELL)
+                    .corner_radius(8)
+                    .inner_margin(10)
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        egui::ScrollArea::vertical()
+                            .id_salt("device-log")
+                            .max_height(180.0)
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| {
+                                for l in &self.log {
+                                    ui.label(
+                                        RichText::new(l).monospace().small().color(theme::TEXT_DIM),
+                                    );
+                                }
+                            });
+                    });
+            },
+        );
     }
 
     /// Virtual shifting (in Settings › Riding): the option, the gear, and
@@ -252,13 +397,17 @@ impl App {
     fn device_card(&mut self, ui: &mut egui::Ui, d: &DeviceInfo) {
         let link = self.links.get(&d.id).map(|l| l.link);
         egui::Frame::new()
-            .fill(CARD)
-            .corner_radius(6)
-            .inner_margin(8)
+            .fill(theme::WELL)
+            .corner_radius(10)
+            .inner_margin(egui::Margin::symmetric(14, 10))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new(&d.name).strong());
+                    ui.label(
+                        RichText::new(&d.name)
+                            .font(theme::semibold(14.5))
+                            .color(theme::TEXT),
+                    );
                     if let Some(r) = d.rssi {
                         ui.label(RichText::new(format!("{r} dBm")).weak());
                     }
@@ -284,13 +433,10 @@ impl App {
                 });
                 let caps: Vec<&str> = d.caps.iter().map(|c| c.label()).collect();
                 if !caps.is_empty() {
-                    ui.label(
-                        RichText::new(caps.join(" · "))
-                            .small()
-                            .color(Color32::from_rgb(120, 190, 240)),
-                    );
+                    ui.label(RichText::new(caps.join(" · ")).color(theme::TEXT_FAINT));
                 }
             });
+        ui.add_space(6.0);
     }
 
     fn connection_card(&mut self, ui: &mut egui::Ui, id: &str) {
@@ -329,27 +475,36 @@ impl App {
             .map(|t| t.elapsed().as_secs());
         let mut disconnect = false;
         let mut open_calibration = false;
-        egui::Frame::new().fill(CARD).corner_radius(6).inner_margin(8).show(ui, |ui| {
+        egui::Frame::new()
+            .fill(theme::WELL)
+            .corner_radius(10)
+            .inner_margin(egui::Margin::symmetric(14, 10))
+            .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
-                ui.label(RichText::new(&l.name).strong());
-                ui.colored_label(c, txt);
-                if l.controllable && l.link == Link::Connected {
-                    ui.label(RichText::new("controls resistance").color(Color32::from_rgb(240, 150, 70)));
-                    if ui.button("Calibrate").on_hover_text("Spindown calibration for accurate power").clicked() {
+                // A dot of the link's colour, the name, and what it is.
+                let (r, _) = ui.allocate_exact_size(Vec2::splat(10.0), Sense::hover());
+                ui.painter().circle_filled(r.center(), 4.0, c);
+                ui.label(RichText::new(&l.name).font(theme::semibold(14.5)).color(theme::TEXT));
+                ui.label(RichText::new(txt).color(c));
+                let caps: Vec<&str> = l.caps.iter().map(|c| c.label()).collect();
+                if !caps.is_empty() {
+                    ui.label(RichText::new(format!("·  {}", caps.join(" · "))).color(theme::TEXT_FAINT));
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if l.link != Link::Disconnected && id != SIM_ID {
+                        disconnect = ui.button("Disconnect").clicked();
+                    }
+                    if l.controllable && l.link == Link::Connected
+                        && ui.button("Calibrate").on_hover_text("Spindown calibration for accurate power").clicked()
+                    {
                         open_calibration = true;
                     }
-                }
-                if l.link != Link::Disconnected && id != SIM_ID {
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        disconnect = ui.button("Disconnect").clicked();
-                    });
-                }
+                    if l.controllable && l.link == Link::Connected {
+                        ui.label(RichText::new("controls resistance").color(theme::TEXT_DIM));
+                    }
+                });
             });
-            let caps: Vec<&str> = l.caps.iter().map(|c| c.label()).collect();
-            if !caps.is_empty() {
-                ui.label(RichText::new(caps.join(" · ")).small().color(Color32::from_rgb(120, 190, 240)));
-            }
             let shifter = l.caps.contains(&Capability::Shifter);
             if l.link == Link::Connected && shifter {
                 // Shift buttons send no readings: show the presses instead.
@@ -369,13 +524,13 @@ impl App {
             } else if l.link == Link::Connected {
                 if data.is_empty() {
                     let msg = match silent_for {
-                        Some(s) => format!("No data for {s} s — pedal to wake it. See the log on the right."),
-                        None => "No data yet — pedal to wake it. See the log on the right.".into(),
+                        Some(s) => format!("No data for {s} s — pedal to wake it. See the log below."),
+                        None => "No data yet — pedal to wake it. See the log below.".into(),
                     };
                     ui.label(RichText::new(msg).color(Color32::from_rgb(230, 170, 70)));
                 } else {
                     ui.label(
-                        RichText::new(format!("Live: {}  ·  {rate:.1} updates/s", data.join(" · "))).color(Color32::from_rgb(140, 220, 160)),
+                        RichText::new(format!("{}  ·  {rate:.1} updates/s", data.join(" · "))).color(theme::TEXT_DIM),
                     );
                 }
                 if l.caps.contains(&Capability::HeartRate) && id != SIM_ID {
@@ -435,6 +590,7 @@ impl App {
                 }
             }
         });
+        ui.add_space(6.0);
         if open_calibration {
             self.calib = Some(CalibUi {
                 stage: CalStage::Intro,
@@ -609,8 +765,8 @@ fn section<R>(
 ) -> R {
     let r = egui::Frame::new()
         .fill(CARD)
-        .corner_radius(12)
-        .inner_margin(14)
+        .corner_radius(14)
+        .inner_margin(egui::Margin::symmetric(18, 14))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
