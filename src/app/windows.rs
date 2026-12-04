@@ -94,124 +94,145 @@ impl App {
                     .resizable(false)
                     .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
                     .show(ctx, |ui| {
+                        ui.set_width(640.0);
                         // Scroll rather than run off a short screen.
                         let room = (ui.ctx().content_rect().height() - 120.0).max(200.0);
                         egui::ScrollArea::vertical()
                             .max_height(room)
-                            .min_scrolled_height(room)
+                            .min_scrolled_height(room.min(760.0))
+                            .auto_shrink([false, true])
                             .show(ui, |ui| {
-                                ui.heading(&s.name);
-                                egui::Grid::new("sum").num_columns(2).show(ui, |ui| {
-                                    // No climbing (a workout or heart rate
-                                    // ride): left out rather than "0 m".
-                                    let climbing = (s.ascent_m >= 0.5)
-                                        .then(|| self.store.settings.units.fmt_height(s.ascent_m));
-                                    for (k, v) in [
-                                        ("Time", fmt_dur(s.secs)),
-                                        (
-                                            "Distance",
-                                            self.store.settings.units.fmt_distance(s.distance_m, 2),
+                                ui.label(
+                                    RichText::new(&s.name)
+                                        .font(theme::semibold(22.0))
+                                        .color(theme::TEXT),
+                                );
+                                ui.label(
+                                    RichText::new(s.start.format("%A %-d %B, %H:%M").to_string())
+                                        .color(theme::TEXT_DIM),
+                                );
+                                ui.add_space(10.0);
+                                stat_tiles(
+                                    ui,
+                                    &super::history_screen::ride_figures(
+                                        &s,
+                                        self.store.settings.units,
+                                        None,
+                                    ),
+                                );
+                                ui.add_space(4.0);
+                                // What the ride measured, each with what to do
+                                // about it.
+                                if let Some(f) = s.ftp_estimate {
+                                    news_card(
+                                        ui,
+                                        &format!("Your FTP: {f:.0} W"),
+                                        &format!(
+                                            "Measured on this ride. It is set to {:.0} W now.",
+                                            self.store.settings.ftp
                                         ),
-                                        ("Climbing", climbing.unwrap_or_default()),
-                                        ("Average power", format!("{:.0} W", s.avg_power)),
-                                        ("Normalized power", format!("{:.0} W", s.np)),
-                                        ("Training stress", format!("{:.0} TSS", s.tss)),
-                                        ("Work", format!("{:.0} kJ", s.kj)),
-                                    ] {
-                                        if v.is_empty() {
-                                            continue;
-                                        }
-                                        ui.label(k);
-                                        ui.label(RichText::new(v).strong());
-                                        ui.end_row();
-                                    }
-                                });
-                                zone_breakdown(ui, &s);
+                                        |ui| {
+                                            if (self.store.settings.ftp - f).abs() >= 0.5
+                                                && ui
+                                                    .button(format!("Set my FTP to {f:.0} W"))
+                                                    .clicked()
+                                            {
+                                                self.store.settings.ftp = f;
+                                                self.mark_dirty();
+                                            }
+                                        },
+                                    );
+                                }
+                                if let Some(t) = s.lthr_estimate {
+                                    let set = &self.store.settings;
+                                    let now = if set.lthr > 0.0 {
+                                        format!("It is set to {:.0} bpm now.", set.lthr)
+                                    } else {
+                                        "It is not set yet.".to_string()
+                                    };
+                                    let using = set.hr_basis == crate::store::HrBasis::Threshold
+                                        && (set.lthr - t).abs() < 0.5;
+                                    news_card(
+                                        ui,
+                                        &format!("Your threshold heart rate: {t:.0} bpm"),
+                                        &format!(
+                                            "95% of your average over the 20 minutes. {now} Zones \
+                                             from it follow your fitness better than ones from \
+                                             your max."
+                                        ),
+                                        |ui| {
+                                            if !using
+                                                && ui
+                                                    .button(format!(
+                                                        "Use {t:.0} bpm for my heart rate zones"
+                                                    ))
+                                                    .clicked()
+                                            {
+                                                let set = &mut self.store.settings;
+                                                set.lthr = t;
+                                                set.hr_basis = crate::store::HrBasis::Threshold;
+                                                self.mark_dirty();
+                                            }
+                                        },
+                                    );
+                                }
+                                if let Some(m) =
+                                    s.max_hr.filter(|m| *m > self.store.settings.max_hr)
+                                {
+                                    news_card(
+                                        ui,
+                                        &format!("A new highest heart rate: {m:.0} bpm"),
+                                        &format!(
+                                            "Your max heart rate is set to {:.0} bpm.",
+                                            self.store.settings.max_hr
+                                        ),
+                                        |ui| {
+                                            if ui
+                                                .button(format!("Set my max to {m:.0} bpm"))
+                                                .clicked()
+                                            {
+                                                self.store.settings.max_hr = m.round();
+                                                self.mark_dirty();
+                                            }
+                                        },
+                                    );
+                                }
+                                if !s.power_zones.is_empty() || !s.hr_zones.is_empty() {
+                                    inset_card(ui, "Zones", |ui| zone_breakdown(ui, &s));
+                                }
                                 self.segment_results(ui, &s);
                                 ui.add_space(4.0);
-                                ui.label(RichText::new(&s.file).small().weak());
-                                if self.strava_creds.is_connected() {
-                                    ui.horizontal(|ui| {
+                                ui.horizontal(|ui| {
+                                    if self.strava_creds.is_connected() {
                                         if s.strava_id.is_some() {
-                                            ui.colored_label(theme::GOOD, "Uploaded to Strava");
+                                            ui.colored_label(theme::GOOD, "✓ On Strava");
                                         } else if self.strava_pending.contains(&s.file) {
                                             ui.spinner();
                                             ui.label("Uploading to Strava…");
                                         } else if ui.button("Upload to Strava").clicked() {
                                             strava = Some(s.clone());
                                         }
-                                    });
-                                }
-                                if let Some(m) =
-                                    s.max_hr.filter(|m| *m > self.store.settings.max_hr)
-                                {
-                                    ui.separator();
-                                    ui.label(format!(
-                                        "New highest heart rate: {m:.0} bpm (max is set to {:.0}).",
-                                        self.store.settings.max_hr
-                                    ));
-                                    if ui.button(format!("Set max heart rate to {m:.0}")).clicked()
-                                    {
-                                        self.store.settings.max_hr = m.round();
-                                        self.mark_dirty();
                                     }
-                                }
-                                if let Some(t) = s.lthr_estimate {
-                                    ui.separator();
-                                    let set = &self.store.settings;
-                                    let current = if set.lthr > 0.0 {
-                                        format!("currently {:.0} bpm", set.lthr)
-                                    } else {
-                                        "not set yet".to_string()
-                                    };
-                                    ui.label(
-                                        RichText::new(format!(
-                                            "Threshold heart rate: {t:.0} bpm ({current})"
-                                        ))
-                                        .size(16.0),
+                                    ui.with_layout(
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| {
+                                            if ui
+                                                .add(
+                                                    egui::Button::new(
+                                                        RichText::new("Done")
+                                                            .font(theme::semibold(14.0))
+                                                            .color(Color32::WHITE),
+                                                    )
+                                                    .fill(ACCENT)
+                                                    .min_size(Vec2::new(96.0, 32.0)),
+                                                )
+                                                .clicked()
+                                            {
+                                                close = true;
+                                            }
+                                        },
                                     );
-                                    ui.label(
-                                RichText::new(
-                                    "95% of your average heart rate over the 20 minutes. Heart \
-                                     rate zones based on it fit your fitness better than ones \
-                                     based on your max.",
-                                )
-                                .small()
-                                .weak(),
-                            );
-                                    let using = set.hr_basis == crate::store::HrBasis::Threshold
-                                        && (set.lthr - t).abs() < 0.5;
-                                    if !using
-                                        && ui
-                                            .button(format!(
-                                                "Use {t:.0} bpm for my heart rate zones"
-                                            ))
-                                            .clicked()
-                                    {
-                                        let set = &mut self.store.settings;
-                                        set.lthr = t;
-                                        set.hr_basis = crate::store::HrBasis::Threshold;
-                                        self.mark_dirty();
-                                    }
-                                }
-                                if let Some(f) = s.ftp_estimate {
-                                    ui.separator();
-                                    ui.label(
-                                        RichText::new(format!(
-                                            "Estimated FTP: {f:.0} W (currently {:.0} W)",
-                                            self.store.settings.ftp
-                                        ))
-                                        .size(16.0),
-                                    );
-                                    if ui.button(format!("Set FTP to {f:.0} W")).clicked() {
-                                        self.store.settings.ftp = f;
-                                        self.mark_dirty();
-                                        close = true;
-                                    }
-                                }
-                                if ui.button("Close").clicked() {
-                                    close = true;
-                                }
+                                });
                             });
                     });
             }
@@ -344,4 +365,26 @@ impl App {
             self.modal = None;
         }
     }
+}
+
+/// Something a ride measured (a new FTP, threshold or highest heart rate),
+/// in a card edged in the accent colour, with what to do about it.
+fn news_card(ui: &mut egui::Ui, title: &str, text: &str, add: impl FnOnce(&mut egui::Ui)) {
+    egui::Frame::new()
+        .fill(theme::WELL)
+        .stroke(Stroke::new(1.0, ACCENT.gamma_multiply(0.6)))
+        .corner_radius(12)
+        .inner_margin(egui::Margin::symmetric(14, 12))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(
+                RichText::new(title)
+                    .font(theme::semibold(16.0))
+                    .color(ACCENT),
+            );
+            ui.label(RichText::new(text).color(theme::TEXT_DIM));
+            ui.add_space(4.0);
+            add(ui);
+        });
+    ui.add_space(10.0);
 }

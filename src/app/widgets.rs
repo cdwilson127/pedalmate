@@ -502,7 +502,8 @@ pub(super) fn power_zone_color(z: usize) -> Color32 {
     charts::zone_color([0.5, 0.65, 0.85, 1.0, 1.15, 1.4][z.min(5)])
 }
 
-/// Time in power and heart rate zones as labelled bars.
+/// Time in power and heart rate zones as labelled bars, filling the width
+/// they are given.
 pub(super) fn zone_breakdown(ui: &mut egui::Ui, s: &Summary) {
     let rows = |ui: &mut egui::Ui,
                 title: &str,
@@ -513,22 +514,51 @@ pub(super) fn zone_breakdown(ui: &mut egui::Ui, s: &Summary) {
         if total <= 0.0 {
             return;
         }
-        ui.add_space(6.0);
-        ui.label(RichText::new(title).strong());
+        ui.label(
+            RichText::new(title)
+                .font(theme::medium(13.0))
+                .color(theme::TEXT_DIM),
+        );
+        ui.add_space(2.0);
         for (i, sec) in secs.iter().enumerate() {
-            ui.horizontal(|ui| {
-                ui.add_sized([100.0, 16.0], egui::Label::new(names[i]));
-                let (r, _) = ui.allocate_exact_size(Vec2::new(160.0, 12.0), Sense::hover());
-                ui.painter()
-                    .rect_filled(r, 2.0, Color32::from_white_alpha(20));
-                ui.painter().rect_filled(
-                    Rect::from_min_size(r.min, Vec2::new(r.width() * sec / total, r.height())),
-                    2.0,
+            let (row, _) =
+                ui.allocate_exact_size(Vec2::new(ui.available_width(), 20.0), Sense::hover());
+            let p = ui.painter();
+            let (name_w, value_w) = (104.0, 104.0);
+            p.text(
+                Pos2::new(row.left(), row.center().y),
+                Align2::LEFT_CENTER,
+                names[i],
+                theme::regular(13.0),
+                theme::TEXT,
+            );
+            let bar = Rect::from_min_max(
+                Pos2::new(row.left() + name_w, row.center().y - 5.0),
+                Pos2::new(
+                    (row.right() - value_w).max(row.left() + name_w + 20.0),
+                    row.center().y + 5.0,
+                ),
+            );
+            p.rect_filled(bar, 3.0, Color32::from_white_alpha(14));
+            if *sec > 0.0 {
+                p.rect_filled(
+                    Rect::from_min_size(
+                        bar.min,
+                        Vec2::new((bar.width() * sec / total).max(3.0), bar.height()),
+                    ),
+                    3.0,
                     color(i),
                 );
-                ui.label(format!("{}  {:.0}%", fmt_dur(*sec), sec / total * 100.0));
-            });
+            }
+            p.text(
+                Pos2::new(row.right(), row.center().y),
+                Align2::RIGHT_CENTER,
+                format!("{}  ·  {:.0}%", fmt_dur(*sec), sec / total * 100.0),
+                theme::regular(12.5),
+                theme::TEXT_DIM,
+            );
         }
+        ui.add_space(8.0);
     };
     rows(
         ui,
@@ -544,6 +574,69 @@ pub(super) fn zone_breakdown(ui: &mut egui::Ui, s: &Summary) {
         &charts::HR_ZONE_NAMES,
         &charts::hr_zone_color,
     );
+}
+
+/// A ride's figures as small tiles side by side, as many to a row as fit,
+/// each a faint label over its value.
+pub(super) fn stat_tiles(ui: &mut egui::Ui, items: &[(&str, String)]) {
+    let gap = 8.0;
+    let width = ui.available_width();
+    let per_row = ((width + gap) / (118.0 + gap))
+        .floor()
+        .clamp(1.0, items.len().max(1) as f32) as usize;
+    let w = (width - gap * (per_row - 1) as f32) / per_row as f32;
+    for row in items.chunks(per_row) {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            for (label, value) in row {
+                let (r, _) = ui.allocate_exact_size(Vec2::new(w, 60.0), Sense::hover());
+                let p = ui.painter();
+                p.rect_filled(r, CornerRadius::same(10), theme::WELL);
+                p.text(
+                    r.left_top() + Vec2::new(12.0, 10.0),
+                    Align2::LEFT_TOP,
+                    *label,
+                    theme::regular(11.5),
+                    theme::TEXT_FAINT,
+                );
+                p.text(
+                    r.left_bottom() + Vec2::new(12.0, -9.0),
+                    Align2::LEFT_BOTTOM,
+                    value,
+                    theme::semibold(19.0),
+                    theme::TEXT,
+                );
+            }
+        });
+        ui.add_space(gap - ui.spacing().item_spacing.y);
+    }
+}
+
+/// A card inside a window: a faint title over what `add` puts in it.
+pub(super) fn inset_card<R>(
+    ui: &mut egui::Ui,
+    title: &str,
+    add: impl FnOnce(&mut egui::Ui) -> R,
+) -> R {
+    let r = egui::Frame::new()
+        .fill(theme::WELL)
+        .corner_radius(12)
+        .inner_margin(egui::Margin::symmetric(14, 12))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            if !title.is_empty() {
+                ui.label(
+                    RichText::new(title)
+                        .font(theme::semibold(14.0))
+                        .color(theme::TEXT),
+                );
+                ui.add_space(6.0);
+            }
+            add(ui)
+        })
+        .inner;
+    ui.add_space(10.0);
+    r
 }
 
 /// A space exactly `w` wide in a row, whatever is put in it: so a control

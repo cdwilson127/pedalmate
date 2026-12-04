@@ -345,12 +345,14 @@ impl App {
                 let room = (ui.ctx().content_rect().height() - 110.0).max(200.0);
                 egui::ScrollArea::vertical()
                     .max_height(room)
+                    .min_scrolled_height(room.min(820.0))
                     .auto_shrink([false, true])
                     .show(ui, |ui| {
                         ui.label(
-                            RichText::new(s.start.format("%A %d %B %Y, %H:%M").to_string()).weak(),
+                            RichText::new(s.start.format("%A %-d %B %Y, %H:%M").to_string())
+                                .color(theme::TEXT_DIM),
                         );
-                        ui.add_space(4.0);
+                        ui.add_space(10.0);
                         // From the stored training load, so it matches the TSS:
                         // both use the FTP at the time of the ride.
                         let ifac = if s.secs > 0.0 {
@@ -358,99 +360,59 @@ impl App {
                         } else {
                             0.0
                         };
-                        ui.horizontal_wrapped(|ui| {
-                            let stat = |ui: &mut egui::Ui, k: &str, v: String| {
-                                egui::Frame::new()
-                                    .fill(CARD)
-                                    .corner_radius(6)
-                                    .inner_margin(8)
-                                    .show(ui, |ui| {
-                                        ui.vertical(|ui| {
-                                            ui.label(RichText::new(k).small().weak());
-                                            ui.label(RichText::new(v).size(18.0).strong());
-                                        });
-                                    });
-                            };
-                            stat(ui, "Time", fmt_dur(s.secs));
-                            stat(
-                                ui,
-                                "Distance",
-                                self.store.settings.units.fmt_distance(s.distance_m, 2),
-                            );
-                            // No climbing (a workout or heart rate ride):
-                            // left out rather than "0 m".
-                            if s.ascent_m >= 0.5 {
-                                stat(
-                                    ui,
-                                    "Climbing",
-                                    self.store.settings.units.fmt_height(s.ascent_m),
-                                );
-                            }
-                            stat(ui, "Avg power", format!("{:.0} W", s.avg_power));
-                            stat(ui, "Normalized", format!("{:.0} W", s.np));
-                            stat(ui, "Intensity", format!("{ifac:.2}"));
-                            stat(ui, "TSS", format!("{:.0}", s.tss));
-                            stat(ui, "Work", format!("{:.0} kJ", s.kj));
-                            if let Some(h) = s.avg_hr {
-                                stat(ui, "Avg HR", format!("{h:.0} bpm"));
-                            }
-                            if let Some(h) = s.max_hr {
-                                stat(ui, "Max HR", format!("{h:.0} bpm"));
-                            }
-                            if let Some(c) = s.avg_cadence {
-                                stat(ui, "Cadence", format!("{c:.0} rpm"));
-                            }
-                        });
-                        ui.add_space(6.0);
+                        stat_tiles(ui, &ride_figures(s, self.store.settings.units, Some(ifac)));
+                        ui.add_space(4.0);
                         match &d.activity {
                             Ok(a) => {
-                                let (r, _) = ui.allocate_exact_size(
-                                    Vec2::new(ui.available_width(), 230.0),
-                                    Sense::hover(),
-                                );
-                                let targets = self.ride_targets(s);
-                                charts::ride_chart(
-                                    ui.painter(),
-                                    r,
-                                    &a.samples,
-                                    ftp,
-                                    targets.as_deref(),
-                                    CARD,
-                                );
-                                ui.add_space(6.0);
+                                inset_card(ui, "", |ui| {
+                                    let (r, _) = ui.allocate_exact_size(
+                                        Vec2::new(ui.available_width(), 230.0),
+                                        Sense::hover(),
+                                    );
+                                    let targets = self.ride_targets(s);
+                                    charts::ride_chart(
+                                        ui.painter(),
+                                        r,
+                                        &a.samples,
+                                        ftp,
+                                        targets.as_deref(),
+                                        theme::WELL,
+                                    );
+                                });
                                 ui.columns(2, |cols| {
-                                    zone_breakdown(&mut cols[0], s);
-                                    let ui = &mut cols[1];
-                                    ui.add_space(6.0);
-                                    ui.label(RichText::new("Best efforts").strong());
-                                    let best = crate::activity::best_efforts(&a.samples);
-                                    if best.is_empty() {
-                                        ui.label(
-                                            RichText::new(
-                                                "Ride longer than 5 seconds to see best efforts.",
-                                            )
-                                            .weak(),
-                                        );
-                                    }
-                                    egui::Grid::new("best")
-                                        .num_columns(3)
-                                        .spacing([18.0, 4.0])
-                                        .show(ui, |ui| {
-                                            for (label, _, w) in best {
-                                                ui.label(label);
-                                                ui.label(
-                                                    RichText::new(format!("{w:.0} W")).strong(),
-                                                );
-                                                ui.label(
-                                                    RichText::new(format!(
-                                                        "{:.0}% FTP",
-                                                        w / ftp.max(1.0) * 100.0
-                                                    ))
-                                                    .weak(),
-                                                );
-                                                ui.end_row();
-                                            }
-                                        });
+                                    inset_card(&mut cols[0], "Zones", |ui| zone_breakdown(ui, s));
+                                    inset_card(&mut cols[1], "Best efforts", |ui| {
+                                        let best = crate::activity::best_efforts(&a.samples);
+                                        if best.is_empty() {
+                                            ui.label(
+                                                RichText::new(
+                                                    "Ride longer than 5 seconds to see best efforts.",
+                                                )
+                                                .color(theme::TEXT_DIM),
+                                            );
+                                        }
+                                        egui::Grid::new("best")
+                                            .num_columns(3)
+                                            .spacing([24.0, 7.0])
+                                            .show(ui, |ui| {
+                                                for (label, _, w) in best {
+                                                    ui.label(label);
+                                                    ui.label(
+                                                        RichText::new(format!("{w:.0} W"))
+                                                            .strong()
+                                                            .color(theme::TEXT),
+                                                    );
+                                                    ui.label(
+                                                        RichText::new(format!(
+                                                            "{:.0}% of FTP",
+                                                            w / ftp.max(1.0) * 100.0
+                                                        ))
+                                                        .color(theme::TEXT_FAINT),
+                                                    );
+                                                    ui.end_row();
+                                                }
+                                            });
+                                    });
                                 });
                             }
                             Err(e) => {
@@ -458,9 +420,9 @@ impl App {
                             }
                         }
                         self.segment_results(ui, s);
-                        ui.add_space(6.0);
+                        ui.add_space(4.0);
                         ui.horizontal(|ui| {
-                            if ui.button("Show file").on_hover_text(&s.file).clicked() {
+                            if ui.button("Show the file").on_hover_text(&s.file).clicked() {
                                 let dir = Path::new(&s.file)
                                     .parent()
                                     .map(|p| p.to_path_buf())
@@ -469,7 +431,7 @@ impl App {
                             }
                             match strava {
                                 Some((true, _)) => {
-                                    ui.colored_label(theme::GOOD, "On Strava");
+                                    ui.colored_label(theme::GOOD, "✓ On Strava");
                                 }
                                 Some((false, true)) => {
                                     ui.spinner();
@@ -480,7 +442,6 @@ impl App {
                                 }
                                 _ => {}
                             }
-                            ui.label(RichText::new(&s.file).small().weak());
                         });
                     });
             });
@@ -491,4 +452,39 @@ impl App {
             self.details = None;
         }
     }
+}
+
+/// A ride's headline figures, as the finish window and the ride's details
+/// show them: time, distance, climbing (if any), power, intensity (if
+/// given), load and work, and heart rate and cadence where measured.
+pub(super) fn ride_figures(
+    s: &ride::Summary,
+    units: crate::units::Units,
+    intensity: Option<f32>,
+) -> Vec<(&'static str, String)> {
+    let mut v = vec![
+        ("Time", fmt_dur(s.secs)),
+        ("Distance", units.fmt_distance(s.distance_m, 2)),
+    ];
+    // No climbing (a workout or heart rate ride): left out rather than "0 m".
+    if s.ascent_m >= 0.5 {
+        v.push(("Climbing", units.fmt_height(s.ascent_m)));
+    }
+    v.push(("Avg power", format!("{:.0} W", s.avg_power)));
+    v.push(("Normalized", format!("{:.0} W", s.np)));
+    if let Some(i) = intensity {
+        v.push(("Intensity", format!("{i:.2}")));
+    }
+    v.push(("TSS", format!("{:.0}", s.tss)));
+    v.push(("Work", format!("{:.0} kJ", s.kj)));
+    if let Some(h) = s.avg_hr {
+        v.push(("Avg HR", format!("{h:.0} bpm")));
+    }
+    if let Some(h) = s.max_hr {
+        v.push(("Max HR", format!("{h:.0} bpm")));
+    }
+    if let Some(c) = s.avg_cadence {
+        v.push(("Cadence", format!("{c:.0} rpm")));
+    }
+    v
 }

@@ -414,39 +414,39 @@ impl App {
         if mine.is_empty() {
             return;
         }
-        ui.add_space(6.0);
-        ui.label(RichText::new("Segments").strong());
-        egui::Grid::new(("segments", s.file.as_str()))
-            .num_columns(4)
-            .spacing([16.0, 4.0])
-            .show(ui, |ui| {
-                for e in mine {
-                    let mut times: Vec<f32> = self
-                        .store
-                        .efforts
-                        .iter()
-                        .filter(|o| o.route_id == e.route_id && o.key == e.key)
-                        .map(|o| o.secs)
-                        .collect();
-                    times.sort_by(f32::total_cmp);
-                    let rank = times.iter().position(|t| *t >= e.secs).unwrap_or(0) + 1;
-                    ui.label(&e.name);
-                    ui.label(RichText::new(fmt_time(e.secs)).strong());
-                    ui.label(RichText::new(format!("{:.0} W", e.avg_power)).weak());
-                    let (text, colour) = match (rank, times.len()) {
-                        (_, 1) => ("First time".to_string(), theme::TEXT_DIM),
-                        (1, _) => ("Personal record".to_string(), theme::GOOD),
-                        (2, _) => ("2nd best".to_string(), theme::WARN),
-                        (3, _) => ("3rd best".to_string(), theme::WARN),
-                        _ => (
-                            format!("+{} on your best", fmt_time(e.secs - times[0])),
-                            theme::TEXT_DIM,
-                        ),
-                    };
-                    ui.colored_label(colour, text);
-                    ui.end_row();
-                }
-            });
+        inset_card(ui, "Climbs and laps", |ui| {
+            egui::Grid::new(("segments", s.file.as_str()))
+                .num_columns(4)
+                .spacing([24.0, 7.0])
+                .show(ui, |ui| {
+                    for e in mine {
+                        let mut times: Vec<f32> = self
+                            .store
+                            .efforts
+                            .iter()
+                            .filter(|o| o.route_id == e.route_id && o.key == e.key)
+                            .map(|o| o.secs)
+                            .collect();
+                        times.sort_by(f32::total_cmp);
+                        let rank = times.iter().position(|t| *t >= e.secs).unwrap_or(0) + 1;
+                        ui.label(&e.name);
+                        ui.label(RichText::new(fmt_time(e.secs)).strong());
+                        ui.label(RichText::new(format!("{:.0} W", e.avg_power)).weak());
+                        let (text, colour) = match (rank, times.len()) {
+                            (_, 1) => ("First time".to_string(), theme::TEXT_DIM),
+                            (1, _) => ("Personal record".to_string(), theme::GOOD),
+                            (2, _) => ("2nd best".to_string(), theme::WARN),
+                            (3, _) => ("3rd best".to_string(), theme::WARN),
+                            _ => (
+                                format!("+{} on your best", fmt_time(e.secs - times[0])),
+                                theme::TEXT_DIM,
+                            ),
+                        };
+                        ui.colored_label(colour, text);
+                        ui.end_row();
+                    }
+                });
+        });
     }
 
     /// Your best time on every segment you have ridden, route by route,
