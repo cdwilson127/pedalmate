@@ -102,6 +102,9 @@ impl Step {
         }
     }
 
+    /// The step in a line ("5m @ 60% · 95 rpm"); Workouts shows steps as a
+    /// table now.
+    #[cfg(test)]
     pub fn describe(&self) -> String {
         let pct = |p: f32| format!("{:.0}%", p * 100.0);
         let rpm = |c: Option<u32>| c.map(|c| format!(" · {c} rpm")).unwrap_or_default();

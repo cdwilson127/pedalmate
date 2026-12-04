@@ -23,8 +23,9 @@ impl App {
                     ui.add(
                         egui::TextEdit::singleline(&mut self.workout_filter)
                             .hint_text("Search…")
-                            .desired_width(150.0),
+                            .desired_width((ui.available_width() - 140.0).max(80.0)),
                     );
+                    self.import_menu(ui);
                     if ui
                         .button("New")
                         .on_hover_text("Create a custom workout")
@@ -100,26 +101,211 @@ impl App {
             });
 
         egui::CentralPanel::default_margins().show(ui, |ui| {
-            ui.horizontal(|ui| {
-                if ui
-                    .add_enabled(self.picking.is_none(), egui::Button::new("Import a file…"))
-                    .on_hover_text("A workout (.zwo) or a route (.gpx)")
-                    .clicked()
-                {
-                    self.pick_file(
-                        "Import a workout or route",
-                        &[
-                            ("Workouts and routes", &["zwo", "gpx"]),
-                            ("Workouts (.zwo)", &["zwo"]),
-                            ("Routes (.gpx)", &["gpx"]),
-                        ],
+            let Some(id) = self.selected_workout.clone() else {
+                ui.label(RichText::new("Choose a workout on the left.").color(theme::TEXT_DIM));
+                return;
+            };
+            let Some(w) = self.find_workout(&id) else {
+                return;
+            };
+            let custom = self.store.custom_workouts.iter().position(|c| c.id == id);
+            let ftp = self.store.settings.ftp;
+            let (ifac, tss) = w.load();
+            let colour = charts::category_color(w.category);
+            ui.add_space(4.0);
+            // The workout: its name and figures, what it is for, its shape,
+            // and what to do with it.
+            egui::Frame::new()
+                .fill(CARD)
+                .corner_radius(14)
+                .inner_margin(egui::Margin::symmetric(20, 16))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.label(
+                        RichText::new(&w.name)
+                            .font(theme::semibold(24.0))
+                            .color(theme::TEXT),
                     );
-                }
-                ui.label(RichText::new("or its path:").weak());
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 6.0;
+                        chip(
+                            ui,
+                            w.category.label(),
+                            theme::mix(colour, Color32::WHITE, 0.15),
+                        );
+                        for text in [
+                            fmt_dur(w.duration()),
+                            format!("{tss:.0} TSS"),
+                            format!("IF {ifac:.2}"),
+                            format!("up to {:.0} W", w.max_target() * ftp),
+                        ] {
+                            chip(ui, &text, theme::TEXT_DIM);
+                        }
+                    });
+                    if !w.description.is_empty() {
+                        ui.add_space(8.0);
+                        ui.label(RichText::new(&w.description).color(theme::TEXT_DIM));
+                    }
+                    ui.add_space(12.0);
+                    // While building, the builder's own chart takes its place.
+                    if !(custom.is_some() && self.editing) {
+                        let (r, _) = ui.allocate_exact_size(
+                            Vec2::new(ui.available_width(), 160.0),
+                            Sense::hover(),
+                        );
+                        charts::workout_profile(
+                            ui.painter(),
+                            r,
+                            &w.segments(),
+                            ftp,
+                            1.0,
+                            None,
+                            &[],
+                            Some(theme::WELL),
+                        );
+                        ui.add_space(14.0);
+                    }
+                    ui.horizontal(|ui| {
+                        if ui
+                            .add_enabled_ui(w.duration() > 0.0, |ui| {
+                                big_play_button(ui, "Ride now", Vec2::new(150.0, 44.0))
+                            })
+                            .inner
+                            .clicked()
+                        {
+                            self.load_ride(Some(id.clone()), None);
+                            self.tab = Tab::Ride;
+                        }
+                        ui.add_space(14.0);
+                        ui.label(RichText::new("Schedule on").color(theme::TEXT_DIM));
+                        date_picker(ui, &mut self.schedule_date);
+                        if ui.button("Add to calendar").clicked() {
+                            self.store.plan.push(PlannedWorkout {
+                                date: self.schedule_date,
+                                workout_id: id.clone(),
+                                done: false,
+                                skipped: false,
+                            });
+                            self.mark_dirty();
+                            self.notify(format!(
+                                "Scheduled {} on {}",
+                                w.name,
+                                self.schedule_date.format("%a %d %b")
+                            ));
+                        }
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.menu_button(RichText::new("⋯").size(16.0), |ui| {
+                                if custom.is_none() && ui.button("Copy to my workouts").clicked() {
+                                    let mut c = w.clone();
+                                    c.id = format!("custom-{}", Local::now().timestamp());
+                                    c.name = format!("{} (copy)", w.name);
+                                    c.category = Category::Custom;
+                                    self.selected_workout = Some(c.id.clone());
+                                    self.store.custom_workouts.push(c);
+                                    self.editing = true;
+                                    self.mark_dirty();
+                                    ui.close();
+                                }
+                                if ui
+                                    .button("Export as .zwo")
+                                    .on_hover_text(
+                                        "A Zwift workout file, for Zwift, TrainerRoad, MyWhoosh, \
+                                         intervals.icu and others (into your Downloads folder)",
+                                    )
+                                    .clicked()
+                                {
+                                    self.export_zwo(&w);
+                                    ui.close();
+                                }
+                                if custom.is_some()
+                                    && ui
+                                        .button(RichText::new("Delete workout…").color(theme::BAD))
+                                        .clicked()
+                                {
+                                    self.modal = Some(Modal::ConfirmDeleteWorkout(
+                                        id.clone(),
+                                        w.name.clone(),
+                                    ));
+                                    ui.close();
+                                }
+                            });
+                            if custom.is_some()
+                                && ui
+                                    .selectable_label(
+                                        self.editing,
+                                        if self.editing { "Done" } else { "Edit" },
+                                    )
+                                    .clicked()
+                            {
+                                self.editing = !self.editing;
+                            }
+                        });
+                    });
+                });
+            ui.add_space(14.0);
+            // The workout must still be there (and in the same place).
+            let custom = custom.filter(|&ci| {
+                self.store
+                    .custom_workouts
+                    .get(ci)
+                    .is_some_and(|c| c.id == id)
+            });
+            egui::Frame::new()
+                .fill(CARD)
+                .corner_radius(14)
+                .inner_margin(egui::Margin::symmetric(20, 14))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    match (custom, self.editing) {
+                        (Some(ci), true) => {
+                            if self.workout_editor(ui, ci, &id, ftp) {
+                                self.mark_dirty();
+                            }
+                        }
+                        _ => {
+                            ui.label(
+                                RichText::new("Steps")
+                                    .font(theme::semibold(16.0))
+                                    .color(theme::TEXT),
+                            );
+                            ui.add_space(6.0);
+                            egui::ScrollArea::vertical()
+                                .auto_shrink([false, true])
+                                .show(ui, |ui| step_table(ui, &w.steps, ftp));
+                        }
+                    }
+                });
+        });
+    }
+
+    /// Bringing in a workout (.zwo) or a route (.gpx): from a file chosen,
+    /// or a path typed in.
+    fn import_menu(&mut self, ui: &mut egui::Ui) {
+        ui.menu_button("Import", |ui| {
+            ui.set_min_width(280.0);
+            if ui
+                .add_enabled(self.picking.is_none(), egui::Button::new("Choose a file…"))
+                .on_hover_text("A workout (.zwo) or a route (.gpx)")
+                .clicked()
+            {
+                self.pick_file(
+                    "Import a workout or route",
+                    &[
+                        ("Workouts and routes", &["zwo", "gpx"]),
+                        ("Workouts (.zwo)", &["zwo"]),
+                        ("Routes (.gpx)", &["gpx"]),
+                    ],
+                );
+                ui.close();
+            }
+            ui.add_space(4.0);
+            ui.label(RichText::new("or its path:").color(theme::TEXT_DIM));
+            ui.horizontal(|ui| {
                 ui.add(
                     egui::TextEdit::singleline(&mut self.import_path)
                         .hint_text("/path/to/file.zwo")
-                        .desired_width(260.0),
+                        .desired_width(200.0),
                 );
                 if ui.button("Import").clicked() {
                     let p = self.import_path.trim().to_string();
@@ -131,138 +317,15 @@ impl App {
                         p
                     };
                     self.import_file(Path::new(&p), None);
-                }
-                ui.label(RichText::new("You can also drop files onto the window").weak());
-            });
-            ui.separator();
-            let Some(id) = self.selected_workout.clone() else {
-                ui.label("Select a workout on the left.");
-                return;
-            };
-            let Some(w) = self.find_workout(&id) else {
-                return;
-            };
-            let custom = self.store.custom_workouts.iter().position(|c| c.id == id);
-            let ftp = self.store.settings.ftp;
-            let (ifac, tss) = w.load();
-            ui.heading(&w.name);
-            ui.label(format!(
-                "{} · {}  ·  IF {:.2}  ·  {:.0} TSS  ·  max {:.0} W",
-                w.category.label(),
-                fmt_dur(w.duration()),
-                ifac,
-                tss,
-                w.max_target() * ftp
-            ));
-            if !w.description.is_empty() {
-                ui.label(RichText::new(&w.description).weak());
-            }
-            ui.add_space(6.0);
-            // While building, the builder's own chart takes its place.
-            if !(custom.is_some() && self.editing) {
-                let (r, _) =
-                    ui.allocate_exact_size(Vec2::new(ui.available_width(), 150.0), Sense::hover());
-                charts::workout_profile(
-                    ui.painter(),
-                    r,
-                    &w.segments(),
-                    ftp,
-                    1.0,
-                    None,
-                    &[],
-                    Some(CARD),
-                );
-                ui.add_space(6.0);
-            }
-            ui.horizontal(|ui| {
-                let rideable = w.duration() > 0.0;
-                if ui
-                    .add_enabled_ui(rideable, |ui| {
-                        icon_button(
-                            ui,
-                            Icon::Play,
-                            "Ride now",
-                            Some(Color32::from_rgb(36, 150, 84)),
-                        )
-                    })
-                    .inner
-                    .clicked()
-                {
-                    self.load_ride(Some(id.clone()), None);
-                    self.tab = Tab::Ride;
-                }
-                ui.separator();
-                ui.label("Schedule on");
-                date_picker(ui, &mut self.schedule_date);
-                if ui.button("Add to calendar").clicked() {
-                    self.store.plan.push(PlannedWorkout {
-                        date: self.schedule_date,
-                        workout_id: id.clone(),
-                        done: false,
-                        skipped: false,
-                    });
-                    self.mark_dirty();
-                    self.notify(format!(
-                        "Scheduled {} on {}",
-                        w.name,
-                        self.schedule_date.format("%a %d %b")
-                    ));
-                }
-                ui.separator();
-                if custom.is_some() {
-                    if ui.selectable_label(self.editing, "Edit").clicked() {
-                        self.editing = !self.editing;
-                    }
-                    if ui
-                        .button("Delete workout")
-                        .on_hover_text("Delete this whole workout (asks first)")
-                        .clicked()
-                    {
-                        self.modal = Some(Modal::ConfirmDeleteWorkout(id.clone(), w.name.clone()));
-                    }
-                } else if ui.button("Copy to custom").clicked() {
-                    let mut c = w.clone();
-                    c.id = format!("custom-{}", Local::now().timestamp());
-                    c.name = format!("{} (copy)", w.name);
-                    c.category = Category::Custom;
-                    self.selected_workout = Some(c.id.clone());
-                    self.store.custom_workouts.push(c);
-                    self.editing = true;
-                    self.mark_dirty();
-                }
-                if ui
-                    .button("Export .zwo")
-                    .on_hover_text(
-                        "Save it as a Zwift workout file, for Zwift, TrainerRoad, MyWhoosh, \
-                         intervals.icu and others (into your Downloads folder)",
-                    )
-                    .clicked()
-                {
-                    self.export_zwo(&w);
+                    ui.close();
                 }
             });
-            ui.separator();
-            // The workout must still be there (and in the same place).
-            let custom = custom.filter(|&ci| {
-                self.store
-                    .custom_workouts
-                    .get(ci)
-                    .is_some_and(|c| c.id == id)
-            });
-            match (custom, self.editing) {
-                (Some(ci), true) => {
-                    if self.workout_editor(ui, ci, &id, ftp) {
-                        self.mark_dirty();
-                    }
-                }
-                _ => {
-                    egui::ScrollArea::vertical().show(ui, |ui| {
-                        for (i, s) in w.steps.iter().enumerate() {
-                            ui.label(format!("{:>2}. {}", i + 1, s.describe()));
-                        }
-                    });
-                }
-            }
+            ui.add_space(4.0);
+            ui.label(
+                RichText::new("You can also drop a file onto the window.")
+                    .small()
+                    .color(theme::TEXT_FAINT),
+            );
         });
     }
 
@@ -311,4 +374,108 @@ impl App {
             });
         changed
     }
+}
+
+/// A small rounded label.
+fn chip(ui: &mut egui::Ui, text: &str, colour: Color32) {
+    egui::Frame::new()
+        .fill(Color32::from_white_alpha(8))
+        .corner_radius(255)
+        .inner_margin(egui::Margin::symmetric(10, 4))
+        .show(ui, |ui| {
+            ui.label(RichText::new(text).font(theme::medium(12.5)).color(colour));
+        });
+}
+
+/// A workout's steps as a table: each with its zone's colour, how long, what
+/// it is, its power target (as a share of FTP and in watts) and cadence.
+fn step_table(ui: &mut egui::Ui, steps: &[Step], ftp: f32) {
+    let pct = |p: f32| format!("{:.0}%", p * 100.0);
+    let watts = |p: f32| format!("{:.0} W", p * ftp);
+    let rpm = |c: Option<u32>| c.map_or("—".to_string(), |c| format!("{c} rpm"));
+    egui::Grid::new("steps")
+        .striped(true)
+        .num_columns(6)
+        .spacing([24.0, 7.0])
+        // Spread across the card.
+        .min_col_width(((ui.available_width() - 5.0 * 24.0) / 6.0).max(40.0))
+        .show(ui, |ui| {
+            for h in ["", "Time", "Step", "Target", "", "Cadence"] {
+                ui.label(RichText::new(h).color(theme::TEXT_FAINT));
+            }
+            ui.end_row();
+            for (i, s) in steps.iter().enumerate() {
+                let (kind, target, w, cadence, level) = match *s {
+                    Step::Steady { power, cadence, .. } => (
+                        "Steady",
+                        pct(power),
+                        watts(power),
+                        rpm(cadence),
+                        Some(power),
+                    ),
+                    Step::Ramp {
+                        from, to, cadence, ..
+                    } => (
+                        "Ramp",
+                        format!("{} → {}", pct(from), pct(to)),
+                        format!("{} → {}", watts(from), watts(to)),
+                        rpm(cadence),
+                        Some(from.max(to)),
+                    ),
+                    Step::Intervals {
+                        repeat,
+                        on_secs,
+                        on_power,
+                        off_secs,
+                        off_power,
+                        on_cadence,
+                        off_cadence,
+                    } => (
+                        "Intervals",
+                        format!(
+                            "{repeat}× {} at {} / {} at {}",
+                            fmt_dur(on_secs as f32),
+                            pct(on_power),
+                            fmt_dur(off_secs as f32),
+                            pct(off_power)
+                        ),
+                        format!("{} / {}", watts(on_power), watts(off_power)),
+                        match (on_cadence, off_cadence) {
+                            (None, None) => "—".to_string(),
+                            (a, b) => format!("{} / {}", rpm(a), rpm(b)),
+                        },
+                        Some(on_power),
+                    ),
+                    Step::FreeRide { cadence, .. } => (
+                        "Free ride",
+                        "the road".to_string(),
+                        String::new(),
+                        rpm(cadence),
+                        None,
+                    ),
+                };
+                ui.horizontal(|ui| {
+                    let (r, _) = ui.allocate_exact_size(Vec2::new(26.0, 18.0), Sense::hover());
+                    let colour = level.map_or(theme::TEXT_FAINT, charts::zone_color);
+                    ui.painter().rect_filled(
+                        Rect::from_min_size(r.min + Vec2::new(0.0, 3.0), Vec2::new(4.0, 12.0)),
+                        2.0,
+                        colour,
+                    );
+                    ui.painter().text(
+                        Pos2::new(r.left() + 10.0, r.center().y),
+                        Align2::LEFT_CENTER,
+                        format!("{}", i + 1),
+                        theme::regular(12.5),
+                        theme::TEXT_FAINT,
+                    );
+                });
+                ui.label(RichText::new(fmt_dur(s.secs() as f32)).strong());
+                ui.label(RichText::new(kind).color(theme::TEXT_DIM));
+                ui.label(target);
+                ui.label(RichText::new(w).color(theme::TEXT_DIM));
+                ui.label(RichText::new(cadence).color(theme::TEXT_DIM));
+                ui.end_row();
+            }
+        });
 }
