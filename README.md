@@ -131,7 +131,7 @@ Shortcuts: **Space** start/pause, **↑/↓** intensity / slope / difficulty / t
 
 **Units**: metric or imperial, chosen on the welcome screen or in **Settings → Riding**. Everything is stored in metric, so you can switch at any time.
 
-**Workouts on a route**: the trainer holds each step's power whatever the road does, while your speed still follows the hills. Tick **Settings → Riding → Ride workouts on the flat** to have speed, distance and climbing ignore the hills too, so rides of the same workout compare. A finished workout's chart shows its target steps behind your power.
+**Workouts on a route**: the trainer holds each step's power whatever the road does, while your speed still follows the hills. Tick **Settings → Riding → Ride workouts and heart rate rides on the flat** to have speed, distance and climbing ignore the hills too, so rides of the same workout compare; heart rate rides, where the trainer also holds a power, ride flat with it. A finished workout's chart shows its target steps behind your power.
 
 **The screen stays awake while you ride**: pedalling isn't keyboard or mouse input, so VeloForge asks the system not to dim, blank or lock the screen, or put the computer to sleep, while a ride or workout is running. Pausing, finishing, closing VeloForge or ten minutes without pedalling lets it sleep as usual. Switch it off in **Settings → Display → Ride screen**.
 

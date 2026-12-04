@@ -562,11 +562,16 @@ impl App {
             changed |= row(
                 ui,
                 "Workouts",
-                "The route's hills then don't change your speed, distance or climbing, so \
-                 rides of the same workout compare. Free-ride steps ride flat too.",
+                "The trainer holds a power in workouts and heart rate rides, whatever the \
+                 road does. On the flat, the route's hills don't change your speed, distance \
+                 or climbing either, so rides compare. A workout's free-ride steps ride flat \
+                 too.",
                 |ui| {
-                    ui.checkbox(&mut s.flat_workouts, "Ride workouts on the flat")
-                        .changed()
+                    ui.checkbox(
+                        &mut s.flat_workouts,
+                        "Ride workouts and heart rate rides on the flat",
+                    )
+                    .changed()
                 },
             );
         });

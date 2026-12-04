@@ -124,8 +124,9 @@ pub struct Physics {
     pub trainer_speed: bool,
     /// Riding close behind your companion saves effort, as outdoors.
     pub drafting: bool,
-    /// Ride workouts as if the road were flat: speed, distance and climbing
-    /// then depend on power alone, so rides of a workout compare.
+    /// Ride workouts and heart rate rides (where the trainer holds a power,
+    /// whatever the road does) as if the road were flat: speed, distance and
+    /// climbing ignore the hills.
     pub flat_workouts: bool,
 }
 
@@ -567,7 +568,8 @@ impl Ride {
         auto_pause: bool,
     ) -> Option<Control> {
         self.clock += dt;
-        let flat = phys.flat_workouts && self.mode == Mode::Workout;
+        // The trainer holds a power in both, whatever the road does.
+        let flat = phys.flat_workouts && matches!(self.mode, Mode::Workout | Mode::HeartRate);
         let road_grade = if flat {
             0.0
         } else {
@@ -1403,7 +1405,7 @@ mod tests {
     }
 
     #[test]
-    fn flat_workouts_ignore_the_hills() {
+    fn flat_workouts_and_heart_rate_rides_ignore_the_hills() {
         // Col Loop climbs for kilometres from about 1 km in.
         let r = &route::builtin()[2];
         let wk = Workout {
@@ -1423,13 +1425,14 @@ mod tests {
             hr: None,
             speed_kmh: None,
         };
-        let ride_up = |flat_workouts: bool| {
+        let ride_up = |mode: Mode, flat_workouts: bool| {
             let phys = Physics {
                 trainer_speed: false,
                 flat_workouts,
                 ..phys()
             };
-            let mut ride = Ride::new(Mode::Workout, Some(wk.clone()), None);
+            let workout = (mode == Mode::Workout).then(|| wk.clone());
+            let mut ride = Ride::new(mode, workout, None);
             ride.start();
             ride.distance = 2000.0;
             for _ in 0..1200 {
@@ -1437,18 +1440,23 @@ mod tests {
             }
             (ride.speed * 3.6, ride.ascent)
         };
-        let (hilly, climbed) = ride_up(false);
-        let (flat, none) = ride_up(true);
         assert!(r.grade(2500.0) > 4.0, "the test needs a climb");
-        assert!(
-            flat > hilly + 5.0,
-            "flat {flat:.1} km/h vs climbing {hilly:.1} km/h"
-        );
-        assert!(
-            (33.0..38.0).contains(&flat),
-            "200 W on the flat: {flat:.1} km/h"
-        );
-        assert!(climbed > 10.0 && none == 0.0);
+        for mode in [Mode::Workout, Mode::HeartRate] {
+            let (hilly, climbed) = ride_up(mode, false);
+            let (flat, none) = ride_up(mode, true);
+            assert!(
+                flat > hilly + 5.0,
+                "{mode:?}: flat {flat:.1} km/h vs climbing {hilly:.1} km/h"
+            );
+            assert!(
+                (33.0..38.0).contains(&flat),
+                "{mode:?}: 200 W on the flat: {flat:.1} km/h"
+            );
+            assert!(climbed > 10.0 && none == 0.0, "{mode:?}");
+        }
+        // A free ride still climbs: the trainer follows the road.
+        let (_, climbed) = ride_up(Mode::Route, true);
+        assert!(climbed > 10.0);
     }
 
     #[test]
