@@ -61,6 +61,7 @@ show what is drawn but their timings mean nothing. Ask the owner to run
 | 1.7.2 | 29.9 | 25.0 | 6.1 | 4.8 | 2.7 | 4.5 |
 | 1.8.0 | 25.3 | 28.8 | 7.7 | 6.4 | 3.2 | 4.5 |
 | 1.8.1 | 30.1 | 22.0 | 3.0 | 5.2 | 3.2 | 4.3 |
+| 1.15.0 | 29.9 | 23.1 | 3.3 | 5.4 | 3.3 | 4.4 |
 
 1.8.0 added 3.8 ms (land to the horizon, retaining walls, oaks and maples,
 dry-stone walls and bales, 3D banner lettering). 1.8.1 took back 6.8 ms:
@@ -68,7 +69,9 @@ the road drawn before the land and the land nearest first (so land under
 the road or behind a hill is not worked out), and retaining walls that stop
 at the ground. Frames only show on the screen's 60 Hz steps, so a frame
 needs about 25 ms of graphics card time or less to hold 30 fps; keep the
-margin. Still above 1.7.2: trees and objects (dry-stone walls, 1,172
+margin. 1.15.0 (Japan, the aero bike, the new riders, night lighting) added
+1.1 ms in all, a few tenths per part; its worst frame on the graphics card
+was 24.5 ms. Still above 1.7.2: trees and objects (dry-stone walls, 1,172
 triangles a piece at full detail to 600 m, in both shadow maps) and
 shadows.
 
