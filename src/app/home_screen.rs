@@ -759,7 +759,7 @@ impl App {
 }
 
 /// A small calendar leaf: the day of the week over the day of the month.
-fn day_badge(p: &egui::Painter, left_mid: Pos2, date: NaiveDate) {
+pub(super) fn day_badge(p: &egui::Painter, left_mid: Pos2, date: NaiveDate) {
     let r = Rect::from_min_size(
         Pos2::new(left_mid.x, left_mid.y - 19.0),
         Vec2::new(38.0, 38.0),
@@ -782,7 +782,7 @@ fn day_badge(p: &egui::Painter, left_mid: Pos2, date: NaiveDate) {
 }
 
 /// `text` on one line at most `width` wide, ending in "…" if it is longer.
-fn one_line(
+pub(super) fn one_line(
     p: &egui::Painter,
     text: String,
     font: FontId,
