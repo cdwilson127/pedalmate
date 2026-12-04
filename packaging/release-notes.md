@@ -9,4 +9,4 @@
 
 To try it without a trainer, start it with `--demo --workout`.
 
-**The Windows and macOS versions are new.** On macOS, allow Bluetooth when asked. The app, the 3D world, workouts, sounds and the phone remote work, but connecting to trainers and heart rate straps over Bluetooth has not yet been tested on Windows. If you try it, please [open an issue](https://github.com/hmaltawil/veloforge-1/issues) with what happened and the log from **Devices → Copy log**.
+On macOS, allow Bluetooth when asked. If something doesn't work with your trainer or sensors, please [open an issue](https://github.com/hmaltawil/veloforge-1/issues) with what happened and the log from **Devices → Copy log**.
