@@ -258,7 +258,7 @@ fn handle(mut stream: TcpStream, s: &Shared) -> std::io::Result<()> {
 const DENIED: &str = r#"<!doctype html><html><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>VeloForge</title></head>
-<body style="background:#101116;color:#e8e8ec;font-family:system-ui,sans-serif;padding:24px">
+<body style="background:#0f1116;color:#e8eaf0;font-family:Inter,system-ui,sans-serif;padding:24px;line-height:1.5">
 <h2>VeloForge remote</h2>
 <p>This link is missing the access code. In VeloForge, open
 <b>Settings &rarr; Phone remote</b> and scan the QR code.</p></body></html>"#;
@@ -268,69 +268,74 @@ const PAGE: &str = r##"<!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#101116">
+<meta name="theme-color" content="#0f1116">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <title>VeloForge</title>
 <style>
-:root { --bg:#101116; --card:#1c1e26; --line:#2a2d38; --text:#ecedf1; --weak:#9a9db0; --accent:#de702c; --green:#2f9e5e; }
+:root { --bg:#0f1116; --card:#191c24; --card-hi:#222631; --line:#ffffff12; --text:#e8eaf0; --dim:#9ea5b2; --faint:#6c7382; --accent:#f07028; --go:#28a85e;
+  --time:#f5d33f; --distance:#4da3ff; --speed:#3fd0e0; --power:#b8e64a; --cadence:#6ee7b7; --heart:#ff4d6a; --climb:#6fd08c; }
 * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
-html,body { margin:0; background:var(--bg); color:var(--text); font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; }
-body { padding:14px 14px calc(18px + env(safe-area-inset-bottom)); max-width:560px; margin:0 auto; }
-header { display:flex; align-items:center; justify-content:space-between; gap:10px; margin-bottom:12px; }
-.brand { font-weight:700; letter-spacing:.2px; display:flex; align-items:center; gap:8px; }
-.dot { width:10px; height:10px; border-radius:50%; background:var(--accent); box-shadow:0 0 12px var(--accent); }
-.chip { font-size:13px; padding:4px 10px; border-radius:999px; background:var(--card); color:var(--weak); border:1px solid var(--line); white-space:nowrap; }
-.chip.run { color:#fff; background:var(--green); border-color:transparent; }
-.chip.pause { color:#111; background:#f0c45a; border-color:transparent; }
-#title { color:var(--weak); font-size:14px; margin:0 0 10px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+html,body { margin:0; background:var(--bg); color:var(--text); font-family:Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; }
+body { padding:calc(12px + env(safe-area-inset-top)) 14px calc(18px + env(safe-area-inset-bottom)); max-width:560px; margin:0 auto; }
+header { display:flex; align-items:center; justify-content:space-between; gap:10px; margin-bottom:4px; }
+.brand { font-weight:700; font-size:17px; letter-spacing:.2px; display:flex; align-items:center; gap:9px; }
+.logo { width:26px; height:26px; border-radius:8px; background:linear-gradient(160deg,#f5a04a,#f07028 55%,#b24a1c); box-shadow:0 2px 10px #f0702855; position:relative; }
+.logo::after { content:""; position:absolute; left:5px; right:5px; bottom:6px; height:9px; background:#0f1116; clip-path:polygon(0 100%,38% 10%,58% 55%,72% 30%,100% 100%); opacity:.85; }
+.chip { font-size:13px; font-weight:600; padding:5px 11px; border-radius:999px; background:var(--card); color:var(--dim); border:1px solid var(--line); white-space:nowrap; font-variant-numeric:tabular-nums; }
+.chip.run { color:#fff; background:var(--go); border-color:transparent; }
+.chip.pause { color:#1a1406; background:var(--time); border-color:transparent; }
+#title { color:var(--dim); font-size:14px; margin:6px 2px 12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .grid { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
-.tile { background:var(--card); border-radius:14px; padding:10px 12px 12px; border-left:4px solid var(--line); min-height:84px; }
-.tile .k { font-size:11px; letter-spacing:.6px; color:var(--weak); text-transform:uppercase; }
-.tile .v { font-size:40px; font-weight:600; line-height:1.1; margin-top:4px; font-variant-numeric:tabular-nums; }
-.tile .v small { font-size:14px; color:var(--weak); font-weight:500; margin-left:3px; }
-.tile.big .v { font-size:56px; }
-.interval { background:var(--card); border-radius:14px; padding:12px 14px; margin-top:10px; display:none; }
-.interval .now { font-size:28px; font-weight:600; margin:2px 0; }
-.interval .sub { color:var(--weak); font-size:14px; }
-.bar { height:6px; background:#ffffff1a; border-radius:3px; margin-top:10px; overflow:hidden; }
+.tile { background:var(--card); border:1px solid var(--line); border-radius:16px; padding:11px 14px 12px; min-height:88px; }
+.tile .k { font-size:11px; font-weight:600; letter-spacing:.7px; color:var(--dim); text-transform:uppercase; display:flex; align-items:center; gap:6px; white-space:nowrap; overflow:hidden; }
+.tile .zone { width:8px; height:8px; border-radius:50%; flex:none; display:none; }
+.tile .v { font-size:38px; font-weight:700; line-height:1.1; margin-top:5px; font-variant-numeric:tabular-nums; color:var(--c, var(--text)); }
+.tile .v small { font-size:14px; font-weight:600; margin-left:3px; opacity:.7; }
+.tile.big .v { font-size:54px; }
+.interval { background:var(--card); border:1px solid var(--line); border-radius:16px; padding:12px 14px; margin-top:10px; display:none; }
+.interval .now { font-size:28px; font-weight:700; margin:2px 0; }
+.interval .sub { color:var(--dim); font-size:14px; }
+.bar { height:6px; background:#ffffff14; border-radius:3px; margin-top:10px; overflow:hidden; }
 .bar > div { height:100%; width:0; background:var(--accent); transition:width .5s; }
 .controls { margin-top:14px; display:grid; gap:10px; }
-button { font:inherit; color:var(--text); background:var(--card); border:1px solid var(--line); border-radius:14px; padding:16px; font-size:18px; font-weight:600; touch-action:manipulation; }
-button:active { transform:scale(.98); filter:brightness(1.2); }
+button { font:inherit; color:var(--text); background:var(--card); border:1px solid var(--line); border-radius:16px; padding:16px; font-size:18px; font-weight:600; touch-action:manipulation; }
+button:active { transform:scale(.98); filter:brightness(1.25); }
 button:disabled { opacity:.35; }
-#toggle { background:var(--green); border-color:transparent; font-size:22px; padding:20px; }
-#toggle.pause { background:#3a3d4a; }
-.adjust { display:grid; grid-template-columns:72px 1fr 72px; gap:10px; align-items:center; }
+#toggle { background:var(--go); border-color:transparent; color:#fff; font-size:22px; padding:20px; display:flex; align-items:center; justify-content:center; gap:12px; box-shadow:0 6px 22px #28a85e40; }
+#toggle::before { content:""; width:0; height:0; border-left:16px solid #fff; border-top:10px solid transparent; border-bottom:10px solid transparent; }
+#toggle.pause { background:var(--card-hi); box-shadow:none; }
+#toggle.pause::before { width:14px; height:18px; border:0; background:linear-gradient(90deg,#fff 0 35%,transparent 35% 65%,#fff 65%); }
+.adjust { display:grid; grid-template-columns:76px 1fr 76px; gap:10px; align-items:center; background:var(--card); border:1px solid var(--line); border-radius:16px; padding:8px; }
 .adjust .mid { text-align:center; }
-.adjust .mid .k { font-size:12px; color:var(--weak); text-transform:uppercase; letter-spacing:.6px; }
-.adjust .mid .v { font-size:26px; font-weight:600; }
-.adjust button { font-size:30px; padding:10px 0; }
-.row { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
-#finish { color:#ffb9a0; }
-#lost { display:none; background:#5a2a1c; color:#fff; padding:10px 12px; border-radius:12px; margin-bottom:10px; font-size:14px; }
-#companion { color:var(--weak); font-size:14px; margin-top:8px; text-align:center; }
-#companion b { color:#7fd492; font-weight:600; }
-.segment { background:var(--card); border-radius:14px; padding:10px 14px; margin-top:10px; display:none; border-left:4px solid var(--accent); }
+.adjust .mid .k { font-size:11px; font-weight:600; color:var(--dim); text-transform:uppercase; letter-spacing:.7px; }
+.adjust .mid .v { font-size:26px; font-weight:700; font-variant-numeric:tabular-nums; }
+.adjust button { font-size:32px; line-height:1; padding:12px 0; background:var(--card-hi); border-radius:12px; }
+#adj-v { color:var(--power); }
+#finish { color:#ff9c8f; background:transparent; }
+#lost { display:none; background:#5a2420; color:#fff; padding:10px 12px; border-radius:12px; margin-bottom:10px; font-size:14px; }
+#companion { color:var(--dim); font-size:14px; margin-top:8px; text-align:center; }
+#companion b { color:var(--climb); font-weight:600; }
+.segment { background:var(--card); border:1px solid var(--line); border-radius:16px; padding:10px 14px; margin-top:10px; display:none; box-shadow:inset 4px 0 0 var(--accent); }
 .segment .a { font-size:17px; font-weight:600; }
-.segment .b { color:var(--weak); font-size:14px; margin-top:2px; }
+.segment .b { color:var(--dim); font-size:14px; margin-top:2px; }
 .row3 { display:grid; grid-template-columns:1fr 1fr 1fr; gap:10px; }
 .row3 button { font-size:16px; padding:14px 6px; }
-.row3 small { display:block; font-size:12px; color:var(--weak); font-weight:500; margin-top:2px; }
-#notice { position:fixed; left:14px; right:14px; top:calc(10px + env(safe-area-inset-top)); max-width:532px; margin:0 auto; background:#2b2f3b; border:1px solid var(--line); color:var(--text); padding:10px 14px; border-radius:12px; font-size:15px; display:none; box-shadow:0 6px 24px #0008; }
+.row3 small { display:block; font-size:12px; color:var(--dim); font-weight:500; margin-top:2px; }
+#notice { position:fixed; left:14px; right:14px; top:calc(10px + env(safe-area-inset-top)); max-width:532px; margin:0 auto; background:var(--card-hi); border:1px solid var(--line); color:var(--text); padding:10px 14px; border-radius:12px; font-size:15px; display:none; box-shadow:0 6px 24px #0008; }
 </style></head>
 <body>
-<header><div class="brand"><span class="dot"></span>VeloForge</div><span id="state" class="chip">…</span></header>
+<header><div class="brand"><span class="logo"></span>VeloForge</div><span id="state" class="chip">…</span></header>
 <div id="notice"></div>
 <div id="lost">Can't reach VeloForge — is it still running, and is this phone on the same Wi-Fi?</div>
 <p id="title"></p>
 <div class="grid">
-  <div class="tile big" id="t-power"><div class="k">Power (3s)</div><div class="v"><span id="power">—</span><small>W</small></div></div>
-  <div class="tile big" id="t-hr" style="border-left-color:#e6505f"><div class="k">Heart rate</div><div class="v"><span id="hr">—</span><small>bpm</small></div></div>
-  <div class="tile" id="t-target"><div class="k" id="target-k">Target</div><div class="v"><span id="target">—</span><small id="target-u">W</small></div></div>
-  <div class="tile" style="border-left-color:#5aaae6"><div class="k" id="third-k">Cadence</div><div class="v"><span id="third">—</span><small id="third-u">rpm</small></div></div>
-  <div class="tile" id="t-grade"><div class="k">Gradient</div><div class="v"><span id="grade">—</span><small>%</small></div></div>
-  <div class="tile"><div class="k">Distance</div><div class="v"><span id="dist">0.00</span><small id="dist-u">km</small></div></div>
+  <div class="tile big" style="--c:var(--power)"><div class="k"><span class="zone" id="z-power"></span>Power · 3 s</div><div class="v"><span id="power">—</span><small>W</small></div></div>
+  <div class="tile big" style="--c:var(--heart)"><div class="k"><span class="zone" id="z-hr"></span>Heart rate</div><div class="v"><span id="hr">—</span><small>bpm</small></div></div>
+  <div class="tile" id="t-target"><div class="k"><span class="zone" id="z-target"></span><span id="target-k">Target</span></div><div class="v"><span id="target">—</span><small id="target-u">W</small></div></div>
+  <div class="tile" style="--c:var(--cadence)"><div class="k" id="third-k">Cadence</div><div class="v"><span id="third">—</span><small id="third-u">rpm</small></div></div>
+  <div class="tile" style="--c:var(--climb)"><div class="k"><span class="zone" id="z-grade"></span>Gradient</div><div class="v"><span id="grade">—</span><small>%</small></div></div>
+  <div class="tile" style="--c:var(--distance)"><div class="k">Distance</div><div class="v"><span id="dist">0.00</span><small id="dist-u">km</small></div></div>
 </div>
 <div class="interval" id="interval">
   <div class="sub" id="i-label"></div>
@@ -341,7 +346,7 @@ button:disabled { opacity:.35; }
 <div class="segment" id="segment"><div class="a" id="seg-a"></div><div class="b" id="seg-b"></div></div>
 <div id="companion"></div>
 <div class="controls">
-  <button id="toggle" onclick="act('toggle')">Start</button>
+  <button id="toggle" onclick="act('toggle')"><span id="toggle-t">Start</span></button>
   <div class="adjust">
     <button onclick="act('down')" aria-label="Easier">−</button>
     <div class="mid"><div class="k" id="adj-k">Intensity</div><div class="v" id="adj-v">100%</div></div>
@@ -370,21 +375,22 @@ async function act(a) {
   setTimeout(poll, 500);
 }
 const esc = (t) => String(t).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+function zone(id, c) { const z = $(id); z.style.display = c ? 'block' : 'none'; if (c) z.style.background = c; }
 function render(s) {
   const chip = $('state');
   chip.textContent = s.state === 'running' ? 'Riding · ' + s.time : s.state === 'paused' ? 'Paused · ' + s.time : 'Ready';
   chip.className = 'chip' + (s.state === 'running' ? ' run' : s.state === 'paused' ? ' pause' : '');
   $('title').textContent = s.title || '';
   $('power').textContent = fmt(s.power);
-  $('t-power').style.borderLeftColor = s.power_color || '#2a2d38';
+  zone('z-power', s.power_color);
   $('hr').textContent = fmt(s.hr);
-  if (s.hr_color) $('t-hr').style.borderLeftColor = s.hr_color;
+  zone('z-hr', s.hr_color);
   if (s.target !== null && s.target !== undefined) {
     $('target-k').textContent = 'Target'; $('target').textContent = fmt(s.target); $('target-u').textContent = 'W';
-    $('t-target').style.borderLeftColor = s.target_color || '#2a2d38';
+    zone('z-target', s.target_color); $('t-target').style.setProperty('--c', 'var(--power)');
   } else {
     $('target-k').textContent = 'Speed'; $('target').textContent = fmt(s.speed, 1); $('target-u').textContent = s.speed_unit || 'km/h';
-    $('t-target').style.borderLeftColor = '#2a2d38';
+    zone('z-target', null); $('t-target').style.setProperty('--c', 'var(--speed)');
   }
   const cadenceTarget = s.cadence_target !== null && s.cadence_target !== undefined;
   if (cadenceTarget || (s.cadence !== null && s.cadence !== undefined)) {
@@ -394,7 +400,7 @@ function render(s) {
     $('third-k').textContent = 'Cadence'; $('third').textContent = '—'; $('third-u').textContent = 'rpm';
   }
   $('grade').textContent = (s.grade >= 0 ? '+' : '') + fmt(s.grade, 1);
-  $('t-grade').style.borderLeftColor = s.grade_color || '#2a2d38';
+  zone('z-grade', s.grade_color);
   $('dist').textContent = fmt(s.distance, 2);
   $('dist-u').textContent = s.distance_unit || 'km';
   const iv = s.interval;
@@ -402,7 +408,7 @@ function render(s) {
   if (iv) {
     $('i-label').textContent = iv.label; $('i-now').textContent = iv.now;
     $('i-next').textContent = iv.next || ''; $('i-bar').style.width = Math.round((iv.progress || 0) * 100) + '%';
-    $('i-bar').style.background = iv.color || '#de702c';
+    $('i-bar').style.background = iv.color || '#f07028';
   }
   $('companion').innerHTML = s.companion ? esc(s.companion) + (s.draft ? ' · <b>drafting −' + s.draft + '%</b>' : '') : '';
   const seg = s.segment || [];
@@ -411,7 +417,7 @@ function render(s) {
   $('notice').style.display = s.notice ? 'block' : 'none';
   $('notice').textContent = s.notice || '';
   const t = $('toggle');
-  t.textContent = s.state === 'running' ? 'Pause' : s.state === 'paused' ? 'Resume' : 'Start';
+  $('toggle-t').textContent = s.state === 'running' ? 'Pause' : s.state === 'paused' ? 'Resume' : 'Start';
   t.className = s.state === 'running' ? 'pause' : '';
   t.disabled = s.state === 'ready' && !s.can_start;
   $('gears').style.display = s.gear ? 'grid' : 'none';
