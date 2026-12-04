@@ -31,6 +31,7 @@ A free, local indoor-cycling app for Linux, Windows and macOS: smart trainer con
 | ![Side view on a 13% climb](docs/ride-side.png)<br>Side view on a 13% climb | ![The dashboard in imperial units](docs/dashboard.png)<br>The dashboard, in imperial units |
 | ![The workout builder](docs/builder.png)<br>The workout builder | ![Ride details](docs/ride-details.png)<br>Ride details: a 20-minute FTP test |
 | ![Progress](docs/progress.png)<br>Your totals, fitness and weekly hours | ![Calendar](docs/calendar.png)<br>A training plan in the calendar |
+| ![Home](docs/home.png)<br>Home: today's ride on a postcard of your route, and your week | ![History](docs/history.png)<br>History: your rides month by month |
 
 ## Install
 
