@@ -824,9 +824,10 @@ pub fn ride_chart(
     painter.circle_filled(Pos2::new(px, yp(avg[i])), 4.0, Color32::WHITE);
     let red = Color32::from_rgb(230, 70, 90);
     let mut card = vec![(crate::workout::fmt_dur(i as f32), Color32::from_gray(210))];
+    card.push((format!("Power {:.0} W", s.power), Color32::WHITE));
     card.push((
-        format!("Power {:.0} W  (that second {:.0} W)", avg[i], s.power),
-        Color32::WHITE,
+        format!("30 s average {:.0} W", avg[i]),
+        Color32::from_gray(170),
     ));
     if let Some(h) = s.hr.filter(|h| *h > 0.0) {
         painter.circle_filled(Pos2::new(px, yh(h)), 4.0, red);
