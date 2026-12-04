@@ -301,11 +301,12 @@ impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, depth_buffer: bool) -> App {
         theme::apply(&cc.egui_ctx);
         install_fallback_font(&cc.egui_ctx);
+        // Drawn at 128 pixels so it stays sharp in the top bar at any scale.
         let logo = cc.egui_ctx.load_texture(
             "logo",
             egui::ColorImage::from_rgba_unmultiplied(
-                [64, 64],
-                include_bytes!("../packaging/icons/veloforge-64.rgba"),
+                [128, 128],
+                include_bytes!("../packaging/icons/veloforge-128.rgba"),
             ),
             egui::TextureOptions::LINEAR,
         );
@@ -1376,7 +1377,7 @@ impl App {
             ui.add_space(4.0);
             ui.add(egui::Image::new(egui::load::SizedTexture::new(
                 self.logo.id(),
-                Vec2::splat(24.0),
+                Vec2::splat(28.0),
             )));
             ui.add_space(4.0);
             if !compact {
