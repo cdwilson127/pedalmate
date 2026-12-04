@@ -796,17 +796,17 @@ fn one_line(
 
 /// One of the week's tiles: a label with a dot of its colour, a big
 /// figure, a line under it and perhaps a bar of how much is done.
-struct Tile {
-    label: &'static str,
-    value: String,
-    sub: String,
-    bar: Option<f32>,
-    accent: Color32,
-    value_colour: Color32,
+pub(super) struct Tile {
+    pub(super) label: &'static str,
+    pub(super) value: String,
+    pub(super) sub: String,
+    pub(super) bar: Option<f32>,
+    pub(super) accent: Color32,
+    pub(super) value_colour: Color32,
 }
 
 impl Tile {
-    fn paint(&self, p: &egui::Painter, r: Rect) {
+    pub(super) fn paint(&self, p: &egui::Painter, r: Rect) {
         p.rect_filled(r, CornerRadius::same(14), CARD);
         let inner = r.shrink2(Vec2::new(16.0, 14.0));
         p.circle_filled(

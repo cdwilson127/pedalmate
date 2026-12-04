@@ -1,6 +1,19 @@
-//! The Progress tab: fitness, power curves, records and segment results.
+//! The Progress tab, in three views: an overview (totals, fitness, riding
+//! week by week and month by month), power (the power curve and FTP over
+//! time) and records (your best time on each climb and lap); and a ride's
+//! segment results.
 
+use super::home_screen::Tile;
 use super::*;
+
+/// The Progress tab's views.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(super) enum ProgressView {
+    #[default]
+    Overview,
+    Power,
+    Records,
+}
 
 impl App {
     /// Fill in power curves for rides saved before they were recorded,
@@ -34,143 +47,218 @@ impl App {
     }
 
     pub(super) fn progress_tab(&mut self, ui: &mut egui::Ui) {
-        use crate::progress;
         self.backfill_curves(&ui.ctx().clone());
+        // Clear of the scroll bar floating over the right edge.
+        ui.set_max_width(ui.available_width() - 14.0);
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new("Progress")
+                    .font(theme::semibold(22.0))
+                    .color(theme::TEXT),
+            );
+            ui.add_space(16.0);
+            let mut view = self.progress_view;
+            if segmented(
+                ui,
+                &mut view,
+                &[
+                    (
+                        ProgressView::Overview,
+                        "Overview",
+                        "Your totals, fitness and riding week by week",
+                    ),
+                    (
+                        ProgressView::Power,
+                        "Power",
+                        "Your best power for each duration, and your FTP over time",
+                    ),
+                    (
+                        ProgressView::Records,
+                        "Records",
+                        "Your best time on each climb and lap",
+                    ),
+                ],
+            ) {
+                self.progress_view = view;
+            }
+        });
+        ui.add_space(12.0);
+        match self.progress_view {
+            ProgressView::Overview => self.progress_overview(ui),
+            ProgressView::Power => self.progress_power(ui),
+            ProgressView::Records => self.personal_records(ui),
+        }
+    }
+
+    /// Totals, fitness, and riding week by week and month by month.
+    fn progress_overview(&mut self, ui: &mut egui::Ui) {
+        use crate::progress;
+        let today = Local::now().date_naive();
+        let history = &self.store.history;
+        let units = self.store.settings.units;
+
+        // Totals, and form today.
+        let monday = today - Duration::days(today.weekday().num_days_from_monday() as i64);
+        let year_start = NaiveDate::from_ymd_opt(today.year(), 1, 1).unwrap();
+        let fit = progress::fitness(history, today, 120);
+        let (ctl, atl, tsb) = fit.today();
+        let total = |label: &'static str, accent: Color32, t: progress::Totals| Tile {
+            label,
+            value: fmt_hours(t.secs),
+            sub: format!(
+                "{} · {} · {:.0} TSS",
+                match t.rides {
+                    1 => "1 ride".to_string(),
+                    n => format!("{n} rides"),
+                },
+                units.fmt_distance(t.km * 1000.0, 0),
+                t.tss
+            ),
+            bar: None,
+            accent,
+            value_colour: theme::TEXT,
+        };
+        let (word, form_colour) = match tsb {
+            t if t > 10.0 => ("Fresh", theme::GOOD),
+            t if t > -10.0 => ("Balanced", Color32::from_rgb(96, 166, 245)),
+            t if t > -25.0 => ("Training hard", theme::WARN),
+            _ => ("Very tired", theme::BAD),
+        };
+        let tiles = [
+            total(
+                "This week",
+                ACCENT,
+                progress::totals_between(history, monday, today),
+            ),
+            total(
+                "Last 4 weeks",
+                Color32::from_rgb(168, 118, 246),
+                progress::totals_between(history, today - Duration::days(27), today),
+            ),
+            total(
+                "This year",
+                Color32::from_rgb(64, 190, 206),
+                progress::totals_between(history, year_start, today),
+            ),
+            Tile {
+                label: "Form today",
+                value: word.to_string(),
+                sub: format!("fitness {ctl:.0} · fatigue {atl:.0} · form {tsb:+.0}"),
+                bar: None,
+                accent: form_colour,
+                value_colour: form_colour,
+            },
+        ];
+        tile_row(ui, &tiles);
+        ui.add_space(14.0);
+
+        // Fitness, fatigue and form.
+        panel(
+            ui,
+            "Fitness, fatigue and form",
+            "Fitness: your training load over about the last six weeks. Fatigue: over the last \
+             week. Form is fitness minus fatigue: above zero you are fresh, well below it tired.",
+            "last 4 months",
+            |ui| {
+                let (r, _) =
+                    ui.allocate_exact_size(Vec2::new(ui.available_width(), 180.0), Sense::hover());
+                let series = if history.is_empty() {
+                    vec![]
+                } else {
+                    vec![
+                        ("Fitness", Color32::from_rgb(80, 160, 240), fit.ctl.clone()),
+                        ("Fatigue", Color32::from_rgb(230, 110, 140), fit.atl.clone()),
+                        ("Form", Color32::from_rgb(240, 200, 80), fit.tsb.clone()),
+                    ]
+                };
+                charts::lines(
+                    ui.painter(),
+                    r,
+                    &series,
+                    theme::WELL,
+                    Color32::from_gray(160),
+                );
+            },
+        );
+
+        // Week by week, and month by month.
+        let weekly = |ui: &mut egui::Ui| {
+            panel(ui, "Weekly riding", "", "last 16 weeks", |ui| {
+                let items: Vec<(String, f32, String)> = progress::weekly(history, today, 16)
+                    .iter()
+                    .map(|(start, t)| {
+                        (
+                            start.format("%d %b").to_string(),
+                            t.secs / 3600.0,
+                            if t.secs > 0.0 {
+                                format!("{:.1} h", t.secs / 3600.0)
+                            } else {
+                                String::new()
+                            },
+                        )
+                    })
+                    .collect();
+                let (r, _) =
+                    ui.allocate_exact_size(Vec2::new(ui.available_width(), 200.0), Sense::hover());
+                charts::bars(ui.painter(), r, &items, ACCENT, theme::WELL);
+            });
+        };
+        let monthly = |ui: &mut egui::Ui| {
+            panel(ui, "Monthly totals", "", "", |ui| {
+                let first = history
+                    .iter()
+                    .map(|h| h.start.date_naive())
+                    .min()
+                    .unwrap_or(today);
+                let months: Vec<_> = progress::monthly(history, today, 12)
+                    .into_iter()
+                    .filter(|(m, _)| *m >= plan::first_of_month(first))
+                    .collect();
+                if months.is_empty() {
+                    ui.label(RichText::new("No rides yet.").color(theme::TEXT_DIM));
+                    return;
+                }
+                egui::Grid::new("months")
+                    .striped(true)
+                    .num_columns(5)
+                    .spacing([26.0, 7.0])
+                    // Spread across the card.
+                    .min_col_width((ui.available_width() - 4.0 * 26.0) / 5.0)
+                    .show(ui, |ui| {
+                        for h in ["Month", "Rides", "Time", "Distance", "TSS"] {
+                            ui.label(RichText::new(h).color(theme::TEXT_FAINT));
+                        }
+                        ui.end_row();
+                        for (m, t) in months {
+                            ui.label(m.format("%B %Y").to_string());
+                            ui.label(t.rides.to_string());
+                            ui.label(RichText::new(fmt_hours(t.secs)).strong());
+                            ui.label(units.fmt_distance(t.km * 1000.0, 0));
+                            ui.label(format!("{:.0}", t.tss));
+                            ui.end_row();
+                        }
+                    });
+            });
+        };
+        // Side by side only where the weeks' dates have room.
+        if ui.available_width() > 1500.0 {
+            ui.columns(2, |cols| {
+                weekly(&mut cols[0]);
+                monthly(&mut cols[1]);
+            });
+        } else {
+            weekly(ui);
+            monthly(ui);
+        }
+    }
+
+    /// The power curve, its key durations, and FTP over time.
+    fn progress_power(&mut self, ui: &mut egui::Ui) {
+        use crate::progress;
         let today = Local::now().date_naive();
         let ftp = self.store.settings.ftp;
         let history = &self.store.history;
-        ui.heading("Progress");
-        ui.add_space(4.0);
-
-        // Totals.
-        let monday = today - Duration::days(today.weekday().num_days_from_monday() as i64);
-        let year_start = NaiveDate::from_ymd_opt(today.year(), 1, 1).unwrap();
-        let periods = [
-            (
-                "This week",
-                progress::totals_between(history, monday, today),
-            ),
-            (
-                "Last 4 weeks",
-                progress::totals_between(history, today - Duration::days(27), today),
-            ),
-            (
-                "This year",
-                progress::totals_between(history, year_start, today),
-            ),
-        ];
-        let fit = progress::fitness(history, today, 120);
-        let (ctl, atl, tsb) = fit.today();
-        ui.horizontal_wrapped(|ui| {
-            for (label, t) in periods {
-                egui::Frame::new()
-                    .fill(CARD)
-                    .corner_radius(8)
-                    .inner_margin(12)
-                    .show(ui, |ui| {
-                        ui.vertical(|ui| {
-                            ui.set_width(250.0);
-                            ui.label(RichText::new(label).small().weak());
-                            ui.label(
-                                RichText::new(format!(
-                                    "{} · {}",
-                                    fmt_hours(t.secs),
-                                    if t.rides == 1 {
-                                        "1 ride".into()
-                                    } else {
-                                        format!("{} rides", t.rides)
-                                    }
-                                ))
-                                .size(18.0)
-                                .strong(),
-                            );
-                            ui.label(
-                                RichText::new(format!(
-                                    "{} · {:.0} TSS · {:.0} kJ",
-                                    self.store.settings.units.fmt_distance(t.km * 1000.0, 0),
-                                    t.tss,
-                                    t.kj
-                                ))
-                                .weak(),
-                            );
-                        });
-                    });
-            }
-            egui::Frame::new()
-                .fill(CARD)
-                .corner_radius(8)
-                .inner_margin(12)
-                .show(ui, |ui| {
-                    ui.vertical(|ui| {
-                        ui.set_width(250.0);
-                        ui.label(RichText::new("Today").small().weak());
-                        let (word, col) = match tsb {
-                            t if t > 10.0 => ("Fresh", Color32::from_rgb(110, 210, 130)),
-                            t if t > -10.0 => ("Balanced", Color32::from_gray(220)),
-                            t if t > -25.0 => ("Training hard", Color32::from_rgb(240, 200, 80)),
-                            _ => ("Very tired", Color32::from_rgb(240, 120, 90)),
-                        };
-                        ui.label(RichText::new(word).size(18.0).strong().color(col));
-                        ui.label(
-                            RichText::new(format!(
-                                "Fitness {ctl:.0} · Fatigue {atl:.0} · Form {tsb:+.0}"
-                            ))
-                            .weak(),
-                        );
-                    });
-                });
-        });
-        ui.add_space(10.0);
-
-        // Fitness trend.
-        ui.label(RichText::new("Fitness, fatigue and form (last 4 months)").strong());
-        let (r, _) = ui.allocate_exact_size(
-            Vec2::new(ui.available_width() - 14.0, 170.0),
-            Sense::hover(),
-        );
-        let series = if history.is_empty() {
-            vec![]
-        } else {
-            vec![
-                ("Fitness", Color32::from_rgb(80, 160, 240), fit.ctl.clone()),
-                ("Fatigue", Color32::from_rgb(230, 110, 140), fit.atl.clone()),
-                ("Form", Color32::from_rgb(240, 200, 80), fit.tsb.clone()),
-            ]
-        };
-        charts::lines(ui.painter(), r, &series, CARD, Color32::from_gray(160));
-        ui.label(
-            RichText::new("Fitness: your training load over the last ~6 weeks · Fatigue: the last week · Form = fitness − fatigue (positive means fresh, very negative means tired)")
-                .small()
-                .weak(),
-        );
-        ui.add_space(10.0);
-
-        // Weekly hours.
-        ui.label(RichText::new("Weekly riding (last 16 weeks)").strong());
-        let weeks = progress::weekly(history, today, 16);
-        let items: Vec<(String, f32, String)> = weeks
-            .iter()
-            .map(|(start, t)| {
-                (
-                    start.format("%d %b").to_string(),
-                    t.secs / 3600.0,
-                    if t.secs > 0.0 {
-                        format!("{:.1} h", t.secs / 3600.0)
-                    } else {
-                        String::new()
-                    },
-                )
-            })
-            .collect();
-        let (r, _) = ui.allocate_exact_size(
-            Vec2::new(ui.available_width() - 14.0, 160.0),
-            Sense::hover(),
-        );
-        charts::bars(ui.painter(), r, &items, ACCENT, CARD);
-        ui.add_space(10.0);
-
-        // Power curve.
-        ui.label(RichText::new("Power curve: your best power for each duration").strong());
         let all = progress::merge_curves(history.iter().map(|h| h.best.as_slice()));
         let six_weeks = today - Duration::days(42);
         let recent = progress::merge_curves(
@@ -179,98 +267,68 @@ impl App {
                 .filter(|h| h.start.date_naive() >= six_weeks)
                 .map(|h| h.best.as_slice()),
         );
-        let (r, _) = ui.allocate_exact_size(
-            Vec2::new(ui.available_width() - 14.0, 230.0),
-            Sense::hover(),
-        );
-        charts::power_curve(
-            ui.painter(),
-            r,
-            &[
-                ("All time", ACCENT, all.clone()),
-                ("Last 6 weeks", Color32::WHITE, recent.clone()),
-            ],
-            ftp,
-            CARD,
+        // The key durations: your best ever, and in the last six weeks.
+        let best = |curve: &[(u32, f32)], s: u32| curve.iter().find(|p| p.0 == s).map(|p| p.1);
+        let tiles: Vec<Tile> = [
+            (5, "5 seconds"),
+            (60, "1 minute"),
+            (300, "5 minutes"),
+            (1200, "20 minutes"),
+            (3600, "1 hour"),
+        ]
+        .into_iter()
+        .map(|(s, label)| Tile {
+            label,
+            value: best(&all, s).map_or("—".into(), |w| format!("{w:.0} W")),
+            sub: match best(&recent, s) {
+                Some(w) => format!("{w:.0} W in the last 6 weeks"),
+                None => "none in the last 6 weeks".to_string(),
+            },
+            bar: None,
+            accent: ACCENT,
+            value_colour: theme::TEXT,
+        })
+        .collect();
+        panel(
+            ui,
+            "Power curve",
+            "Your best power for each duration, from all your rides (orange) and from the \
+             last six weeks (white).",
+            "",
+            |ui| {
+                let (r, _) =
+                    ui.allocate_exact_size(Vec2::new(ui.available_width(), 260.0), Sense::hover());
+                charts::power_curve(
+                    ui.painter(),
+                    r,
+                    &[
+                        ("All time", ACCENT, all.clone()),
+                        ("Last 6 weeks", Color32::WHITE, recent.clone()),
+                    ],
+                    ftp,
+                    theme::WELL,
+                );
+            },
         );
         if !all.is_empty() {
-            egui::Grid::new("curve-table")
-                .num_columns(6)
-                .spacing([22.0, 4.0])
-                .show(ui, |ui| {
-                    ui.label("");
-                    let keys = [
-                        (5, "5 s"),
-                        (60, "1 min"),
-                        (300, "5 min"),
-                        (1200, "20 min"),
-                        (3600, "60 min"),
-                    ];
-                    for (_, l) in keys {
-                        ui.label(RichText::new(l).weak());
-                    }
-                    ui.end_row();
-                    for (name, curve) in [("All time", &all), ("Last 6 weeks", &recent)] {
-                        ui.label(name);
-                        for (s, _) in keys {
-                            let v = curve
-                                .iter()
-                                .find(|p| p.0 == s)
-                                .map(|p| format!("{:.0} W", p.1))
-                                .unwrap_or("—".into());
-                            ui.label(RichText::new(v).strong());
-                        }
-                        ui.end_row();
-                    }
-                });
+            tile_row(ui, &tiles);
+            ui.add_space(14.0);
         }
-        ui.add_space(10.0);
-
-        // FTP history.
-        ui.label(RichText::new("FTP history").strong());
         let entries = self.store.ftp_history.clone();
-        if entries.len() < 2 {
-            ui.label(RichText::new("Your FTP over time appears here once it changes, for example after a ramp test.").weak());
-        }
-        let (r, _) = ui.allocate_exact_size(
-            Vec2::new(ui.available_width() - 14.0, 140.0),
-            Sense::hover(),
-        );
-        charts::ftp_history(ui.painter(), r, &entries, today, CARD);
-        ui.add_space(10.0);
-
-        // Monthly totals.
-        ui.label(RichText::new("Monthly totals").strong());
-        egui::Grid::new("months")
-            .striped(true)
-            .num_columns(6)
-            .spacing([24.0, 5.0])
-            .show(ui, |ui| {
-                for h in ["Month", "Rides", "Time", "Distance", "TSS", "Work"] {
-                    ui.label(RichText::new(h).weak());
-                }
-                ui.end_row();
-                let first = self
-                    .store
-                    .history
-                    .iter()
-                    .map(|h| h.start.date_naive())
-                    .min()
-                    .unwrap_or(today);
-                for (m, t) in progress::monthly(&self.store.history, today, 12)
-                    .into_iter()
-                    .filter(|(m, _)| *m >= plan::first_of_month(first))
-                {
-                    ui.label(m.format("%B %Y").to_string());
-                    ui.label(t.rides.to_string());
-                    ui.label(fmt_hours(t.secs));
-                    ui.label(self.store.settings.units.fmt_distance(t.km * 1000.0, 0));
-                    ui.label(format!("{:.0}", t.tss));
-                    ui.label(format!("{:.0} kJ", t.kj));
-                    ui.end_row();
-                }
-            });
-        self.personal_records(ui);
+        panel(ui, "FTP history", "", "", |ui| {
+            if entries.len() < 2 {
+                ui.label(
+                    RichText::new(
+                        "Your FTP over time shows here once it changes, for example after a \
+                         ramp test.",
+                    )
+                    .color(theme::TEXT_DIM),
+                );
+            }
+            let (r, _) =
+                ui.allocate_exact_size(Vec2::new(ui.available_width(), 160.0), Sense::hover());
+            charts::ftp_history(ui.painter(), r, &entries, today, theme::WELL);
+        });
     }
 
     /// The segments timed on ride `s`, each with how it ranks.
@@ -320,56 +378,134 @@ impl App {
             });
     }
 
-    /// Your best time on every segment you have ridden, route by route.
+    /// Your best time on every segment you have ridden, route by route,
+    /// a card for each.
     fn personal_records(&self, ui: &mut egui::Ui) {
         use crate::segment::fmt_time;
-        if self.store.efforts.is_empty() {
+        let units = self.store.settings.units;
+        let routes: Vec<&route::Route> = self
+            .routes
+            .iter()
+            .filter(|r| self.store.efforts.iter().any(|e| e.route_id == r.id))
+            .collect();
+        if routes.is_empty() {
+            ui.label(
+                RichText::new(
+                    "Ride a free ride to set your first times: each climb and each lap of a \
+                     route is timed.",
+                )
+                .color(theme::TEXT_DIM),
+            );
             return;
         }
-        ui.add_space(16.0);
-        ui.heading("Personal records");
-        ui.label(
-            RichText::new("Your best time on each climb and lap, from every ride on the route.")
-                .weak(),
-        );
-        ui.add_space(6.0);
-        for route in &self.routes {
+        let card = |ui: &mut egui::Ui, route: &route::Route| {
             let efforts: Vec<&crate::segment::Effort> = self
                 .store
                 .efforts
                 .iter()
                 .filter(|e| e.route_id == route.id)
                 .collect();
-            if efforts.is_empty() {
-                continue;
-            }
-            ui.label(RichText::new(self.store.settings.units.route_name(&route.name)).strong());
-            egui::Grid::new(("records", route.id.as_str()))
-                .striped(true)
-                .num_columns(6)
-                .spacing([24.0, 5.0])
-                .show(ui, |ui| {
-                    for h in ["Segment", "", "Best", "Power", "When", "Times ridden"] {
-                        ui.label(RichText::new(h).weak());
-                    }
-                    ui.end_row();
-                    for seg in crate::segment::for_route(route) {
-                        let Some(best) =
-                            crate::segment::best(&self.store.efforts, &route.id, &seg.key)
-                        else {
-                            continue;
-                        };
-                        let count = efforts.iter().filter(|e| e.key == seg.key).count();
-                        ui.label(&seg.name);
-                        ui.label(RichText::new(seg.describe(self.store.settings.units)).weak());
-                        ui.label(RichText::new(fmt_time(best.secs)).strong());
-                        ui.label(format!("{:.0} W", best.avg_power));
-                        ui.label(best.date.format("%d %b %Y").to_string());
-                        ui.label(count.to_string());
+            let name = units.route_name(&route.name);
+            let (title, detail) = name.split_once(" · ").unwrap_or((&name, ""));
+            panel(ui, title, "", detail, |ui| {
+                egui::Grid::new(("records", route.id.as_str()))
+                    .striped(true)
+                    .num_columns(5)
+                    .spacing([22.0, 7.0])
+                    .min_col_width((ui.available_width() - 4.0 * 22.0) / 6.0)
+                    .show(ui, |ui| {
+                        for h in ["", "Best", "Power", "When", "Ridden"] {
+                            ui.label(RichText::new(h).color(theme::TEXT_FAINT));
+                        }
                         ui.end_row();
-                    }
-                });
-            ui.add_space(8.0);
+                        for seg in crate::segment::for_route(route) {
+                            let Some(best) =
+                                crate::segment::best(&self.store.efforts, &route.id, &seg.key)
+                            else {
+                                continue;
+                            };
+                            let count = efforts.iter().filter(|e| e.key == seg.key).count();
+                            ui.horizontal(|ui| {
+                                ui.label(&seg.name);
+                                ui.label(
+                                    RichText::new(seg.describe(units)).color(theme::TEXT_FAINT),
+                                );
+                            });
+                            ui.label(
+                                RichText::new(fmt_time(best.secs))
+                                    .strong()
+                                    .color(theme::TEXT),
+                            );
+                            ui.label(format!("{:.0} W", best.avg_power));
+                            ui.label(best.date.format("%-d %b %Y").to_string());
+                            ui.label(match count {
+                                1 => "once".to_string(),
+                                n => format!("{n} times"),
+                            });
+                            ui.end_row();
+                        }
+                    });
+            });
+        };
+        if ui.available_width() > 1100.0 {
+            ui.columns(2, |cols| {
+                for (i, route) in routes.iter().enumerate() {
+                    card(&mut cols[i % 2], route);
+                }
+            });
+        } else {
+            for route in routes {
+                card(ui, route);
+            }
         }
     }
+}
+
+/// Tiles side by side, as many to a row as fit.
+fn tile_row(ui: &mut egui::Ui, tiles: &[Tile]) {
+    let gap = 12.0;
+    let per_row = ((ui.available_width() + gap) / (220.0 + gap))
+        .floor()
+        .clamp(1.0, tiles.len() as f32) as usize;
+    let w = (ui.available_width() - gap * (per_row - 1) as f32) / per_row as f32;
+    for row in tiles.chunks(per_row) {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            for t in row {
+                let (r, _) = ui.allocate_exact_size(Vec2::new(w, 96.0), Sense::hover());
+                t.paint(ui.painter(), r);
+            }
+        });
+        ui.add_space(gap - ui.spacing().item_spacing.y);
+    }
+}
+
+/// A card: its title (with a "?" for `tip` and a faint note on the right,
+/// if given) over what `add` puts in it.
+fn panel(ui: &mut egui::Ui, title: &str, tip: &str, note: &str, add: impl FnOnce(&mut egui::Ui)) {
+    egui::Frame::new()
+        .fill(CARD)
+        .corner_radius(14)
+        .inner_margin(egui::Margin::symmetric(18, 14))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new(title)
+                        .font(theme::semibold(16.0))
+                        .color(theme::TEXT),
+                );
+                if !tip.is_empty() {
+                    help_tip(ui, tip);
+                }
+                if !note.is_empty() {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(RichText::new(note).color(theme::TEXT_FAINT));
+                    });
+                }
+            });
+            ui.add_space(8.0);
+            add(ui);
+        });
+    ui.add_space(14.0);
 }

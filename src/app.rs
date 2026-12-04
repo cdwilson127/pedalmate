@@ -277,6 +277,8 @@ pub struct App {
     settings_page: settings_ui::SettingsPage,
     /// The angle Settings' preview of your rider is seen from.
     preview_yaw: f32,
+    /// Which view of the Progress tab is open.
+    progress_view: progress_screen::ProgressView,
     /// Since when you have been pedalling with the ride ready to start
     /// (for starting it by itself).
     pedalling_since: Option<Instant>,
@@ -403,6 +405,7 @@ impl App {
             remote_pushed: Instant::now(),
             settings_page: Default::default(),
             preview_yaw: 0.7,
+            progress_view: Default::default(),
             pedalling_since: None,
             connection: Default::default(),
             update: None,

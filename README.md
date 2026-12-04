@@ -19,7 +19,7 @@ A free, local indoor-cycling app for Linux, Windows and macOS: smart trainer con
 - **Phone remote**: your phone shows the live numbers, the interval, the climb and drafting, and starts, pauses, skips steps, changes the intensity, the gear, the view or the camera, over your home Wi-Fi.
 - **intervals.icu**: the rides you plan there appear in your calendar, and finished rides upload by themselves.
 - **Strava**: finished rides upload by themselves, as indoor rides (connect once in **Settings → Connections → Strava**, through your own free Strava API application; VeloForge shows you how).
-- **Progress**: fitness, fatigue and form, weekly hours, your power curve, FTP history and monthly totals.
+- **Progress**, in three views: an **overview** (your totals, fitness, fatigue and form, weekly hours and monthly totals), **power** (your power curve, your best for each key duration, and FTP history) and **records** (your best time on each climb and lap, route by route).
 - **Heart rate, power and cadence sensors**, with heart rate zones from your max or your threshold heart rate (the 20-minute FTP test measures it), and noise detection that ignores a strap reading nonsense.
 - **Audio cues**: a 3-2-1 countdown before interval changes, a chime at the end, and a warning if the trainer disconnects.
 - **Your rides**: every ride is saved as a `.fit` and a `.tcx` file for Strava, Garmin Connect, intervals.icu, TrainingPeaks or GoldenCheetah, with a lap for each workout interval so every effort shows up on its own. History shows charts, time in zones and best efforts. A ride survives crashes and power cuts and is recovered on the next start.
@@ -30,7 +30,7 @@ A free, local indoor-cycling app for Linux, Windows and macOS: smart trainer con
 | ![The Island Coast at sunset](docs/ride-coast.png)<br>The Island Coast at sunset | ![Racing a ghost on Lakeside Flats](docs/ride-lake.png)<br>Racing your ghost on a cloudy day |
 | ![Side view on a 13% climb](docs/ride-side.png)<br>Side view on a 13% climb | ![The dashboard in imperial units](docs/dashboard.png)<br>The dashboard, in imperial units |
 | ![The workout builder](docs/builder.png)<br>The workout builder | ![Ride details](docs/ride-details.png)<br>Ride details: a 20-minute FTP test |
-| ![Progress](docs/progress.png)<br>Fitness, weekly hours and power curve | ![Calendar](docs/calendar.png)<br>A training plan in the calendar |
+| ![Progress](docs/progress.png)<br>Your totals, fitness and weekly hours | ![Calendar](docs/calendar.png)<br>A training plan in the calendar |
 
 ## Install
 
