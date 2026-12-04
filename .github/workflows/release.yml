@@ -49,12 +49,16 @@ env:
 jobs:
   windows:
     runs-on: ubuntu-24.04
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
         with:
           ref: ${{ env.TAG }}
 
       - name: Install Rust and the Windows cross-compiler
+        # Downloads can hang on GitHub's side: fail fast instead of waiting
+        # out the 6-hour default (then re-run the workflow).
+        timeout-minutes: 20
         run: |
           sudo apt-get update
           sudo apt-get install -y gcc-mingw-w64-x86-64
@@ -84,10 +88,12 @@ jobs:
 
   linux:
     runs-on: ubuntu-24.04
+    timeout-minutes: 60
     # Built on Ubuntu 22.04 (glibc 2.35), so it also runs on older systems.
     container: ubuntu:22.04
     steps:
       - name: Install build tools
+        timeout-minutes: 20
         run: |
           apt-get update
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
@@ -98,6 +104,7 @@ jobs:
           ref: ${{ env.TAG }}
 
       - name: Install Rust (the version in rust-toolchain.toml) and cargo-deb
+        timeout-minutes: 20
         run: |
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
             | sh -s -- -y --profile minimal --default-toolchain none
@@ -122,12 +129,14 @@ jobs:
 
   macos:
     runs-on: macos-15
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
         with:
           ref: ${{ env.TAG }}
 
       - name: Install Rust and both Mac targets
+        timeout-minutes: 20
         run: |
           rustup toolchain install
           rustup target add aarch64-apple-darwin x86_64-apple-darwin
