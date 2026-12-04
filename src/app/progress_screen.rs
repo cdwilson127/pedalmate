@@ -15,6 +15,22 @@ pub(super) enum ProgressView {
     Records,
 }
 
+impl ProgressView {
+    const ALL: [ProgressView; 3] = [
+        ProgressView::Overview,
+        ProgressView::Power,
+        ProgressView::Records,
+    ];
+
+    fn title(self) -> &'static str {
+        match self {
+            ProgressView::Overview => "Overview",
+            ProgressView::Power => "Power",
+            ProgressView::Records => "Records",
+        }
+    }
+}
+
 impl App {
     /// Fill in power curves for rides saved before they were recorded,
     /// a couple per frame so the screen stays responsive.
@@ -48,47 +64,53 @@ impl App {
 
     pub(super) fn progress_tab(&mut self, ui: &mut egui::Ui) {
         self.backfill_curves(&ui.ctx().clone());
-        // Clear of the scroll bar floating over the right edge.
-        ui.set_max_width(ui.available_width() - 14.0);
-        ui.add_space(4.0);
-        ui.horizontal(|ui| {
-            ui.label(
-                RichText::new("Progress")
-                    .font(theme::semibold(22.0))
-                    .color(theme::TEXT),
-            );
-            ui.add_space(16.0);
-            let mut view = self.progress_view;
-            if segmented(
-                ui,
-                &mut view,
-                &[
-                    (
-                        ProgressView::Overview,
-                        "Overview",
-                        "Your totals, fitness and riding week by week",
-                    ),
-                    (
-                        ProgressView::Power,
-                        "Power",
-                        "Your best power for each duration, and your FTP over time",
-                    ),
-                    (
-                        ProgressView::Records,
-                        "Records",
-                        "Your best time on each climb and lap",
-                    ),
-                ],
-            ) {
-                self.progress_view = view;
-            }
-        });
-        ui.add_space(12.0);
-        match self.progress_view {
-            ProgressView::Overview => self.progress_overview(ui),
-            ProgressView::Power => self.progress_power(ui),
-            ProgressView::Records => self.personal_records(ui),
-        }
+        // The views down the side, as Settings has its pages.
+        egui::Panel::left("progress-nav")
+            .resizable(false)
+            .exact_size(190.0)
+            .frame(egui::Frame::new().inner_margin(egui::Margin {
+                left: 0,
+                right: 14,
+                top: 6,
+                bottom: 0,
+            }))
+            .show(ui, |ui| {
+                ui.with_layout(egui::Layout::top_down_justified(egui::Align::LEFT), |ui| {
+                    ui.spacing_mut().button_padding = Vec2::new(12.0, 8.0);
+                    for view in ProgressView::ALL {
+                        if ui
+                            .selectable_label(
+                                self.progress_view == view,
+                                RichText::new(view.title()).size(15.0),
+                            )
+                            .clicked()
+                        {
+                            self.progress_view = view;
+                        }
+                    }
+                });
+            });
+        let view = self.progress_view;
+        egui::ScrollArea::vertical()
+            .id_salt(("progress-view", view as u8))
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                // Clear of the scroll bar floating over the right edge.
+                ui.set_max_width(ui.available_width() - 14.0);
+                ui.add_space(4.0);
+                ui.label(
+                    RichText::new(view.title())
+                        .size(22.0)
+                        .strong()
+                        .color(Color32::from_gray(235)),
+                );
+                ui.add_space(10.0);
+                match view {
+                    ProgressView::Overview => self.progress_overview(ui),
+                    ProgressView::Power => self.progress_power(ui),
+                    ProgressView::Records => self.personal_records(ui),
+                }
+            });
     }
 
     /// Totals, fitness, and riding week by week and month by month.
@@ -296,7 +318,7 @@ impl App {
              last six weeks (white).",
             "",
             |ui| {
-                let (r, _) =
+                let (r, resp) =
                     ui.allocate_exact_size(Vec2::new(ui.available_width(), 260.0), Sense::hover());
                 charts::power_curve(
                     ui.painter(),
@@ -307,6 +329,7 @@ impl App {
                     ],
                     ftp,
                     theme::WELL,
+                    resp.hover_pos(),
                 );
             },
         );
@@ -314,21 +337,69 @@ impl App {
             tile_row(ui, &tiles);
             ui.add_space(14.0);
         }
-        let entries = self.store.ftp_history.clone();
-        panel(ui, "FTP history", "", "", |ui| {
-            if entries.len() < 2 {
-                ui.label(
-                    RichText::new(
-                        "Your FTP over time shows here once it changes, for example after a \
-                         ramp test.",
-                    )
-                    .color(theme::TEXT_DIM),
-                );
+        let mut entries = self.store.ftp_history.clone();
+        let mut remove = None;
+        let mut edited = false;
+        panel(
+            ui,
+            "FTP history",
+            "Each change to your FTP, from a test or in Settings › Profile. Correct one that \
+             was wrong, or remove it; removing the latest sets your FTP back to the one \
+             before.",
+            "",
+            |ui| {
+                if entries.len() < 2 {
+                    ui.label(
+                        RichText::new(
+                            "Your FTP over time shows here once it changes, for example after \
+                             a ramp test.",
+                        )
+                        .color(theme::TEXT_DIM),
+                    );
+                }
+                let (r, _) =
+                    ui.allocate_exact_size(Vec2::new(ui.available_width(), 160.0), Sense::hover());
+                charts::ftp_history(ui.painter(), r, &entries, today, theme::WELL);
+                ui.add_space(10.0);
+                // The entries, newest first, each to correct or remove.
+                let n = entries.len();
+                egui::Grid::new("ftp-entries")
+                    .striped(true)
+                    .num_columns(3)
+                    .spacing([26.0, 6.0])
+                    .show(ui, |ui| {
+                        for (i, e) in entries.iter_mut().enumerate().rev() {
+                            ui.label(e.date.format("%-d %B %Y").to_string());
+                            edited |= ui
+                                .add(
+                                    egui::DragValue::new(&mut e.ftp)
+                                        .range(50.0..=600.0)
+                                        .speed(1.0)
+                                        .fixed_decimals(0)
+                                        .suffix(" W"),
+                                )
+                                .changed();
+                            // The only one stays: it is your FTP.
+                            if n > 1 && ui.small_button("Remove").clicked() {
+                                remove = Some(i);
+                            }
+                            ui.end_row();
+                        }
+                    });
+            },
+        );
+        if let Some(i) = remove {
+            entries.remove(i);
+            edited = true;
+        }
+        if edited {
+            // The latest entry is your FTP now.
+            if let Some(last) = entries.last() {
+                self.store.settings.ftp = last.ftp.round();
             }
-            let (r, _) =
-                ui.allocate_exact_size(Vec2::new(ui.available_width(), 160.0), Sense::hover());
-            charts::ftp_history(ui.painter(), r, &entries, today, theme::WELL);
-        });
+            self.store.ftp_history = entries;
+            self.mark_dirty();
+        }
     }
 
     /// The segments timed on ride `s`, each with how it ranks.

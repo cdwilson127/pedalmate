@@ -1324,12 +1324,7 @@ impl App {
             Tab::Workouts => self.workouts_tab(ui),
             Tab::Plan => self.plan_tab(ui),
             Tab::History => self.history_tab(ui),
-            Tab::Progress => {
-                egui::ScrollArea::vertical()
-                    .id_salt("progress-scroll")
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| self.progress_tab(ui));
-            }
+            Tab::Progress => self.progress_tab(ui),
             Tab::Devices => self.devices_tab(ui),
             Tab::Settings => self.settings_tab(ui),
         });

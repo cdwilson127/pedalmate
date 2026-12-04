@@ -847,6 +847,7 @@ pub fn power_curve(
     curves: &[PowerCurveSeries],
     ftp: f32,
     bg: Color32,
+    hover: Option<Pos2>,
 ) {
     painter.rect_filled(rect, 6.0, bg);
     let inner = rect.shrink2(eframe::egui::vec2(46.0, 26.0));
@@ -942,6 +943,73 @@ pub fn power_curve(
             *col,
         );
         lx = r.right() + 16.0;
+    }
+    // Under the pointer: the nearest duration, each curve's best there.
+    let Some(at) = hover.filter(|p| inner.expand(12.0).contains(*p)) else {
+        return;
+    };
+    let Some(secs) = crate::progress::CURVE_SECS
+        .iter()
+        .copied()
+        .filter(|s| curves.iter().any(|c| c.2.iter().any(|p| p.0 == *s)))
+        .min_by(|a, b| (x(*a) - at.x).abs().total_cmp(&(x(*b) - at.x).abs()))
+    else {
+        return;
+    };
+    let px = x(secs);
+    painter.line_segment(
+        [Pos2::new(px, inner.top()), Pos2::new(px, inner.bottom())],
+        Stroke::new(1.0, Color32::from_white_alpha(90)),
+    );
+    let mut lines = vec![(duration_label(secs), Color32::from_gray(200))];
+    for (name, col, points) in curves {
+        if let Some(&(_, w)) = points.iter().find(|p| p.0 == secs) {
+            painter.circle_filled(Pos2::new(px, y(w)), 5.0, *col);
+            let share = if ftp > 0.0 {
+                format!(" · {:.0}% FTP", w / ftp * 100.0)
+            } else {
+                String::new()
+            };
+            lines.push((format!("{name}: {w:.0} W{share}"), *col));
+        }
+    }
+    let font = FontId::proportional(12.5);
+    let galleys: Vec<_> = lines
+        .into_iter()
+        .map(|(t, c)| painter.layout_no_wrap(t, font.clone(), c))
+        .collect();
+    let w = galleys.iter().map(|g| g.size().x).fold(0.0, f32::max) + 20.0;
+    let h = galleys.iter().map(|g| g.size().y + 3.0).sum::<f32>() + 14.0;
+    // Beside the line, on whichever side has room.
+    let left = if px + 12.0 + w < rect.right() {
+        px + 12.0
+    } else {
+        px - 12.0 - w
+    };
+    let card = Rect::from_min_size(Pos2::new(left, inner.top() + 4.0), eframe::egui::vec2(w, h));
+    painter.rect_filled(card, 8.0, Color32::from_rgba_unmultiplied(20, 22, 28, 235));
+    painter.rect_stroke(
+        card,
+        8.0,
+        Stroke::new(1.0, Color32::from_white_alpha(30)),
+        eframe::egui::StrokeKind::Inside,
+    );
+    let mut ty = card.top() + 7.0;
+    for g in galleys {
+        let gh = g.size().y;
+        painter.galley(Pos2::new(card.left() + 10.0, ty), g, Color32::WHITE);
+        ty += gh + 3.0;
+    }
+}
+
+/// "5 seconds", "1 minute", "20 minutes", "1 hour" and so on.
+fn duration_label(secs: u32) -> String {
+    match secs {
+        s if s < 60 => format!("{s} seconds"),
+        60 => "1 minute".to_string(),
+        s if s < 3600 => format!("{} minutes", s / 60),
+        3600 => "1 hour".to_string(),
+        s => format!("{} hours", s / 3600),
     }
 }
 
