@@ -144,6 +144,8 @@ enum Modal {
     ConfirmDelete(usize),
     /// A custom workout: its id and name.
     ConfirmDeleteWorkout(String, String),
+    /// Removing every planned workout from today on (how many).
+    ConfirmClearPlan(usize),
 }
 
 #[derive(Debug, Clone, PartialEq)]

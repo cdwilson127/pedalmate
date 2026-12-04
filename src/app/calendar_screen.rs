@@ -7,120 +7,148 @@ impl App {
         let lib = self.library();
         let by_id = |id: &str| lib.iter().find(|w| w.id == id);
         egui::Panel::left("plan-gen")
-            .default_size(290.0)
+            .exact_size(312.0)
             .resizable(false)
+            .frame(egui::Frame::new().inner_margin(egui::Margin {
+                left: 0,
+                right: 14,
+                top: 4,
+                bottom: 0,
+            }))
             .show(ui, |ui| {
-                ui.heading("Generate a plan");
-                ui.add_space(4.0);
-                egui::ComboBox::from_label("Goal")
-                    .width(180.0)
-                    .truncate()
-                    .selected_text(self.plan_cfg.goal.label())
-                    .show_ui(ui, |ui| {
-                        for g in Goal::ALL {
-                            ui.selectable_value(&mut self.plan_cfg.goal, g, g.label());
-                        }
-                    });
-                ui.label(RichText::new(self.plan_cfg.goal.description()).weak());
-                ui.add_space(6.0);
-                ui.label("Start date");
-                date_picker(ui, &mut self.plan_cfg.start);
-                ui.horizontal(|ui| {
-                    ui.add(egui::Slider::new(&mut self.plan_cfg.weeks, 2..=16).show_value(false));
-                    fixed_value(ui, 70.0, format!("{} weeks", self.plan_cfg.weeks));
-                });
-                ui.add_space(6.0);
-                ui.label("Riding days");
-                ui.horizontal_wrapped(|ui| {
-                    for (d, on) in self.plan_cfg.days.iter_mut().enumerate() {
-                        ui.toggle_value(on, plan::weekday_label(d));
-                    }
-                });
-                egui::ComboBox::from_label("Long ride day")
-                    .width(110.0)
-                    .truncate()
-                    .selected_text(plan::weekday_label(self.plan_cfg.long_day))
-                    .show_ui(ui, |ui| {
-                        for d in 0..7 {
-                            ui.selectable_value(
-                                &mut self.plan_cfg.long_day,
-                                d,
-                                plan::weekday_label(d),
+                egui::ScrollArea::vertical()
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        // Clear of the panel's edge and the scroll bar.
+                        ui.set_max_width(ui.available_width() - 12.0);
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new("Make a plan")
+                                    .font(theme::semibold(18.0))
+                                    .color(theme::TEXT),
                             );
+                            help_tip(
+                                ui,
+                                "VeloForge puts a plan for your goal in the calendar: \
+                                 workouts on the days you ride, building week by week, \
+                                 with an easier week now and then.",
+                            );
+                        });
+                        ui.add_space(8.0);
+                        side_card(ui, "Goal", |ui| {
+                            ui.horizontal(|ui| {
+                                egui::ComboBox::from_id_salt("plan-goal")
+                                    .width(200.0)
+                                    .truncate()
+                                    .selected_text(self.plan_cfg.goal.label())
+                                    .show_ui(ui, |ui| {
+                                        for g in Goal::ALL {
+                                            ui.selectable_value(
+                                                &mut self.plan_cfg.goal,
+                                                g,
+                                                g.label(),
+                                            );
+                                        }
+                                    });
+                                help_tip(ui, self.plan_cfg.goal.description());
+                            });
+                        });
+                        side_card(ui, "When", |ui| {
+                            date_picker(ui, &mut self.plan_cfg.start);
+                            ui.horizontal(|ui| {
+                                ui.add(
+                                    egui::Slider::new(&mut self.plan_cfg.weeks, 2..=16)
+                                        .show_value(false),
+                                );
+                                fixed_value(ui, 70.0, format!("{} weeks", self.plan_cfg.weeks));
+                            });
+                        });
+                        side_card(ui, "Days you ride", |ui| {
+                            ui.horizontal_wrapped(|ui| {
+                                for (d, on) in self.plan_cfg.days.iter_mut().enumerate() {
+                                    ui.toggle_value(on, plan::weekday_label(d));
+                                }
+                            });
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new("Long ride on").color(theme::TEXT_DIM));
+                                egui::ComboBox::from_id_salt("plan-long")
+                                    .width(90.0)
+                                    .truncate()
+                                    .selected_text(plan::weekday_label(self.plan_cfg.long_day))
+                                    .show_ui(ui, |ui| {
+                                        for d in 0..7 {
+                                            ui.selectable_value(
+                                                &mut self.plan_cfg.long_day,
+                                                d,
+                                                plan::weekday_label(d),
+                                            );
+                                        }
+                                    });
+                            });
+                        });
+                        ui.checkbox(&mut self.replace_plan, "Replace what is planned")
+                            .on_hover_text(
+                                "Workouts planned (and not done) from the start date are \
+                                 removed first",
+                            );
+                        ui.add_space(8.0);
+                        let preview = plan::generate(&self.plan_cfg);
+                        let hours: f32 = preview
+                            .iter()
+                            .filter_map(|p| by_id(&p.workout_id))
+                            .map(|w| w.duration())
+                            .sum::<f32>()
+                            / 3600.0;
+                        let weeks = self.plan_cfg.weeks.max(1) as f32;
+                        ui.label(
+                            RichText::new(format!(
+                                "{} workouts · about {:.1} h a week",
+                                preview.len(),
+                                hours / weeks
+                            ))
+                            .color(theme::TEXT_DIM),
+                        );
+                        ui.add_space(4.0);
+                        if ui
+                            .add_enabled(
+                                !preview.is_empty(),
+                                egui::Button::new(
+                                    RichText::new("Put it in the calendar")
+                                        .font(theme::semibold(14.0))
+                                        .color(Color32::WHITE),
+                                )
+                                .fill(ACCENT)
+                                .min_size(Vec2::new(ui.available_width(), 36.0)),
+                            )
+                            .clicked()
+                        {
+                            if self.replace_plan {
+                                let start = self.plan_cfg.start;
+                                self.store.plan.retain(|p| p.done || p.date < start);
+                            }
+                            let n = preview.len();
+                            self.store.plan.extend(preview);
+                            self.store.plan.sort_by_key(|p| p.date);
+                            self.month = plan::first_of_month(self.plan_cfg.start);
+                            self.mark_dirty();
+                            self.notify(format!("Added {n} workouts to your calendar"));
+                        }
+                        if self.icu_creds.is_set() {
+                            ui.add_space(14.0);
+                            side_card(ui, "intervals.icu", |ui| {
+                                ui.horizontal(|ui| {
+                                    if self.icu_busy {
+                                        ui.spinner();
+                                    } else if ui.button("Sync now").clicked() {
+                                        self.icu_sync();
+                                    }
+                                });
+                                if let Some(n) = &self.icu_note {
+                                    ui.label(RichText::new(n).small().color(theme::TEXT_DIM));
+                                }
+                            });
                         }
                     });
-                ui.checkbox(
-                    &mut self.replace_plan,
-                    "Replace planned (not done) workouts from start date",
-                );
-                ui.add_space(6.0);
-                let preview = plan::generate(&self.plan_cfg);
-                let hours: f32 = preview
-                    .iter()
-                    .filter_map(|p| by_id(&p.workout_id))
-                    .map(|w| w.duration())
-                    .sum::<f32>()
-                    / 3600.0;
-                let weeks = self.plan_cfg.weeks.max(1) as f32;
-                ui.label(format!(
-                    "{} workouts · ~{:.1} h/week",
-                    preview.len(),
-                    hours / weeks
-                ));
-                if ui
-                    .add_enabled(
-                        !preview.is_empty(),
-                        egui::Button::new(RichText::new("Generate plan").color(Color32::WHITE))
-                            .fill(Color32::from_rgb(44, 112, 196)),
-                    )
-                    .clicked()
-                {
-                    if self.replace_plan {
-                        let start = self.plan_cfg.start;
-                        self.store.plan.retain(|p| p.done || p.date < start);
-                    }
-                    let n = preview.len();
-                    self.store.plan.extend(preview);
-                    self.store.plan.sort_by_key(|p| p.date);
-                    self.month = plan::first_of_month(self.plan_cfg.start);
-                    self.mark_dirty();
-                    self.notify(format!("Added {n} workouts to your calendar"));
-                }
-                ui.add_space(10.0);
-                ui.separator();
-                let today = Local::now().date_naive();
-                if self.icu_creds.is_set() {
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new("intervals.icu").strong());
-                        if self.icu_busy {
-                            ui.spinner();
-                        } else if ui.small_button("Sync now").clicked() {
-                            self.icu_sync();
-                        }
-                    });
-                    if let Some(n) = &self.icu_note {
-                        ui.label(RichText::new(n).small().weak());
-                    }
-                    ui.add_space(6.0);
-                }
-                ui.label(RichText::new("Up next").strong());
-                for p in self
-                    .store
-                    .plan
-                    .iter()
-                    .filter(|p| p.date >= today && !p.done)
-                    .take(6)
-                {
-                    let name = by_id(&p.workout_id)
-                        .map(|w| w.name.as_str())
-                        .unwrap_or("(missing)");
-                    ui.label(format!("{}  {}", p.date.format("%a %d %b"), name));
-                }
-                ui.add_space(6.0);
-                if ui.button("Clear all future planned workouts").clicked() {
-                    self.store.plan.retain(|p| p.done || p.date < today);
-                    self.mark_dirty();
-                }
             });
 
         egui::CentralPanel::default_margins().show(ui, |ui| {
@@ -148,6 +176,30 @@ impl App {
                     self.month = plan::first_of_month(Local::now().date_naive());
                     self.sel_day = Local::now().date_naive();
                 }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.add_space(4.0);
+                    ui.menu_button(RichText::new("⋯").size(16.0), |ui| {
+                        let today = Local::now().date_naive();
+                        let n = self
+                            .store
+                            .plan
+                            .iter()
+                            .filter(|p| !p.done && p.date >= today)
+                            .count();
+                        if ui
+                            .add_enabled(
+                                n > 0,
+                                egui::Button::new(
+                                    RichText::new("Clear the plan from today…").color(theme::BAD),
+                                ),
+                            )
+                            .clicked()
+                        {
+                            self.modal = Some(Modal::ConfirmClearPlan(n));
+                            ui.close();
+                        }
+                    });
+                });
             });
             let today = Local::now().date_naive();
             let detail_h = 190.0;
@@ -166,10 +218,17 @@ impl App {
                     Pos2::new(grid.left() + cw * (d as f32 + 0.5), grid.top() + 10.0),
                     Align2::CENTER_CENTER,
                     plan::weekday_label(d),
-                    FontId::proportional(13.0),
-                    Color32::from_gray(170),
+                    theme::medium(12.5),
+                    theme::TEXT_FAINT,
                 );
             }
+            painter.text(
+                Pos2::new(grid.right() + 37.0, grid.top() + 10.0),
+                Align2::CENTER_CENTER,
+                "Week",
+                theme::medium(12.5),
+                theme::TEXT_FAINT,
+            );
             let start = plan::month_grid_start(self.month);
             let mut clicked_day = None;
             for row in 0..6 {
@@ -314,13 +373,30 @@ impl App {
                     ),
                     Vec2::new(62.0, ch - 4.0),
                 );
-                painter.text(
-                    wr.center(),
-                    Align2::CENTER_CENTER,
-                    format!("{week_tss:.0}\nTSS"),
-                    FontId::proportional(12.0),
-                    Color32::from_gray(160),
-                );
+                if week_tss > 0.0 {
+                    painter.text(
+                        wr.center() - Vec2::new(0.0, 7.0),
+                        Align2::CENTER_CENTER,
+                        format!("{week_tss:.0}"),
+                        theme::semibold(14.0),
+                        theme::TEXT_DIM,
+                    );
+                    painter.text(
+                        wr.center() + Vec2::new(0.0, 9.0),
+                        Align2::CENTER_CENTER,
+                        "TSS",
+                        theme::regular(11.0),
+                        theme::TEXT_FAINT,
+                    );
+                } else {
+                    painter.text(
+                        wr.center(),
+                        Align2::CENTER_CENTER,
+                        "—",
+                        theme::regular(13.0),
+                        theme::TEXT_FAINT,
+                    );
+                }
             }
             if let Some(d) = clicked_day {
                 self.sel_day = d;
@@ -330,113 +406,157 @@ impl App {
                 Sense::hover(),
             );
 
-            // Day detail.
-            ui.separator();
-            ui.horizontal(|ui| {
-                fixed_value(
-                    ui,
-                    240.0,
-                    RichText::new(self.sel_day.format("%A %d %B").to_string()).heading(),
-                );
-                ui.separator();
-                egui::ComboBox::from_id_salt("add-wk")
-                    .width(220.0)
-                    .truncate()
-                    .selected_text(
-                        by_id(&self.add_workout)
-                            .map(|w| w.name.clone())
-                            .unwrap_or_default(),
-                    )
-                    .show_ui(ui, |ui| {
-                        for w in &lib {
-                            ui.selectable_value(&mut self.add_workout, w.id.clone(), &w.name);
-                        }
-                    });
-                if ui.button("Add to this day").clicked() {
-                    self.store.plan.push(PlannedWorkout {
-                        date: self.sel_day,
-                        workout_id: self.add_workout.clone(),
-                        done: false,
-                        skipped: false,
-                    });
-                    self.mark_dirty();
-                }
-            });
+            // The day chosen, in a card of its own.
+            ui.add_space(6.0);
             let mut action: Option<(usize, &str)> = None;
-            egui::ScrollArea::vertical()
-                .id_salt("day-detail")
+            egui::Frame::new()
+                .fill(CARD)
+                .corner_radius(14)
+                .inner_margin(egui::Margin::symmetric(18, 12))
                 .show(ui, |ui| {
-                    for (i, p) in self
-                        .store
-                        .plan
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, p)| p.date == self.sel_day)
-                    {
-                        let w = by_id(&p.workout_id);
-                        ui.horizontal(|ui| {
-                            let (name, info) = match w {
-                                Some(w) => (
-                                    w.name.clone(),
-                                    format!("{} · {:.0} TSS", fmt_dur(w.duration()), w.load().1),
-                                ),
-                                None => (format!("{} (missing)", p.workout_id), String::new()),
-                            };
-                            // The workout in a space of its own, so the
-                            // buttons stay put from one day to the next.
-                            fixed_left(ui, 330.0, |ui| {
-                                ui.label(RichText::new(name).strong());
-                                ui.label(info);
-                                if p.done {
-                                    ui.label(
-                                        RichText::new("Done")
-                                            .strong()
-                                            .color(Color32::from_rgb(110, 210, 130)),
-                                    );
-                                }
-                            });
-                            if w.is_some() && icon_button(ui, Icon::Play, "Ride", None).clicked() {
-                                action = Some((i, "ride"));
+                    ui.set_width(ui.available_width());
+                    ui.set_min_height(ui.available_height() - 24.0);
+                    ui.horizontal(|ui| {
+                        fixed_value(
+                            ui,
+                            240.0,
+                            RichText::new(self.sel_day.format("%A %-d %B").to_string())
+                                .font(theme::semibold(17.0))
+                                .color(theme::TEXT),
+                        );
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui.button("Add to this day").clicked() {
+                                self.store.plan.push(PlannedWorkout {
+                                    date: self.sel_day,
+                                    workout_id: self.add_workout.clone(),
+                                    done: false,
+                                    skipped: false,
+                                });
+                                self.mark_dirty();
                             }
-                            if ui
-                                .add_sized(
-                                    [112.0, ui.spacing().interact_size.y],
-                                    egui::Button::new(if p.done {
-                                        "Mark not done"
-                                    } else {
-                                        "Mark done"
-                                    }),
+                            egui::ComboBox::from_id_salt("add-wk")
+                                .width(220.0)
+                                .truncate()
+                                .selected_text(
+                                    by_id(&self.add_workout)
+                                        .map(|w| w.name.clone())
+                                        .unwrap_or_default(),
                                 )
-                                .clicked()
+                                .show_ui(ui, |ui| {
+                                    for w in &lib {
+                                        ui.selectable_value(
+                                            &mut self.add_workout,
+                                            w.id.clone(),
+                                            &w.name,
+                                        );
+                                    }
+                                });
+                        });
+                    });
+                    ui.add_space(6.0);
+                    egui::ScrollArea::vertical()
+                        .id_salt("day-detail")
+                        .show(ui, |ui| {
+                            let nothing = !self.store.plan.iter().any(|p| p.date == self.sel_day)
+                                && !self
+                                    .store
+                                    .history
+                                    .iter()
+                                    .any(|h| h.start.date_naive() == self.sel_day);
+                            if nothing {
+                                ui.label(
+                                    RichText::new("Nothing planned.").color(theme::TEXT_FAINT),
+                                );
+                            }
+                            for (i, p) in self
+                                .store
+                                .plan
+                                .iter()
+                                .enumerate()
+                                .filter(|(_, p)| p.date == self.sel_day)
                             {
-                                action = Some((i, "toggle"));
+                                let w = by_id(&p.workout_id);
+                                ui.horizontal(|ui| {
+                                    let (name, info) = match w {
+                                        Some(w) => (
+                                            w.name.clone(),
+                                            format!(
+                                                "{} · {:.0} TSS",
+                                                fmt_dur(w.duration()),
+                                                w.load().1
+                                            ),
+                                        ),
+                                        None => {
+                                            (format!("{} (missing)", p.workout_id), String::new())
+                                        }
+                                    };
+                                    // The workout in a space of its own, so the
+                                    // buttons stay put from one day to the next.
+                                    fixed_left(ui, 330.0, |ui| {
+                                        ui.label(RichText::new(name).strong());
+                                        ui.label(info);
+                                        if p.done {
+                                            ui.label(
+                                                RichText::new("Done")
+                                                    .strong()
+                                                    .color(Color32::from_rgb(110, 210, 130)),
+                                            );
+                                        }
+                                    });
+                                    if w.is_some()
+                                        && icon_button(ui, Icon::Play, "Ride", None).clicked()
+                                    {
+                                        action = Some((i, "ride"));
+                                    }
+                                    if ui
+                                        .add_sized(
+                                            [112.0, ui.spacing().interact_size.y],
+                                            egui::Button::new(if p.done {
+                                                "Mark not done"
+                                            } else {
+                                                "Mark done"
+                                            }),
+                                        )
+                                        .clicked()
+                                    {
+                                        action = Some((i, "toggle"));
+                                    }
+                                    if icon_button(ui, Icon::Left, "", None)
+                                        .on_hover_text("Move it a day earlier")
+                                        .clicked()
+                                    {
+                                        action = Some((i, "earlier"));
+                                    }
+                                    if icon_button(ui, Icon::Right, "", None)
+                                        .on_hover_text("Move it a day later")
+                                        .clicked()
+                                    {
+                                        action = Some((i, "later"));
+                                    }
+                                    if ui.button("Remove").clicked() {
+                                        action = Some((i, "remove"));
+                                    }
+                                });
                             }
-                            if icon_button(ui, Icon::Left, "Day earlier", None).clicked() {
-                                action = Some((i, "earlier"));
-                            }
-                            if icon_button(ui, Icon::Right, "Day later", None).clicked() {
-                                action = Some((i, "later"));
-                            }
-                            if ui.button("Remove").clicked() {
-                                action = Some((i, "remove"));
+                            for h in self
+                                .store
+                                .history
+                                .iter()
+                                .filter(|h| h.start.date_naive() == self.sel_day)
+                            {
+                                ui.label(
+                                    RichText::new(format!(
+                                        "Ridden: {} · {} · {} · {:.0} W avg · {:.0} TSS",
+                                        h.name,
+                                        fmt_dur(h.secs),
+                                        self.store.settings.units.fmt_distance(h.distance_m, 1),
+                                        h.avg_power,
+                                        h.tss
+                                    ))
+                                    .color(theme::TEXT_DIM),
+                                );
                             }
                         });
-                    }
-                    for h in self
-                        .store
-                        .history
-                        .iter()
-                        .filter(|h| h.start.date_naive() == self.sel_day)
-                    {
-                        ui.label(format!(
-                            "Ridden: {} · {} · {} · {:.0} W avg · {:.0} TSS",
-                            h.name,
-                            fmt_dur(h.secs),
-                            self.store.settings.units.fmt_distance(h.distance_m, 1),
-                            h.avg_power,
-                            h.tss
-                        ));
-                    }
                 });
             if let Some((i, a)) = action {
                 match a {
@@ -463,4 +583,23 @@ impl App {
             }
         });
     }
+}
+
+/// A small card in the plan's side panel: a title over what `add` puts in.
+fn side_card(ui: &mut egui::Ui, title: &str, add: impl FnOnce(&mut egui::Ui)) {
+    egui::Frame::new()
+        .fill(CARD)
+        .corner_radius(12)
+        .inner_margin(egui::Margin::symmetric(14, 12))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(
+                RichText::new(title)
+                    .font(theme::medium(13.0))
+                    .color(theme::TEXT_DIM),
+            );
+            ui.add_space(4.0);
+            add(ui);
+        });
+    ui.add_space(10.0);
 }

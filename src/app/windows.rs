@@ -290,6 +290,33 @@ impl App {
                         });
                     });
             }
+            Some(Modal::ConfirmClearPlan(n)) => {
+                let n = *n;
+                egui::Window::new("Clear the plan?")
+                    .collapsible(false)
+                    .resizable(false)
+                    .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
+                    .show(ctx, |ui| {
+                        ui.label(match n {
+                            1 => "Remove the 1 workout planned from today on?".to_string(),
+                            n => format!("Remove the {n} workouts planned from today on?"),
+                        });
+                        ui.label(
+                            RichText::new("Workouts you have done stay in the calendar.").weak(),
+                        );
+                        ui.horizontal(|ui| {
+                            if ui.button("Clear the plan").clicked() {
+                                let today = Local::now().date_naive();
+                                self.store.plan.retain(|p| p.done || p.date < today);
+                                self.mark_dirty();
+                                close = true;
+                            }
+                            if ui.button("Keep").clicked() {
+                                close = true;
+                            }
+                        });
+                    });
+            }
             Some(Modal::ConfirmDiscard) => {
                 egui::Window::new("Discard ride?")
                     .collapsible(false)
