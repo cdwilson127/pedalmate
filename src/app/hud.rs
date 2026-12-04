@@ -626,8 +626,17 @@ impl App {
             1,
             y,
             "CLIMBED",
-            format!("{:.0}", units.height(self.ride.ascent)),
-            units.height_unit(),
+            // None in a workout's power steps or a heart rate ride.
+            if self.ride.shows_climbing() {
+                format!("{:.0}", units.height(self.ride.ascent))
+            } else {
+                "—".to_string()
+            },
+            if self.ride.shows_climbing() {
+                units.height_unit()
+            } else {
+                ""
+            },
             Color32::WHITE,
         );
         y += 52.0;

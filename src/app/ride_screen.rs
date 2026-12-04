@@ -1387,8 +1387,16 @@ impl App {
                 painter,
                 tiles[2],
                 "CLIMBED",
-                &format!("{:.0}", self.ride.ascent),
-                "m",
+                &if self.ride.shows_climbing() {
+                    format!("{:.0}", self.store.settings.units.height(self.ride.ascent))
+                } else {
+                    "—".to_string()
+                },
+                if self.ride.shows_climbing() {
+                    self.store.settings.units.height_unit()
+                } else {
+                    ""
+                },
                 grey,
             );
         }

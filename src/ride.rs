@@ -125,8 +125,8 @@ pub struct Physics {
     /// Riding close behind your companion saves effort, as outdoors.
     pub drafting: bool,
     /// Ride workouts and heart rate rides (where the trainer holds a power,
-    /// whatever the road does) as if the road were flat: speed, distance and
-    /// climbing ignore the hills.
+    /// whatever the road does) as if the road were flat: speed and distance
+    /// ignore the hills (their climbing never counts; see `update`).
     pub flat_workouts: bool,
 }
 
@@ -396,6 +396,10 @@ pub struct Ride {
     next_sample: f64,
     idle_for: f64,
     last_ele: Option<f64>,
+    /// The altitude recorded with the ride: it follows the road only while
+    /// the trainer does (see `update`), so the climbing worked out from it,
+    /// here or by Strava and intervals.icu, is climbing really ridden.
+    rec_ele: f64,
     last_sent: Option<(Control, f64)>,
     clock: f64,
     /// Virtual shifting: the gear (an index into `gears::GEARS`), or None
@@ -453,6 +457,7 @@ impl Ride {
             next_sample: 0.0,
             idle_for: 0.0,
             last_ele: None,
+            rec_ele: 0.0,
             last_sent: None,
             clock: 0.0,
             gear: None,
@@ -501,6 +506,12 @@ impl Ride {
             return None;
         }
         workout::cadence_at(&self.segs, self.workout_time() as f32)
+    }
+
+    /// Whether the climbing so far is worth showing: on a heart rate ride,
+    /// or a workout that has had no free-ride climbing, there is none.
+    pub fn shows_climbing(&self) -> bool {
+        matches!(self.mode, Mode::Route | Mode::Slope) || self.ascent >= 0.5
     }
 
     pub fn target_watts(&self, ftp: f32) -> Option<f32> {
@@ -644,13 +655,30 @@ impl Ride {
                 } else {
                     level_cranks(self.companion_crank, dt)
                 };
+                // Climbing counts only what the trainer made you climb: the
+                // road on a free ride (and a workout's free-ride steps), the
+                // gradient you chose on a slope ride; not a workout's power
+                // steps or a heart rate ride, where it holds a power whatever
+                // the road does.
                 let ele = route.at(self.route_pos()).ele;
-                if let Some(prev) = self.last_ele {
-                    // Ignore any jump (a route changed mid-ride).
-                    let climb = ele - prev;
-                    if climb > 0.0 && climb < 5.0 && !flat {
-                        self.ascent += climb;
+                let rise = match self.last_ele {
+                    None => {
+                        self.rec_ele = ele;
+                        0.0
                     }
+                    Some(prev) => match self.mode {
+                        Mode::Route => ele - prev,
+                        Mode::Workout if !flat && !matches!(self.target(), Some((_, false))) => {
+                            ele - prev
+                        }
+                        Mode::Slope => self.speed * dt * self.manual_grade as f64 / 100.0,
+                        _ => 0.0,
+                    },
+                };
+                // Ignore any jump (a route changed mid-ride).
+                if rise.abs() < 5.0 {
+                    self.rec_ele += rise;
+                    self.ascent += rise.max(0.0);
                 }
                 self.last_ele = Some(ele);
                 if self.elapsed >= self.next_sample {
@@ -663,7 +691,7 @@ impl Ride {
                         hr: live.hr,
                         speed: self.speed as f32,
                         distance: self.distance,
-                        ele,
+                        ele: self.rec_ele,
                     });
                 }
             }
@@ -1452,11 +1480,57 @@ mod tests {
                 (33.0..38.0).contains(&flat),
                 "{mode:?}: 200 W on the flat: {flat:.1} km/h"
             );
-            assert!(climbed > 10.0 && none == 0.0, "{mode:?}");
+            // The trainer holds a power whatever the road does, so the
+            // climb is not counted, flat or not.
+            assert!(climbed == 0.0 && none == 0.0, "{mode:?}");
         }
-        // A free ride still climbs: the trainer follows the road.
+        // A free ride climbs: the trainer follows the road.
         let (_, climbed) = ride_up(Mode::Route, true);
         assert!(climbed > 10.0);
+    }
+
+    /// The altitude recorded with a ride follows the road only while the
+    /// trainer does, so the climbing worked out from the samples (as Strava
+    /// and intervals.icu do) is the climbing counted.
+    #[test]
+    fn recorded_altitude_rises_only_on_climbs_really_ridden() {
+        let r = &route::builtin()[2]; // Col Loop: a long climb from about 1 km.
+        let live = Live {
+            power: 250.0,
+            cadence: Some(90.0),
+            hr: Some(140.0),
+            speed_kmh: None,
+        };
+        let phys = Physics {
+            trainer_speed: false,
+            ..phys()
+        };
+        let ride_up = |mode: Mode| {
+            let mut ride = Ride::new(mode, None, None);
+            ride.manual_grade = 4.0;
+            ride.start();
+            ride.distance = 2000.0;
+            for _ in 0..1200 {
+                ride.update(0.1, live, r, phys, 250.0, 0.5, false);
+            }
+            let from_samples: f64 = ride
+                .samples
+                .windows(2)
+                .map(|w| (w[1].ele - w[0].ele).max(0.0))
+                .sum();
+            (ride.ascent, from_samples)
+        };
+        let (free, free_samples) = ride_up(Mode::Route);
+        assert!(free > 10.0);
+        assert!(
+            (free - free_samples).abs() < 3.0,
+            "{free} vs {free_samples}"
+        );
+        let (hr, hr_samples) = ride_up(Mode::HeartRate);
+        assert!(hr == 0.0 && hr_samples == 0.0);
+        // A 4 % slope: about 4 m up for each 100 m ridden.
+        let (slope, slope_samples) = ride_up(Mode::Slope);
+        assert!(slope > 5.0 && (slope - slope_samples).abs() < 3.0);
     }
 
     #[test]

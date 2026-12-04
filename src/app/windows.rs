@@ -102,21 +102,25 @@ impl App {
                             .show(ui, |ui| {
                                 ui.heading(&s.name);
                                 egui::Grid::new("sum").num_columns(2).show(ui, |ui| {
+                                    // No climbing (a workout or heart rate
+                                    // ride): left out rather than "0 m".
+                                    let climbing = (s.ascent_m >= 0.5)
+                                        .then(|| self.store.settings.units.fmt_height(s.ascent_m));
                                     for (k, v) in [
                                         ("Time", fmt_dur(s.secs)),
                                         (
                                             "Distance",
                                             self.store.settings.units.fmt_distance(s.distance_m, 2),
                                         ),
-                                        (
-                                            "Climbing",
-                                            self.store.settings.units.fmt_height(s.ascent_m),
-                                        ),
+                                        ("Climbing", climbing.unwrap_or_default()),
                                         ("Average power", format!("{:.0} W", s.avg_power)),
                                         ("Normalized power", format!("{:.0} W", s.np)),
                                         ("Training stress", format!("{:.0} TSS", s.tss)),
                                         ("Work", format!("{:.0} kJ", s.kj)),
                                     ] {
+                                        if v.is_empty() {
+                                            continue;
+                                        }
                                         ui.label(k);
                                         ui.label(RichText::new(v).strong());
                                         ui.end_row();

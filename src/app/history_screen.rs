@@ -231,11 +231,15 @@ impl App {
                                 "Distance",
                                 self.store.settings.units.fmt_distance(s.distance_m, 2),
                             );
-                            stat(
-                                ui,
-                                "Climbing",
-                                self.store.settings.units.fmt_height(s.ascent_m),
-                            );
+                            // No climbing (a workout or heart rate ride):
+                            // left out rather than "0 m".
+                            if s.ascent_m >= 0.5 {
+                                stat(
+                                    ui,
+                                    "Climbing",
+                                    self.store.settings.units.fmt_height(s.ascent_m),
+                                );
+                            }
                             stat(ui, "Avg power", format!("{:.0} W", s.avg_power));
                             stat(ui, "Normalized", format!("{:.0} W", s.np));
                             stat(ui, "Intensity", format!("{ifac:.2}"));

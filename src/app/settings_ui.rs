@@ -563,9 +563,9 @@ impl App {
                 ui,
                 "Workouts",
                 "The trainer holds a power in workouts and heart rate rides, whatever the \
-                 road does. On the flat, the route's hills don't change your speed, distance \
-                 or climbing either, so rides compare. A workout's free-ride steps ride flat \
-                 too.",
+                 road does, so their hills never count as climbing. On the flat, the hills \
+                 don't slow you on screen either, so your speed and distance compare from \
+                 ride to ride. A workout's free-ride steps ride flat too.",
                 |ui| {
                     ui.checkbox(
                         &mut s.flat_workouts,
