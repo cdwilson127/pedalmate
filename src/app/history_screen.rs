@@ -365,7 +365,7 @@ impl App {
                         match &d.activity {
                             Ok(a) => {
                                 inset_card(ui, "", |ui| {
-                                    let (r, _) = ui.allocate_exact_size(
+                                    let (r, resp) = ui.allocate_exact_size(
                                         Vec2::new(ui.available_width(), 230.0),
                                         Sense::hover(),
                                     );
@@ -377,6 +377,7 @@ impl App {
                                         ftp,
                                         targets.as_deref(),
                                         theme::WELL,
+                                        resp.hover_pos(),
                                     );
                                 });
                                 ui.columns(2, |cols| {

@@ -287,12 +287,17 @@ pub fn elevation_profile(
 }
 
 /// Simple multi-series line chart with a shared y range.
+/// `hover`: the pointer, if over the chart; `describe` gives the label's
+/// title (a date, say) and any lines below the series' values for point `i`.
+#[allow(clippy::type_complexity)]
 pub fn lines(
     painter: &Painter,
     rect: Rect,
     series: &[(&str, Color32, Vec<f32>)],
     bg: Color32,
     text: Color32,
+    hover: Option<Pos2>,
+    describe: &dyn Fn(usize) -> (String, Vec<String>),
 ) {
     painter.rect_filled(rect, 4.0, bg);
     let n = series.iter().map(|s| s.2.len()).max().unwrap_or(0);
@@ -344,6 +349,24 @@ pub fn lines(
         );
         lx = r.right() + 14.0;
     }
+    // Under the pointer: that day's values.
+    let Some(at) = hover.filter(|p| rect.contains(*p)) else {
+        return;
+    };
+    let i = (((at.x - inner.left()) / inner.width() * (n - 1) as f32).round() as i64)
+        .clamp(0, n as i64 - 1) as usize;
+    let px = x(i);
+    hover_line(painter, px, inner.top(), inner.bottom());
+    let (title, extra) = describe(i);
+    let mut card = vec![(title, Color32::from_gray(210))];
+    for (name, col, vals) in series {
+        if let Some(&v) = vals.get(i) {
+            painter.circle_filled(Pos2::new(px, y(v)), 4.0, *col);
+            card.push((format!("{name}: {v:.0}"), *col));
+        }
+    }
+    card.extend(extra.into_iter().map(|t| (t, Color32::from_gray(170))));
+    hover_card(painter, rect, px, inner.top(), &card);
 }
 
 pub fn zone_name(frac: f32) -> &'static str {
@@ -594,6 +617,9 @@ pub struct TargetBlock {
 /// Whole-ride chart: elevation (shaded) or, for a workout, its target steps
 /// (coloured by zone), with power (white, 30 s average over a faint raw
 /// trace) and heart rate (red, right axis).
+///
+/// `hover`: the pointer, if over the chart; the label gives that moment's
+/// time, power, heart rate, cadence and target.
 pub fn ride_chart(
     painter: &Painter,
     rect: Rect,
@@ -601,6 +627,7 @@ pub fn ride_chart(
     ftp: f32,
     targets: Option<&[TargetBlock]>,
     bg: Color32,
+    hover: Option<Pos2>,
 ) {
     painter.rect_filled(rect, 6.0, bg);
     let n = samples.len();
@@ -785,15 +812,60 @@ pub fn ride_chart(
         what.into(),
         col,
     );
+    // Under the pointer: that moment of the ride.
+    let Some(at) = hover.filter(|p| rect.contains(*p)) else {
+        return;
+    };
+    let i = (((at.x - inner.left()) / inner.width() * (n - 1) as f32).round() as i64)
+        .clamp(0, n as i64 - 1) as usize;
+    let px = x(i);
+    hover_line(painter, px, inner.top(), inner.bottom());
+    let s = &samples[i];
+    painter.circle_filled(Pos2::new(px, yp(avg[i])), 4.0, Color32::WHITE);
+    let red = Color32::from_rgb(230, 70, 90);
+    let mut card = vec![(crate::workout::fmt_dur(i as f32), Color32::from_gray(210))];
+    card.push((
+        format!("Power {:.0} W  (that second {:.0} W)", avg[i], s.power),
+        Color32::WHITE,
+    ));
+    if let Some(h) = s.hr.filter(|h| *h > 0.0) {
+        painter.circle_filled(Pos2::new(px, yh(h)), 4.0, red);
+        card.push((format!("Heart rate {h:.0} bpm"), red));
+    }
+    if let Some(c) = s.cadence.filter(|c| *c > 0.0) {
+        card.push((format!("Cadence {c:.0} rpm"), Color32::from_gray(190)));
+    }
+    if let Some(b) = targets
+        .unwrap_or_default()
+        .iter()
+        .find(|b| b.start <= i as f32 && (i as f32) < b.end)
+    {
+        let gold = Color32::from_rgb(240, 196, 90);
+        if b.free {
+            card.push(("Target: free ride".to_string(), gold));
+        } else {
+            let f = ((i as f32 - b.start) / (b.end - b.start).max(1e-3)).clamp(0.0, 1.0);
+            let w = b.from + (b.to - b.from) * f;
+            card.push((
+                format!("Target {w:.0} W  ({:.0}% of FTP)", w / ftp.max(1.0) * 100.0),
+                gold,
+            ));
+        }
+    }
+    hover_card(painter, rect, px, inner.top() + 18.0, &card);
 }
 
 /// Vertical bars with a label under each and a value above.
+/// `hover`: the pointer, if over the chart; `describe` gives the label's
+/// lines for bar `i`.
 pub fn bars(
     painter: &Painter,
     rect: Rect,
     items: &[(String, f32, String)],
     color: Color32,
     bg: Color32,
+    hover: Option<Pos2>,
+    describe: &dyn Fn(usize) -> Vec<String>,
 ) {
     painter.rect_filled(rect, 6.0, bg);
     let inner = rect.shrink2(eframe::egui::vec2(12.0, 22.0));
@@ -810,6 +882,9 @@ pub fn bars(
     }
     let slot = inner.width() / items.len() as f32;
     let w = (slot * 0.62).min(46.0);
+    let hovered = hover.filter(|p| rect.contains(*p)).map(|p| {
+        (((p.x - inner.left()) / slot).floor() as i64).clamp(0, items.len() as i64 - 1) as usize
+    });
     for (i, (label, v, top)) in items.iter().enumerate() {
         let cx = inner.left() + slot * (i as f32 + 0.5);
         let h = (v / max) * (inner.height() - 14.0);
@@ -817,8 +892,23 @@ pub fn bars(
             Pos2::new(cx - w / 2.0, inner.bottom() - h),
             Pos2::new(cx + w / 2.0, inner.bottom()),
         );
+        if hovered == Some(i) {
+            painter.rect_filled(
+                Rect::from_center_size(
+                    Pos2::new(cx, inner.center().y + 7.0),
+                    eframe::egui::vec2(slot - 4.0, inner.height() + 22.0),
+                ),
+                4.0,
+                Color32::from_white_alpha(8),
+            );
+        }
         if *v > 0.0 {
-            painter.rect_filled(r, 3.0, color);
+            let c = if hovered == Some(i) {
+                color.linear_multiply(1.25)
+            } else {
+                color
+            };
+            painter.rect_filled(r, 3.0, c);
             painter.text(
                 Pos2::new(cx, r.top() - 3.0),
                 Align2::CENTER_BOTTOM,
@@ -833,6 +923,30 @@ pub fn bars(
             label,
             FontId::proportional(10.5),
             Color32::from_gray(140),
+        );
+    }
+    if let Some(i) = hovered {
+        let cx = inner.left() + slot * (i as f32 + 0.5);
+        let lines: Vec<(String, Color32)> = describe(i)
+            .into_iter()
+            .enumerate()
+            .map(|(k, t)| {
+                (
+                    t,
+                    if k == 0 {
+                        Color32::from_gray(210)
+                    } else {
+                        Color32::WHITE
+                    },
+                )
+            })
+            .collect();
+        hover_card(
+            painter,
+            rect,
+            cx + w / 2.0 - 12.0 + 6.0,
+            inner.top(),
+            &lines,
         );
     }
 }
@@ -973,21 +1087,27 @@ pub fn power_curve(
             lines.push((format!("{name}: {w:.0} W{share}"), *col));
         }
     }
+    hover_card(painter, rect, px, inner.top() + 4.0, &lines);
+}
+
+/// The label a chart shows by the pointer: its lines in a small dark
+/// card beside the vertical line at `x`, on whichever side has room in
+/// `bounds`, its top at `top`.
+pub fn hover_card(painter: &Painter, bounds: Rect, x: f32, top: f32, lines: &[(String, Color32)]) {
     let font = FontId::proportional(12.5);
     let galleys: Vec<_> = lines
-        .into_iter()
-        .map(|(t, c)| painter.layout_no_wrap(t, font.clone(), c))
+        .iter()
+        .map(|(t, c)| painter.layout_no_wrap(t.clone(), font.clone(), *c))
         .collect();
     let w = galleys.iter().map(|g| g.size().x).fold(0.0, f32::max) + 20.0;
     let h = galleys.iter().map(|g| g.size().y + 3.0).sum::<f32>() + 14.0;
-    // Beside the line, on whichever side has room.
-    let left = if px + 12.0 + w < rect.right() {
-        px + 12.0
+    let left = if x + 12.0 + w < bounds.right() {
+        x + 12.0
     } else {
-        px - 12.0 - w
+        (x - 12.0 - w).max(bounds.left())
     };
-    let card = Rect::from_min_size(Pos2::new(left, inner.top() + 4.0), eframe::egui::vec2(w, h));
-    painter.rect_filled(card, 8.0, Color32::from_rgba_unmultiplied(20, 22, 28, 235));
+    let card = Rect::from_min_size(Pos2::new(left, top), eframe::egui::vec2(w, h));
+    painter.rect_filled(card, 8.0, Color32::from_rgba_unmultiplied(20, 22, 28, 238));
     painter.rect_stroke(
         card,
         8.0,
@@ -1002,6 +1122,14 @@ pub fn power_curve(
     }
 }
 
+/// The thin line a chart draws at the pointer, from `top` to `bottom`.
+fn hover_line(painter: &Painter, x: f32, top: f32, bottom: f32) {
+    painter.line_segment(
+        [Pos2::new(x, top), Pos2::new(x, bottom)],
+        Stroke::new(1.0, Color32::from_white_alpha(90)),
+    );
+}
+
 /// "5 seconds", "1 minute", "20 minutes", "1 hour" and so on.
 fn duration_label(secs: u32) -> String {
     match secs {
@@ -1014,19 +1142,23 @@ fn duration_label(secs: u32) -> String {
 }
 
 /// Step line of FTP over time.
+/// `hover`: the pointer, if over the chart (the label gives that day's FTP).
 pub fn ftp_history(
     painter: &Painter,
     rect: Rect,
     entries: &[crate::progress::FtpEntry],
     today: chrono::NaiveDate,
     bg: Color32,
+    hover: Option<Pos2>,
 ) {
     painter.rect_filled(rect, 6.0, bg);
     if entries.is_empty() {
         return;
     }
     let inner = rect.shrink2(eframe::egui::vec2(46.0, 24.0));
-    let first = entries[0].date.min(today - chrono::Duration::days(30));
+    // From a little before the first entry (a fortnight at least shown).
+    let from = entries[0].date.min(today - chrono::Duration::days(14));
+    let first = from - chrono::Duration::days(((today - from).num_days() / 30).max(2));
     let span = (today - first).num_days().max(1) as f32;
     let x =
         |d: chrono::NaiveDate| inner.left() + (d - first).num_days() as f32 / span * inner.width();
@@ -1046,9 +1178,10 @@ pub fn ftp_history(
     for e in entries {
         let p = Pos2::new(x(e.date), y(e.ftp));
         painter.circle_filled(p, 3.5, col);
+        // Beside the point, clear of the step line through it.
         painter.text(
-            p - eframe::egui::vec2(0.0, 6.0),
-            Align2::CENTER_BOTTOM,
+            p + eframe::egui::vec2(6.0, -5.0),
+            Align2::LEFT_BOTTOM,
             format!("{:.0}", e.ftp),
             FontId::proportional(11.0),
             Color32::from_gray(210),
@@ -1068,6 +1201,28 @@ pub fn ftp_history(
         FontId::proportional(11.0),
         Color32::from_gray(140),
     );
+    // Under the pointer: the FTP that day, and the change made on it.
+    if let Some(at) = hover.filter(|p| rect.contains(*p)) {
+        let t = ((at.x - inner.left()) / inner.width()).clamp(0.0, 1.0);
+        let day = first + chrono::Duration::days((t * span).round() as i64);
+        let k = entries.iter().rposition(|e| e.date <= day);
+        let px = x(day);
+        hover_line(painter, px, inner.top(), inner.bottom());
+        let mut lines = vec![(day.format("%-d %B %Y").to_string(), Color32::from_gray(210))];
+        match k {
+            Some(k) => {
+                let f = entries[k].ftp;
+                painter.circle_filled(Pos2::new(px, y(f)), 4.0, col);
+                if entries[k].date == day && k > 0 {
+                    lines.push((format!("FTP {:.0} → {f:.0} W", entries[k - 1].ftp), col));
+                } else {
+                    lines.push((format!("FTP {f:.0} W"), col));
+                }
+            }
+            None => lines.push(("No FTP set yet".to_string(), Color32::from_gray(160))),
+        }
+        hover_card(painter, rect, px, inner.top(), &lines);
+    }
 }
 
 /// Colour for a cadence target: green within 5 rpm of it, amber further off,

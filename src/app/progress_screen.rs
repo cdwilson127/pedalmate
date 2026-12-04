@@ -175,24 +175,60 @@ impl App {
         tile_row(ui, &tiles);
         ui.add_space(14.0);
 
-        // Fitness, fatigue and form.
+        // Fitness, fatigue and form: from a few days before your first ride
+        // (a fortnight at least), to at most four months.
+        let first_ride = history.iter().map(|h| h.start.date_naive()).min();
+        let shown = first_ride.map_or(120, |d| {
+            ((today - d).num_days() + 3).clamp(14, 120) as usize
+        });
+        let skip = fit.ctl.len().saturating_sub(shown + 1);
+        let span_note = if shown >= 120 {
+            "last 4 months".to_string()
+        } else if shown >= 28 {
+            format!("last {} weeks", shown / 7)
+        } else {
+            format!("last {shown} days")
+        };
         panel(
             ui,
             "Fitness, fatigue and form",
             "Fitness: your training load over about the last six weeks. Fatigue: over the last \
              week. Form is fitness minus fatigue: above zero you are fresh, well below it tired.",
-            "last 4 months",
+            &span_note,
             |ui| {
-                let (r, _) =
+                let (r, resp) =
                     ui.allocate_exact_size(Vec2::new(ui.available_width(), 180.0), Sense::hover());
                 let series = if history.is_empty() {
                     vec![]
                 } else {
                     vec![
-                        ("Fitness", Color32::from_rgb(80, 160, 240), fit.ctl.clone()),
-                        ("Fatigue", Color32::from_rgb(230, 110, 140), fit.atl.clone()),
-                        ("Form", Color32::from_rgb(240, 200, 80), fit.tsb.clone()),
+                        (
+                            "Fitness",
+                            Color32::from_rgb(80, 160, 240),
+                            fit.ctl[skip..].to_vec(),
+                        ),
+                        (
+                            "Fatigue",
+                            Color32::from_rgb(230, 110, 140),
+                            fit.atl[skip..].to_vec(),
+                        ),
+                        (
+                            "Form",
+                            Color32::from_rgb(240, 200, 80),
+                            fit.tsb[skip..].to_vec(),
+                        ),
                     ]
+                };
+                // Point i is `days - i` days before today.
+                let days = fit.ctl.len() - 1 - skip;
+                let describe = |i: usize| {
+                    let day = today - Duration::days((days - i) as i64);
+                    let rides: Vec<String> = history
+                        .iter()
+                        .filter(|h| h.start.date_naive() == day)
+                        .map(|h| format!("{} · {:.0} TSS", h.name, h.tss))
+                        .collect();
+                    (day.format("%A %-d %B").to_string(), rides)
                 };
                 charts::lines(
                     ui.painter(),
@@ -200,6 +236,8 @@ impl App {
                     &series,
                     theme::WELL,
                     Color32::from_gray(160),
+                    resp.hover_pos(),
+                    &describe,
                 );
             },
         );
@@ -207,7 +245,8 @@ impl App {
         // Week by week, and month by month.
         let weekly = |ui: &mut egui::Ui| {
             panel(ui, "Weekly riding", "", "last 16 weeks", |ui| {
-                let items: Vec<(String, f32, String)> = progress::weekly(history, today, 16)
+                let weeks = progress::weekly(history, today, 16);
+                let items: Vec<(String, f32, String)> = weeks
                     .iter()
                     .map(|(start, t)| {
                         (
@@ -221,9 +260,39 @@ impl App {
                         )
                     })
                     .collect();
-                let (r, _) =
+                let (r, resp) =
                     ui.allocate_exact_size(Vec2::new(ui.available_width(), 200.0), Sense::hover());
-                charts::bars(ui.painter(), r, &items, ACCENT, theme::WELL);
+                let describe = |i: usize| {
+                    let (start, t) = &weeks[i];
+                    let mut lines = vec![format!("Week of {}", start.format("%-d %B"))];
+                    if t.rides == 0 {
+                        lines.push("No rides".to_string());
+                    } else {
+                        lines.push(format!(
+                            "{}  ·  {}",
+                            fmt_hours(t.secs),
+                            match t.rides {
+                                1 => "1 ride".to_string(),
+                                n => format!("{n} rides"),
+                            }
+                        ));
+                        lines.push(format!(
+                            "{}  ·  {:.0} TSS",
+                            units.fmt_distance(t.km * 1000.0, 0),
+                            t.tss
+                        ));
+                    }
+                    lines
+                };
+                charts::bars(
+                    ui.painter(),
+                    r,
+                    &items,
+                    ACCENT,
+                    theme::WELL,
+                    resp.hover_pos(),
+                    &describe,
+                );
             });
         };
         let monthly = |ui: &mut egui::Ui| {
@@ -357,9 +426,16 @@ impl App {
                         .color(theme::TEXT_DIM),
                     );
                 }
-                let (r, _) =
+                let (r, resp) =
                     ui.allocate_exact_size(Vec2::new(ui.available_width(), 160.0), Sense::hover());
-                charts::ftp_history(ui.painter(), r, &entries, today, theme::WELL);
+                charts::ftp_history(
+                    ui.painter(),
+                    r,
+                    &entries,
+                    today,
+                    theme::WELL,
+                    resp.hover_pos(),
+                );
                 ui.add_space(10.0);
                 // The entries, newest first, each to correct or remove.
                 let n = entries.len();
