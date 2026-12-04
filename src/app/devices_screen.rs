@@ -116,8 +116,8 @@ impl App {
         let (shown, hidden): (Vec<DeviceInfo>, Vec<DeviceInfo>) = self
             .found
             .iter()
-            .cloned()
             .filter(|d| !self.links.contains_key(&d.id))
+            .cloned()
             .partition(|d| self.show_all_devices || is_fitness_device(d));
         egui::Frame::new()
             .fill(CARD)
