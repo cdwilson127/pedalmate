@@ -833,12 +833,14 @@ pub fn ride_chart(
     painter.circle_filled(Pos2::new(px, yp(avg[i])), 4.0, crate::theme::measure::POWER);
     let red = crate::theme::measure::HEART;
     let mut card = vec![(crate::workout::fmt_dur(i as f32), Color32::from_gray(210))];
+    // The bright line is the 30 s average, so it leads, in the power colour;
+    // the faint line's second-by-second figure follows, faint too.
     card.push((
-        format!("Power {:.0} W", s.power),
+        format!("Power {:.0} W (30 s average)", avg[i]),
         crate::theme::measure::POWER,
     ));
     card.push((
-        format!("30 s average {:.0} W", avg[i]),
+        format!("This second {:.0} W", s.power),
         Color32::from_gray(170),
     ));
     if let Some(h) = s.hr.filter(|h| *h > 0.0) {
