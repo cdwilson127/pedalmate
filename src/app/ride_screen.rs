@@ -976,16 +976,28 @@ impl App {
                 "TARGET",
                 &format!("{t:.0}"),
                 "W",
+                theme::measure::POWER,
+            );
+            // Its zone in the note, as the power tile's.
+            sub(
+                tiles[1],
+                format!("{:.0}% FTP", t / ftp * 100.0),
                 charts::zone_color(t / ftp),
             );
-            sub(tiles[1], format!("{:.0}% FTP", t / ftp * 100.0), grey);
         } else {
             let g = if self.ride.mode == Mode::Slope {
                 self.ride.manual_grade as f64
             } else {
                 grade
             };
-            tile(painter, tiles[1], "GRADE", &format!("{g:+.1}"), "%", grey);
+            tile(
+                painter,
+                tiles[1],
+                "GRADE",
+                &format!("{g:+.1}"),
+                "%",
+                theme::measure::CLIMB,
+            );
         }
         let cadence_tile = self.has_cadence();
         if cadence_tile {

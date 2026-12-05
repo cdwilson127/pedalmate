@@ -453,8 +453,8 @@ pub(crate) fn cadence_edit(ui: &mut egui::Ui, cadence: &mut Option<u32>) -> bool
     changed
 }
 
-/// A dashboard tile: caption, a big number with its unit, and a stripe of
-/// colour down the left edge.
+/// A dashboard tile: caption, a big number with its unit in the measure's
+/// colour, and a stripe of that colour down the left edge.
 pub(super) fn tile(
     painter: &egui::Painter,
     rect: Rect,
@@ -485,7 +485,7 @@ pub(super) fn tile(
         value,
         unit,
         (rect.height() * 0.52).min(rect.width() * 0.34),
-        Color32::WHITE,
+        accent,
     );
 }
 
