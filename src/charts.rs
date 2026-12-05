@@ -750,7 +750,7 @@ pub fn ride_chart(
         label(
             Pos2::new(px, inner.bottom() + 4.0),
             Align2::CENTER_TOP,
-            crate::workout::fmt_dur(t as f32),
+            axis_time(t as u32),
             Color32::from_gray(150),
         );
     }
@@ -969,6 +969,17 @@ pub fn bars(
     }
 }
 
+/// A time along a chart's axis, written out so it can't be read as metres:
+/// "10 min", "1 h", "1 h 30".
+fn axis_time(secs: u32) -> String {
+    let (h, m) = (secs / 3600, (secs / 60) % 60);
+    match (h, m) {
+        (0, m) => format!("{m} min"),
+        (h, 0) => format!("{h} h"),
+        (h, m) => format!("{h} h {m:02}"),
+    }
+}
+
 /// A named power curve: (name, colour, (seconds, watts) points).
 pub type PowerCurveSeries<'a> = (&'a str, Color32, Vec<(u32, f32)>);
 
@@ -1003,12 +1014,12 @@ pub fn power_curve(
     let y = |w: f32| inner.bottom() - (w / pmax).clamp(0.0, 1.0) * inner.height();
     let grid = Color32::from_white_alpha(22);
     for (s, label) in [
-        (5, "5s"),
-        (60, "1m"),
-        (300, "5m"),
-        (1200, "20m"),
-        (3600, "1h"),
-        (7200, "2h"),
+        (5, "5 s"),
+        (60, "1 min"),
+        (300, "5 min"),
+        (1200, "20 min"),
+        (3600, "1 h"),
+        (7200, "2 h"),
     ] {
         painter.line_segment(
             [
@@ -1258,6 +1269,13 @@ pub fn cadence_colour(live: Option<f32>, target: f32) -> Color32 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn axis_times_read_as_times() {
+        assert_eq!(super::axis_time(600), "10 min");
+        assert_eq!(super::axis_time(3600), "1 h");
+        assert_eq!(super::axis_time(5400), "1 h 30");
+    }
+
     use super::*;
 
     #[test]
