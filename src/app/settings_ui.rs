@@ -621,6 +621,21 @@ impl App {
                         .changed()
                     },
                 );
+                let d = crate::store::Settings::default();
+                let off = s.cda != d.cda || s.crr != d.crr;
+                ui.add_space(4.0);
+                if ui
+                    .add_enabled(off, egui::Button::new("Back to the usual values").small())
+                    .on_hover_text(format!(
+                        "CdA {:.2} and Crr {:.3}, as they first were",
+                        d.cda, d.crr
+                    ))
+                    .on_disabled_hover_text("These are the usual values")
+                    .clicked()
+                {
+                    (s.cda, s.crr) = (d.cda, d.crr);
+                    changed = true;
+                }
             },
         );
         if changed {
