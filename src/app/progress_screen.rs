@@ -202,21 +202,9 @@ impl App {
                     vec![]
                 } else {
                     vec![
-                        (
-                            "Fitness",
-                            Color32::from_rgb(80, 160, 240),
-                            fit.ctl[skip..].to_vec(),
-                        ),
-                        (
-                            "Fatigue",
-                            Color32::from_rgb(230, 110, 140),
-                            fit.atl[skip..].to_vec(),
-                        ),
-                        (
-                            "Form",
-                            Color32::from_rgb(240, 200, 80),
-                            fit.tsb[skip..].to_vec(),
-                        ),
+                        ("Fitness", theme::measure::LOAD, fit.ctl[skip..].to_vec()),
+                        ("Fatigue", theme::measure::WORK, fit.atl[skip..].to_vec()),
+                        ("Form", theme::TEXT, fit.tsb[skip..].to_vec()),
                     ]
                 };
                 // Point i is `days - i` days before today.
@@ -392,8 +380,8 @@ impl App {
         panel(
             ui,
             "Power curve",
-            "Your best power for each duration, from all your rides (orange) and from the \
-             last six weeks (white).",
+            "Your best power for each duration, from all your rides (bright) and from the \
+             last six weeks (darker).",
             "",
             |ui| {
                 let (r, resp) =
@@ -403,7 +391,11 @@ impl App {
                     r,
                     &[
                         ("All time", theme::measure::POWER, all.clone()),
-                        ("Last 6 weeks", Color32::WHITE, recent.clone()),
+                        (
+                            "Last 6 weeks",
+                            theme::measure::POWER.gamma_multiply(0.5),
+                            recent.clone(),
+                        ),
                     ],
                     ftp,
                     theme::WELL,

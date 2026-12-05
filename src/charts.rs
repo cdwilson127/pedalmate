@@ -435,7 +435,7 @@ pub fn live_chart(
                 Pos2::new(inner.left() - 6.0, yp(w)),
                 Align2::RIGHT_CENTER,
                 format!("{w:.0}"),
-                Color32::from_gray(150),
+                crate::theme::measure::POWER.gamma_multiply(0.8),
             );
         }
     }
@@ -444,7 +444,7 @@ pub fn live_chart(
             Pos2::new(inner.right() + 6.0, yh(h)),
             Align2::LEFT_CENTER,
             format!("{h:.0}"),
-            Color32::from_rgb(230, 110, 120),
+            crate::theme::measure::HEART,
         );
     }
     // Target steps.
@@ -470,7 +470,10 @@ pub fn live_chart(
         }
     }
     let pts: Vec<Pos2> = (from..n).map(|i| Pos2::new(x(i), yp(power[i]))).collect();
-    painter.add(Shape::line(pts, Stroke::new(1.8, Color32::WHITE)));
+    painter.add(Shape::line(
+        pts,
+        Stroke::new(1.8, crate::theme::measure::POWER),
+    ));
     let mut seg: Vec<Pos2> = Vec::new();
     for (i, h) in hr.iter().enumerate().skip(from) {
         match *h {
@@ -479,7 +482,7 @@ pub fn live_chart(
                 if seg.len() > 1 {
                     painter.add(Shape::line(
                         std::mem::take(&mut seg),
-                        Stroke::new(1.8, Color32::from_rgb(230, 70, 90)),
+                        Stroke::new(1.8, crate::theme::measure::HEART),
                     ));
                 }
                 seg.clear();
@@ -489,7 +492,7 @@ pub fn live_chart(
     if seg.len() > 1 {
         painter.add(Shape::line(
             seg,
-            Stroke::new(1.8, Color32::from_rgb(230, 70, 90)),
+            Stroke::new(1.8, crate::theme::measure::HEART),
         ));
     }
     label(
@@ -502,19 +505,19 @@ pub fn live_chart(
         Pos2::new(rect.left() + 90.0, rect.top() + 6.0),
         Align2::LEFT_TOP,
         "Power (W)".into(),
-        Color32::WHITE,
+        crate::theme::measure::POWER,
     );
     label(
         Pos2::new(rect.left() + 160.0, rect.top() + 6.0),
         Align2::LEFT_TOP,
         "Heart rate (bpm)".into(),
-        Color32::from_rgb(230, 70, 90),
+        crate::theme::measure::HEART,
     );
     label(
         Pos2::new(rect.left() + 270.0, rect.top() + 6.0),
         Align2::LEFT_TOP,
         "Target".into(),
-        Color32::from_rgb(64, 178, 96),
+        Color32::from_gray(200),
     );
 }
 
@@ -718,7 +721,7 @@ pub fn ride_chart(
                 Pos2::new(inner.left() - 6.0, yp(w)),
                 Align2::RIGHT_CENTER,
                 format!("{w:.0}"),
-                Color32::from_gray(150),
+                crate::theme::measure::POWER.gamma_multiply(0.8),
             );
         }
     }
@@ -754,7 +757,7 @@ pub fn ride_chart(
     let raw: Vec<Pos2> = idx.iter().map(|&i| Pos2::new(x(i), yp(power[i]))).collect();
     painter.add(Shape::line(
         raw,
-        Stroke::new(1.0, Color32::from_white_alpha(45)),
+        Stroke::new(1.0, crate::theme::measure::POWER.gamma_multiply(0.22)),
     ));
     // 30 s rolling average.
     let mut avg = Vec::with_capacity(n);
@@ -767,7 +770,10 @@ pub fn ride_chart(
         avg.push(sum / (i + 1).min(30) as f32);
     }
     let smooth: Vec<Pos2> = idx.iter().map(|&i| Pos2::new(x(i), yp(avg[i]))).collect();
-    painter.add(Shape::line(smooth, Stroke::new(1.8, Color32::WHITE)));
+    painter.add(Shape::line(
+        smooth,
+        Stroke::new(1.8, crate::theme::measure::POWER),
+    ));
     let mut seg: Vec<Pos2> = Vec::new();
     for &i in &idx {
         match samples[i].hr.filter(|h| *h > 0.0) {
@@ -793,7 +799,7 @@ pub fn ride_chart(
         Pos2::new(rect.left() + 10.0, rect.top() + 6.0),
         Align2::LEFT_TOP,
         "Power (W, 30 s average)".into(),
-        Color32::WHITE,
+        crate::theme::measure::POWER,
     );
     label(
         Pos2::new(rect.left() + 170.0, rect.top() + 6.0),
@@ -802,9 +808,12 @@ pub fn ride_chart(
         crate::theme::measure::HEART,
     );
     let (what, col) = if targets.is_some() {
-        ("Workout target", Color32::from_rgb(240, 196, 90))
+        ("Workout target", Color32::from_gray(200))
     } else {
-        ("Elevation", Color32::from_rgb(110, 150, 120))
+        (
+            "Elevation",
+            crate::theme::measure::CLIMB.gamma_multiply(0.8),
+        )
     };
     label(
         Pos2::new(rect.left() + 285.0, rect.top() + 6.0),
@@ -821,10 +830,13 @@ pub fn ride_chart(
     let px = x(i);
     hover_line(painter, px, inner.top(), inner.bottom());
     let s = &samples[i];
-    painter.circle_filled(Pos2::new(px, yp(avg[i])), 4.0, Color32::WHITE);
+    painter.circle_filled(Pos2::new(px, yp(avg[i])), 4.0, crate::theme::measure::POWER);
     let red = crate::theme::measure::HEART;
     let mut card = vec![(crate::workout::fmt_dur(i as f32), Color32::from_gray(210))];
-    card.push((format!("Power {:.0} W", s.power), Color32::WHITE));
+    card.push((
+        format!("Power {:.0} W", s.power),
+        crate::theme::measure::POWER,
+    ));
     card.push((
         format!("30 s average {:.0} W", avg[i]),
         Color32::from_gray(170),
@@ -834,14 +846,17 @@ pub fn ride_chart(
         card.push((format!("Heart rate {h:.0} bpm"), red));
     }
     if let Some(c) = s.cadence.filter(|c| *c > 0.0) {
-        card.push((format!("Cadence {c:.0} rpm"), Color32::from_gray(190)));
+        card.push((
+            format!("Cadence {c:.0} rpm"),
+            crate::theme::measure::CADENCE,
+        ));
     }
     if let Some(b) = targets
         .unwrap_or_default()
         .iter()
         .find(|b| b.start <= i as f32 && (i as f32) < b.end)
     {
-        let gold = Color32::from_rgb(240, 196, 90);
+        let gold = Color32::from_gray(200);
         if b.free {
             card.push(("Target: free ride".to_string(), gold));
         } else {
@@ -1032,17 +1047,17 @@ pub fn power_curve(
             Pos2::new(inner.left(), y(ftp)),
             Pos2::new(inner.right(), y(ftp)),
         ],
-        Stroke::new(1.0, Color32::from_rgb(240, 200, 80).gamma_multiply(0.6)),
+        Stroke::new(1.0, Color32::from_white_alpha(70)),
     );
     painter.text(
         Pos2::new(inner.right(), y(ftp) - 3.0),
         Align2::RIGHT_BOTTOM,
         format!("FTP {ftp:.0} W"),
         FontId::proportional(11.0),
-        Color32::from_rgb(240, 200, 80),
+        crate::theme::measure::POWER,
     );
-    let mut lx = rect.left() + 10.0;
-    for (name, col, points) in curves {
+    // Back to front, so the first curve stays on top where they meet.
+    for (_, col, points) in curves.iter().rev() {
         if points.len() > 1 {
             let line: Vec<Pos2> = points.iter().map(|&(s, w)| Pos2::new(x(s), y(w))).collect();
             painter.add(Shape::line(line, Stroke::new(2.2, *col)));
@@ -1050,6 +1065,9 @@ pub fn power_curve(
         for &(s, w) in points {
             painter.circle_filled(Pos2::new(x(s), y(w)), 3.0, *col);
         }
+    }
+    let mut lx = rect.left() + 10.0;
+    for (name, col, _) in curves {
         let r = painter.text(
             Pos2::new(lx, rect.top() + 6.0),
             Align2::LEFT_TOP,

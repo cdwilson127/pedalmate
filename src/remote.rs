@@ -111,7 +111,7 @@ impl Remote {
                             });
                         }
                         Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                            std::thread::sleep(Duration::from_millis(40));
+                            std::thread::sleep(Duration::from_millis(10));
                         }
                         Err(_) => std::thread::sleep(Duration::from_millis(200)),
                     }
@@ -431,17 +431,30 @@ function render(s) {
   $('cam').textContent = s.camera || '';
   $('finish').disabled = s.state === 'ready';
 }
+// One request at a time, a fresh one about four times a second. A slow
+// answer is given up after two seconds rather than queued behind, and an
+// answer older than one already shown is dropped.
+let asked = 0, shown = 0;
 async function poll() {
+  const id = ++asked;
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), 2000);
   try {
-    const r = await fetch('/api/state?k=' + encodeURIComponent(key), { cache: 'no-store' });
+    const r = await fetch('/api/state?k=' + encodeURIComponent(key), { cache: 'no-store', signal: ctl.signal });
     if (!r.ok) throw new Error(r.status);
-    render(await r.json());
+    const s = await r.json();
+    if (id > shown) { shown = id; render(s); }
     failures = 0;
   } catch (e) { failures++; }
+  clearTimeout(timer);
   $('lost').style.display = failures >= 3 ? 'block' : 'none';
 }
-poll();
-setInterval(poll, 700);
+async function loop() {
+  const t0 = performance.now();
+  await poll();
+  setTimeout(loop, Math.max(30, 250 - (performance.now() - t0)));
+}
+loop();
 // Keep the screen on while riding, where supported.
 if ('wakeLock' in navigator) {
   const lock = () => navigator.wakeLock.request('screen').catch(() => {});

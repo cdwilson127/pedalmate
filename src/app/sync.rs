@@ -46,12 +46,12 @@ impl App {
         }
         let Some(r) = &self.remote else { return };
         // After a button press, answer at once so the phone shows the result.
-        if acted || self.remote_pushed.elapsed().as_millis() >= 300 {
+        if acted || self.remote_pushed.elapsed().as_millis() >= 150 {
             self.remote_pushed = Instant::now();
             r.set_state(self.remote_state());
         }
         if r.phone_connected() {
-            ctx.request_repaint_after(std::time::Duration::from_millis(350));
+            ctx.request_repaint_after(std::time::Duration::from_millis(200));
         }
     }
 

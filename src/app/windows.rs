@@ -55,21 +55,37 @@ impl App {
                     });
                 });
                 ui.add_space(18.0);
-                match step {
-                    0 => {
-                        ui.vertical_centered(|ui| {
-                            ui.add(egui::Image::new(egui::load::SizedTexture::new(
-                                self.logo.id(),
-                                Vec2::splat(104.0),
-                            )));
-                            ui.add_space(14.0);
-                            ui.label(
-                                RichText::new("Welcome to VeloForge")
-                                    .font(theme::semibold(28.0))
-                                    .color(theme::TEXT),
-                            );
-                            ui.add_space(6.0);
-                            ui.label(
+                // Every step the same size, its buttons along the bottom, so
+                // the window stays put from one step to the next.
+                const BODY: f32 = 358.0;
+                const FOOT: f32 = 50.0;
+                let to_foot = |ui: &mut egui::Ui| {
+                    ui.add_space((ui.available_height() - FOOT).max(12.0));
+                };
+                let back = |ui: &mut egui::Ui| {
+                    ui.add(egui::Button::new("Back").min_size(Vec2::new(84.0, FOOT)))
+                        .clicked()
+                };
+                ui.allocate_ui_with_layout(
+                    Vec2::new(ui.available_width(), BODY),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| {
+                        ui.set_min_height(BODY);
+                        match step {
+                            0 => {
+                                ui.vertical_centered(|ui| {
+                                    ui.add(egui::Image::new(egui::load::SizedTexture::new(
+                                        self.logo.id(),
+                                        Vec2::splat(104.0),
+                                    )));
+                                    ui.add_space(14.0);
+                                    ui.label(
+                                        RichText::new("Welcome to VeloForge")
+                                            .font(theme::semibold(28.0))
+                                            .color(theme::TEXT),
+                                    );
+                                    ui.add_space(6.0);
+                                    ui.label(
                                 RichText::new(
                                     "Ride your smart trainer through a 3D world: workouts, \
                                      training plans and real routes, all on your own computer.",
@@ -77,195 +93,207 @@ impl App {
                                 .size(15.0)
                                 .color(theme::TEXT_DIM),
                             );
-                            ui.add_space(24.0);
-                            if big_play_button(ui, "Let's get you set up", Vec2::new(260.0, 50.0))
-                                .clicked()
-                            {
-                                action = Some("next");
+                                    to_foot(ui);
+                                    if big_play_button(
+                                        ui,
+                                        "Let's get you set up",
+                                        Vec2::new(260.0, FOOT),
+                                    )
+                                    .clicked()
+                                    {
+                                        action = Some("next");
+                                    }
+                                });
                             }
-                        });
-                    }
-                    1 => {
-                        ui.label(
-                            RichText::new("About you")
-                                .font(theme::semibold(24.0))
-                                .color(theme::TEXT),
-                        );
-                        ui.label(
-                            RichText::new(
-                                "So workouts, speed and heart rate zones fit you. You can \
-                                 change these any time in Settings.",
-                            )
-                            .color(theme::TEXT_DIM),
-                        );
-                        ui.add_space(16.0);
-                        let s = &mut self.store.settings;
-                        egui::Grid::new("welcome-grid")
-                            .num_columns(2)
-                            .spacing([24.0, 14.0])
-                            .min_col_width(150.0)
-                            .show(ui, |ui| {
-                                ui.label("Units");
-                                let mut units = s.units;
-                                if segmented(
-                                    ui,
-                                    &mut units,
-                                    &[
-                                        (Units::Metric, "Metric", "km, kg"),
-                                        (Units::Imperial, "Imperial", "miles, lb"),
-                                    ],
-                                ) {
-                                    s.units = units;
-                                }
-                                ui.end_row();
-                                ui.label("Your weight");
-                                settings_ui::weight_value(
-                                    ui,
-                                    &mut s.rider_kg,
-                                    30.0..=200.0,
-                                    s.units,
+                            1 => {
+                                ui.label(
+                                    RichText::new("About you")
+                                        .font(theme::semibold(24.0))
+                                        .color(theme::TEXT),
                                 );
-                                ui.end_row();
-                                ui.horizontal(|ui| {
-                                    ui.label("FTP");
-                                    help_tip(
+                                ui.label(
+                                    RichText::new(
+                                        "So workouts, speed and heart rate zones fit you. You can \
+                                 change these any time in Settings.",
+                                    )
+                                    .color(theme::TEXT_DIM),
+                                );
+                                ui.add_space(16.0);
+                                let s = &mut self.store.settings;
+                                egui::Grid::new("welcome-grid")
+                                    .num_columns(2)
+                                    .spacing([24.0, 14.0])
+                                    .min_col_width(150.0)
+                                    .show(ui, |ui| {
+                                        ui.label("Units");
+                                        let mut units = s.units;
+                                        if segmented(
+                                            ui,
+                                            &mut units,
+                                            &[
+                                                (Units::Metric, "Metric", "km, kg"),
+                                                (Units::Imperial, "Imperial", "miles, lb"),
+                                            ],
+                                        ) {
+                                            s.units = units;
+                                        }
+                                        ui.end_row();
+                                        ui.label("Your weight");
+                                        settings_ui::weight_value(
+                                            ui,
+                                            &mut s.rider_kg,
+                                            30.0..=200.0,
+                                            s.units,
+                                        );
+                                        ui.end_row();
+                                        ui.horizontal(|ui| {
+                                            ui.label("FTP");
+                                            help_tip(
                                         ui,
                                         "The power you can hold for about an hour. Not sure? \
                                          Start with 2.5 W per kg of your weight, then ride the \
                                          Ramp Test.",
                                     );
-                                });
-                                ui.add(
-                                    egui::DragValue::new(&mut s.ftp)
-                                        .range(50.0..=600.0)
-                                        .suffix(" W"),
-                                );
-                                ui.end_row();
-                                ui.horizontal(|ui| {
-                                    ui.label("Max heart rate");
-                                    help_tip(
-                                        ui,
-                                        "Not sure? 220 minus your age is a rough start; \
+                                        });
+                                        ui.add(
+                                            egui::DragValue::new(&mut s.ftp)
+                                                .range(50.0..=600.0)
+                                                .suffix(" W"),
+                                        );
+                                        ui.end_row();
+                                        ui.horizontal(|ui| {
+                                            ui.label("Max heart rate");
+                                            help_tip(
+                                                ui,
+                                                "Not sure? 220 minus your age is a rough start; \
                                          VeloForge offers to raise it when a ride goes higher.",
+                                            );
+                                        });
+                                        ui.add(
+                                            egui::DragValue::new(&mut s.max_hr)
+                                                .range(120.0..=230.0)
+                                                .suffix(" bpm"),
+                                        );
+                                        ui.end_row();
+                                        ui.label("Sounds");
+                                        ui.checkbox(
+                                            &mut s.sounds,
+                                            "Beep before an interval changes",
+                                        );
+                                        ui.end_row();
+                                    });
+                                to_foot(ui);
+                                ui.horizontal(|ui| {
+                                    if back(ui) {
+                                        action = Some("back");
+                                    }
+                                    ui.with_layout(
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| {
+                                            if ui
+                                                .add(
+                                                    egui::Button::new(
+                                                        RichText::new("Next")
+                                                            .font(theme::semibold(14.0))
+                                                            .color(Color32::WHITE),
+                                                    )
+                                                    .fill(ACCENT)
+                                                    .min_size(Vec2::new(120.0, FOOT)),
+                                                )
+                                                .clicked()
+                                            {
+                                                action = Some("next");
+                                            }
+                                        },
                                     );
                                 });
-                                ui.add(
-                                    egui::DragValue::new(&mut s.max_hr)
-                                        .range(120.0..=230.0)
-                                        .suffix(" bpm"),
-                                );
-                                ui.end_row();
-                                ui.label("Sounds");
-                                ui.checkbox(&mut s.sounds, "Beep before an interval changes");
-                                ui.end_row();
-                            });
-                        ui.add_space(22.0);
-                        ui.horizontal(|ui| {
-                            if ui.button("Back").clicked() {
-                                action = Some("back");
                             }
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    if ui
-                                        .add(
-                                            egui::Button::new(
-                                                RichText::new("Next")
-                                                    .font(theme::semibold(14.0))
-                                                    .color(Color32::WHITE),
-                                            )
-                                            .fill(ACCENT)
-                                            .min_size(Vec2::new(110.0, 34.0)),
-                                        )
-                                        .clicked()
-                                    {
-                                        action = Some("next");
-                                    }
-                                },
-                            );
-                        });
-                    }
-                    _ => {
-                        ui.label(
-                            RichText::new("Your trainer")
-                                .font(theme::semibold(24.0))
-                                .color(theme::TEXT),
-                        );
-                        ui.label(
-                            RichText::new("Connect it now, or look around with a simulated one.")
-                                .color(theme::TEXT_DIM),
-                        );
-                        ui.add_space(16.0);
-                        let choice = |ui: &mut egui::Ui, title: &str, text: &str, accent: bool| {
-                            let (r, resp) = ui.allocate_exact_size(
-                                Vec2::new(ui.available_width(), 74.0),
-                                Sense::click(),
-                            );
-                            let p = ui.painter();
-                            p.rect_filled(
-                                r,
-                                CornerRadius::same(12),
-                                if resp.hovered() {
-                                    theme::CARD_HI
-                                } else {
-                                    theme::WELL
-                                },
-                            );
-                            if accent {
-                                p.rect_stroke(
-                                    r,
-                                    CornerRadius::same(12),
-                                    Stroke::new(1.5, ACCENT),
-                                    egui::StrokeKind::Inside,
+                            _ => {
+                                ui.label(
+                                    RichText::new("Your trainer")
+                                        .font(theme::semibold(24.0))
+                                        .color(theme::TEXT),
                                 );
+                                ui.label(
+                                    RichText::new(
+                                        "Connect it now, or look around with a simulated one.",
+                                    )
+                                    .color(theme::TEXT_DIM),
+                                );
+                                ui.add_space(16.0);
+                                let choice =
+                                    |ui: &mut egui::Ui, title: &str, text: &str, accent: bool| {
+                                        let (r, resp) = ui.allocate_exact_size(
+                                            Vec2::new(ui.available_width(), 74.0),
+                                            Sense::click(),
+                                        );
+                                        let p = ui.painter();
+                                        p.rect_filled(
+                                            r,
+                                            CornerRadius::same(12),
+                                            if resp.hovered() {
+                                                theme::CARD_HI
+                                            } else {
+                                                theme::WELL
+                                            },
+                                        );
+                                        if accent {
+                                            p.rect_stroke(
+                                                r,
+                                                CornerRadius::same(12),
+                                                Stroke::new(1.5, ACCENT),
+                                                egui::StrokeKind::Inside,
+                                            );
+                                        }
+                                        p.text(
+                                            r.left_center() + Vec2::new(18.0, -11.0),
+                                            Align2::LEFT_CENTER,
+                                            title,
+                                            theme::semibold(16.0),
+                                            if accent { ACCENT } else { theme::TEXT },
+                                        );
+                                        p.text(
+                                            r.left_center() + Vec2::new(18.0, 12.0),
+                                            Align2::LEFT_CENTER,
+                                            text,
+                                            theme::regular(13.0),
+                                            theme::TEXT_DIM,
+                                        );
+                                        p.text(
+                                            r.right_center() - Vec2::new(18.0, 0.0),
+                                            Align2::RIGHT_CENTER,
+                                            "›",
+                                            theme::semibold(22.0),
+                                            theme::TEXT_FAINT,
+                                        );
+                                        ui.add_space(10.0);
+                                        resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+                                            .clicked()
+                                    };
+                                if choice(
+                                    ui,
+                                    "Connect my trainer",
+                                    "Pedal to wake it; VeloForge looks for it over Bluetooth.",
+                                    true,
+                                ) {
+                                    action = Some("devices");
+                                }
+                                if choice(
+                                    ui,
+                                    "Try it with the simulator",
+                                    "A make-believe trainer, to ride the app without hardware.",
+                                    false,
+                                ) {
+                                    action = Some("sim");
+                                }
+                                to_foot(ui);
+                                if back(ui) {
+                                    action = Some("back");
+                                }
                             }
-                            p.text(
-                                r.left_center() + Vec2::new(18.0, -11.0),
-                                Align2::LEFT_CENTER,
-                                title,
-                                theme::semibold(16.0),
-                                if accent { ACCENT } else { theme::TEXT },
-                            );
-                            p.text(
-                                r.left_center() + Vec2::new(18.0, 12.0),
-                                Align2::LEFT_CENTER,
-                                text,
-                                theme::regular(13.0),
-                                theme::TEXT_DIM,
-                            );
-                            p.text(
-                                r.right_center() - Vec2::new(18.0, 0.0),
-                                Align2::RIGHT_CENTER,
-                                "›",
-                                theme::semibold(22.0),
-                                theme::TEXT_FAINT,
-                            );
-                            ui.add_space(10.0);
-                            resp.on_hover_cursor(egui::CursorIcon::PointingHand)
-                                .clicked()
-                        };
-                        if choice(
-                            ui,
-                            "Connect my trainer",
-                            "Pedal to wake it; VeloForge looks for it over Bluetooth.",
-                            true,
-                        ) {
-                            action = Some("devices");
                         }
-                        if choice(
-                            ui,
-                            "Try it with the simulator",
-                            "A make-believe trainer, to ride the app without hardware.",
-                            false,
-                        ) {
-                            action = Some("sim");
-                        }
-                        ui.add_space(8.0);
-                        if ui.button("Back").clicked() {
-                            action = Some("back");
-                        }
-                    }
-                }
+                    },
+                );
             });
         match action {
             Some("next") => self.welcome_step = (step + 1).min(2),

@@ -81,17 +81,26 @@ impl App {
                                 .font(theme::semibold(16.0))
                                 .color(theme::TEXT),
                         );
+                        ui.spacing_mut().item_spacing.x = 0.0;
+                        let dot = || RichText::new("  ·  ").color(theme::TEXT_FAINT);
+                        ui.add_space(8.0);
                         ui.label(
-                            RichText::new(format!(
-                                "{}  ·  {}  ·  {}  ·  {tss:.0} TSS",
-                                match month.len() {
-                                    1 => "1 ride".to_string(),
-                                    n => format!("{n} rides"),
-                                },
-                                fmt_hours(secs),
-                                units.fmt_distance(km, 0),
-                            ))
+                            RichText::new(match month.len() {
+                                1 => "1 ride".to_string(),
+                                n => format!("{n} rides"),
+                            })
                             .color(theme::TEXT_FAINT),
+                        );
+                        ui.label(dot());
+                        ui.label(RichText::new(fmt_hours(secs)).color(theme::measure::TIME));
+                        ui.label(dot());
+                        ui.label(
+                            RichText::new(units.fmt_distance(km, 0))
+                                .color(theme::measure::DISTANCE),
+                        );
+                        ui.label(dot());
+                        ui.label(
+                            RichText::new(format!("{tss:.0} TSS")).color(theme::measure::LOAD),
                         );
                     });
                     ui.add_space(6.0);
@@ -292,14 +301,16 @@ impl App {
         let name_w = g.size().x;
         p.galley(Pos2::new(x, cy - 10.0 - g.size().y / 2.0), g, theme::TEXT);
         let mut tx = x + name_w + 10.0;
-        for tag in [
-            h.ftp_estimate.map(|f| format!("FTP {f:.0} W")),
-            h.lthr_estimate.map(|t| format!("threshold HR {t:.0}")),
+        for (tag, c) in [
+            h.ftp_estimate
+                .map(|f| (format!("FTP {f:.0} W"), theme::measure::POWER)),
+            h.lthr_estimate
+                .map(|t| (format!("threshold HR {t:.0}"), theme::measure::HEART)),
         ]
         .into_iter()
         .flatten()
         {
-            let g = p.layout_no_wrap(tag, theme::medium(11.5), ACCENT);
+            let g = p.layout_no_wrap(tag, theme::medium(11.5), c);
             let r = Rect::from_min_size(
                 Pos2::new(tx, cy - 10.0 - g.size().y / 2.0 - 3.0),
                 g.size() + Vec2::new(14.0, 6.0),
@@ -307,8 +318,8 @@ impl App {
             if r.right() > x + room {
                 break;
             }
-            p.rect_filled(r, CornerRadius::same(255), ACCENT.gamma_multiply(0.16));
-            p.galley(r.min + Vec2::new(7.0, 3.0), g, ACCENT);
+            p.rect_filled(r, CornerRadius::same(255), c.gamma_multiply(0.16));
+            p.galley(r.min + Vec2::new(7.0, 3.0), g, c);
             tx = r.right() + 6.0;
         }
         let when = h.start.format("%A %-d %B, %H:%M").to_string();
@@ -403,7 +414,7 @@ impl App {
                                                     ui.label(
                                                         RichText::new(format!("{w:.0} W"))
                                                             .strong()
-                                                            .color(theme::TEXT),
+                                                            .color(theme::measure::POWER),
                                                     );
                                                     ui.label(
                                                         RichText::new(format!(
