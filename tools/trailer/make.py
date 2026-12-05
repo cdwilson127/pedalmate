@@ -78,7 +78,7 @@ SHOTS = [
     world("coast", 4.0, "island-coast", (0, 60, 7, 2.0, 0, 0, 1, 45), (1, 115, 7, 2.0, 0, 0, 1, 45),
           km=4, title="Island Coast", sub="Sea air and rolling roads"),
     world("sakura", 5.0, "sakura-lake", (0, 120, 9, 1.6, 0, -8, 2, 45), (1, 80, 9, 1.4, 0, -8, 2, 45),
-          km=4.1, title="Sakura Lake", sub="Cherry blossom, cedars and a pagoda"),
+          km=4.16, title="Sakura Lake", sub="Cherry blossom, cedars and a pagoda"),
     # Light and weather.
     world("night", 3.5, "sakura-lake", (0, 30, 7, 2, 10, 0, 1, 50), (1, 10, 6, 1.8, 10, 0, 1, 50),
           time="Night", km=6.95, title="Day, sunset or night"),
