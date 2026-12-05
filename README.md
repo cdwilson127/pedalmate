@@ -8,21 +8,29 @@ A free, local indoor-cycling app for Linux, Windows and macOS: smart trainer con
 
 ## What it does
 
-- **Controls your smart trainer** over Bluetooth. ERG mode holds a target power, and simulation mode makes the resistance follow the road. It works with trainers that use the standard FTMS protocol, and with older Wahoo KICKR / SNAP firmware through Wahoo's legacy protocol.
-- **Virtual shifting** for a bike with a single fixed sprocket on the trainer, such as a **Zwift Cog**: the app gives it the gears of a 34/50 chainset with an 11-34 cassette. Your cadence in the gear you're in sets your speed, and the trainer is asked for the power that speed needs on the road, so a bigger gear or a steeper hill is harder, as on a real bike. Shift with a **Zwift Click**, the keyboard or the phone remote.
-- **Structured workouts**: about 30 built in (recovery, endurance, tempo, sweet spot, threshold, VO2 max, sprints, ramp test, 20-minute test), a visual builder for your own (drag blocks to set their power and length, or to move them, with undo), import of `.zwo` files from intervals.icu, TrainerRoad, WhatsOnZwift and others, and export of any workout as a `.zwo` file for other apps. Steps can have a cadence target, shown next to your live cadence (green when you're within 5 rpm).
-- **Training plans and a calendar**. VeloForge generates a periodized plan (FTP builder, aerobic base or maintenance) on the days you ride: three build weeks, then a recovery week. Missed a key workout? It offers to move it to your next free day. Tired? It suggests an easier ride instead.
-- **Heart-rate rides**: pick a target heart rate and VeloForge sets the trainer's power to hold it.
-- **Ride with someone**: a pacer at a power you choose, or a ghost of your own best ride on the same route. Tuck in close behind and you **draft**: up to a third less air to push, so you go faster and the trainer gets easier.
-- **3D world** rendered on your graphics card: farmland, lakes, snowy mountains, an island coast road, a hairpin climb and the Japanese countryside (cherries in blossom, thatched farmhouses, shrines and a pagoda by a lake), by day, at sunset or at night, in sun, cloud, fog or rain. Trees cast shadows across the road, grass and wild flowers bend in the wind, clouds drift and shade the hills, and the low sun glitters on the water. Your rider is sculpted as one body with a real bike fit: they pedal with natural ankle movement, breathe harder as the effort rises, stand up on steep climbs and tuck on fast descents, and move their hands between the hoods, the tops and the drops. They ride a modern **aero road bike** (deep carbon wheels, disc brakes, a bottle in its cage) in the frame colour you choose, or the classic bike, and wear the jersey, helmet, gloves, socks and shoes in the colours you choose, with a water bottle to match (**Settings → Profile**). Watch from behind, close up, alongside or from above (press **C**). Every climb is a timed **segment**: VeloForge finds them on each route (imported ones too), shows your time and your best as you ride, cheers a new personal record, and keeps a table of your records. Make a **random route** whenever you like (choose the scenery, length, how hilly and whether it is a loop; each has its own bends, climbs and name), or import any `.gpx` file to ride a real route (**Settings → Routes → Import a GPX route…**). A route that ends away from its start, like a climb to a summit, is ridden **point to point**: it finishes at the top, and if your workout is still going the road carries on beyond the finish. The land reaches to the mountains on the horizon. A ride can **start by itself** after 10 s of pedalling (**Settings → Riding → Auto-start**), and **finishes by itself** when its workout is done (press **Keep riding** to cool down first). A **dashboard** view shows the numbers instead (press **V**).
-- **Metric or imperial**: km/h, km, metres and kg, or mph, miles, feet and pounds, everywhere in the app.
-- **Phone remote**: your phone shows the live numbers, the interval, the climb and drafting, and starts, pauses, skips steps, changes the intensity, the gear, the view or the camera, over your home Wi-Fi.
-- **intervals.icu**: the rides you plan there appear in your calendar, and finished rides upload by themselves.
-- **Strava**: finished rides upload by themselves, as indoor rides (connect once in **Settings → Connections → Strava**, through your own free Strava API application; VeloForge shows you how).
-- **Progress**, in three views: an **overview** (your totals, fitness, fatigue and form, weekly hours and monthly totals), **power** (your power curve, your best for each key duration, and FTP history) and **records** (your best time on each climb and lap, route by route).
-- **Heart rate, power and cadence sensors**, with heart rate zones from your max or your threshold heart rate (the 20-minute FTP test measures it), and noise detection that ignores a strap reading nonsense.
-- **Audio cues**: a 3-2-1 countdown before interval changes, a chime at the end, and a warning if the trainer disconnects.
-- **Your rides**: every ride is saved as a `.fit` and a `.tcx` file for Strava, Garmin Connect, intervals.icu, TrainingPeaks or GoldenCheetah, with a lap for each workout interval so every effort shows up on its own. History shows charts, time in zones and best efforts. A ride survives crashes and power cuts and is recovered on the next start.
+**Train**
+
+- **Controls your smart trainer** over Bluetooth: ERG holds a target power, simulation follows the road. Standard FTMS trainers, and older Wahoo KICKR / SNAP firmware.
+- **Structured workouts**: about 30 built in, a drag-and-drop builder for your own, and `.zwo` import and export.
+- **Training plans** on the days you ride, in a calendar that moves a missed workout and suggests an easier ride when you're tired.
+- **Heart-rate rides**: the trainer sets the power that holds your target heart rate.
+- **Virtual shifting** for a single-cog bike such as a **Zwift Cog**, with a **Zwift Click**, the keyboard or your phone.
+
+**Ride**
+
+- **A 3D world**: farmland, lakes, mountains, an island coast, a hairpin climb and the Japanese countryside, by day, at sunset or at night, in any weather.
+- **Your rider** on an aero or classic bike, in the kit colours you choose, climbing out of the saddle and tucking on descents.
+- **Routes**: the built-in ones, a random route whenever you like, or any `.gpx` file. Every climb is a timed segment.
+- **Ride with someone**: a pacer or a ghost of your best ride, and draft behind them.
+- **A dashboard** of big numbers instead of the 3D view, and a **phone remote** over your home Wi-Fi.
+
+**After the ride**
+
+- **Your rides** saved as `.fit` and `.tcx` files, with charts, zones and best efforts in History.
+- **Progress**: your totals, fitness and form, power curve, FTP history and climb records.
+- **Strava and intervals.icu**: finished rides upload by themselves, and intervals.icu plans appear in your calendar.
+
+It also works in metric or imperial, reads heart rate, power and cadence sensors, and counts you into each interval with a 3-2-1.
 
 | | |
 |---|---|
@@ -124,7 +132,15 @@ Shortcuts: **Space** start/pause, **↑/↓** intensity / slope / difficulty / t
 
 **Zwift Click**: press one of its buttons to wake it, then **Scan** and **Connect** it in **Devices**, like a trainer; VeloForge reconnects it next time. **+** shifts up, **−** shifts down, and its card shows each press. The Click speaks Zwift's own Bluetooth protocol, which VeloForge reads as worked out by the open-source projects [zwiftplay](https://github.com/ajchellew/zwiftplay) and [BikeControl](https://github.com/OpenBikeControl/bikecontrol) and by [makinolo.com](https://www.makinolo.com/blog/2024/07/26/zwift-ride-protocol/). The **Click (v1)** is supported. The **Click v2** shows as two devices, one per half: connect both. Its right half (+) works; Zwift locks its left half (−) to Zwift's own app until Zwift has unlocked it, so while it is locked, **B** on the right half shifts down. A Zwift Ride's shift buttons should work the same way but have not been tried; the Zwift Play encrypts its buttons and is not supported. A Click talks to one app at a time, so close Zwift and Zwift Companion first. Support for the Click is new: if it does not work, send the log (**Devices → Copy log**).
 
-**Ride with**: the menu next to the route lets you ride alone, with a **pacer** holding a steady power (with the same weight and bike as you), or against a **ghost**: a replay of one of your earlier rides on the same route, fastest first. The gap shows in metres (pacer) or seconds (ghost). Riding a few metres behind either one saves effort, as on the road: the dashboard shows **DRAFT** and how much you save (switch it off in **Settings → Riding**).
+**Ride with**: the menu next to the route lets you ride alone, with a **pacer** holding a steady power (with the same weight and bike as you), or against a **ghost**: a replay of one of your earlier rides on the same route, fastest first. The gap shows in metres (pacer) or seconds (ghost). Riding a few metres behind either one saves effort, as on the road, up to a third less air to push: the dashboard shows **DRAFT** and how much you save (switch it off in **Settings → Riding**).
+
+**Routes**: ride a built-in route, make a **random route** (choose the scenery, length, how hilly and whether it is a loop; each has its own bends, climbs and name), or import any `.gpx` file to ride a real road (**Settings → Routes → Import a GPX route…**). A route that ends away from its start, like a climb to a summit, is ridden **point to point**: it finishes at the top, and if your workout is still going the road carries on beyond the finish. Every climb is a timed **segment**: VeloForge finds them on each route (imported ones too), shows your time and your best as you ride, cheers a new personal record, and keeps your records in **Progress**.
+
+**Your rider** pedals with natural ankle movement, breathes harder as the effort rises, stands on steep climbs, tucks on fast descents and moves their hands between the hoods, the tops and the drops. Choose the aero road bike or the classic one, its frame colour, and your jersey, helmet, gloves, socks and shoes in **Settings → Profile**. Press **C** to watch from behind, close up, alongside or from above.
+
+**Starting and finishing**: a ride can **start by itself** after 10 s of pedalling (**Settings → Riding → Auto-start**), and **finishes by itself** when its workout is done (press **Keep riding** to cool down first).
+
+**Sensors and sound**: heart rate, power and cadence sensors connect in **Devices**. Heart rate zones come from your max or your threshold heart rate (the 20-minute FTP test measures it), and a strap reading nonsense is ignored. A 3-2-1 countdown sounds before each interval change, a chime at the end, and a warning if the trainer disconnects.
 
 **Time of day and weather**: the menu next to *3D* sets day, sunset or night (with stars, a moon and a bike light) and clear, cloudy, fog or rain. The same choices are in **Settings → Display**.
 
@@ -140,11 +156,12 @@ Shortcuts: **Space** start/pause, **↑/↓** intensity / slope / difficulty / t
 
 ### Workouts and plans
 
-- **Workouts**: browse the library, see each workout's profile and training stress, click **Ride now**, or **Add to calendar**. Use **New** or **Copy to custom** to build your own.
-- **Calendar & Plan**: pick a goal, a start date, the number of weeks and your riding days, then **Generate plan**. Click any day to ride, move, tick off or remove a workout.
+- **Workouts**: about 30 built in (recovery, endurance, tempo, sweet spot, threshold, VO2 max, sprints, ramp test, 20-minute test). Browse the library, see each workout's profile and training stress, click **Ride now**, or **Add to calendar**. Use **New** or **Copy to custom** to build your own: drag blocks to set their power and length, or to move them, with undo. Steps can have a cadence target, shown next to your live cadence (green when you're within 5 rpm). **Export as .zwo** saves any workout for other apps.
+- **Calendar & Plan**: pick a goal (FTP builder, aerobic base or maintenance), a start date, the number of weeks and your riding days, then **Generate plan**: three build weeks, then a recovery week. Click any day to ride, move, tick off or remove a workout.
 - **Missed and tired**: when you miss a planned workout, the calendar offers to move it to your next free day or skip it. When your form (Progress tab) shows you're very tired, the Ride screen suggests an easier ride for today.
 - **intervals.icu**: in **Settings → Connections → intervals.icu**, enter your athlete ID and API key (on intervals.icu: Settings → Developer Settings). Rides you plan on intervals.icu for the next four weeks appear in the calendar, and finished rides are uploaded automatically (or with **Upload** in History).
-- **Other sources**: download a workout as **Zwift (.zwo)** and drag the file onto the VeloForge window.
+- **Strava**: connect once in **Settings → Connections → Strava**, through your own free Strava API application (VeloForge shows you how). Finished rides then upload by themselves, as indoor rides.
+- **Other sources**: download a workout as **Zwift (.zwo)** from intervals.icu, TrainerRoad, WhatsOnZwift or elsewhere, and drag the file onto the VeloForge window.
 
 ### Phone remote
 
@@ -186,6 +203,8 @@ Everything stays on your computer in `~/.local/share/veloforge/` (on Windows: `%
 | `strava.json` | your Strava app's ID and secret and the access it was given (readable only by you) |
 | `activities/*.fit`, `*.tcx` | your rides |
 | `veloforge.log` | the log, for troubleshooting |
+
+Each ride is a `.fit` and a `.tcx` file, ready for Strava, Garmin Connect, intervals.icu, TrainingPeaks or GoldenCheetah, with a lap for each workout interval so every effort shows on its own. A ride survives crashes and power cuts and is recovered on the next start.
 
 Deleting a ride in **History** moves its files to the Trash (the Recycle Bin on Windows), so you can restore it from there. Set `VELOFORGE_DATA=/some/dir` to use a different folder.
 
