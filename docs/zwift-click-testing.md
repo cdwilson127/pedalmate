@@ -13,9 +13,9 @@ a real one. It takes about 10 minutes.
 
 ## 1. Turn on virtual shifting
 
-1. Open **Devices**.
-2. Tick **Virtual shifting (for a single-cog setup like Zwift Cog)**.
-3. Connect your trainer as usual if it isn't already.
+1. Open **Settings › Riding**.
+2. Under **Virtual shifting**, tick **Use virtual shifting**.
+3. In **Devices**, connect your trainer as usual if it isn't already.
 
 ## 2. Pair the Click
 
@@ -24,7 +24,7 @@ a real one. It takes about 10 minutes.
 3. The Click appears as **Zwift Click** with the label *Shift buttons
    (Zwift)*. A **Click v2** appears twice, as *right half (+)* and
    *left half (−)*: connect both.
-4. Press **Connect**. Under **Connections** its card should say
+4. Press **Connect**. Under **Your devices** its card should say
    *Press + or − to try it*.
 
 ## 3. Check the gear changes
@@ -32,8 +32,9 @@ a real one. It takes about 10 minutes.
 1. Press **+** a few times, then **−** a few times.
 2. On the Click's card in **Devices**, the press count and *last: +* or
    *last: −* should change with each press.
-3. The gear under **Virtual shifting** (e.g. *50x21 · gear 10/15*) should
-   go up with **+** and down with **−**, lighting up orange for a moment.
+3. In **Settings › Riding**, the gear under **Virtual shifting** (e.g.
+   *50x21 · gear 10/15*) should go up with **+** and down with **−**,
+   lighting up orange for a moment.
 4. Go to **Ride** and start a **Free ride**. Pedal steadily and shift:
    the gear shows at the top right of the 3D view, and pedalling should
    get harder with **+** and easier with **−**, coming on smoothly over

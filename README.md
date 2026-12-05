@@ -104,7 +104,7 @@ VeloForge runs on macOS 11 Big Sur or newer, on Apple Silicon and Intel Macs (on
 
 ## Getting started
 
-1. On first start, choose metric or imperial units and enter your **FTP**, weight and **max heart rate**. If you don't know your FTP, start with 2.5 × your weight in kg and ride the **Ramp Test**.
+1. On first start, a short welcome asks for your units, weight, **FTP** and **max heart rate**, then sends you to connect your trainer or to try the simulator. If you don't know your FTP, start with 2.5 × your weight in kg and ride the **Ramp Test**.
 2. Open **Devices**, pedal to wake your trainer, click **Scan**, then **Connect** next to it. Do the same for a heart rate strap. VeloForge remembers your devices and reconnects them automatically.
 3. Go to **Ride**, choose **Workout**, **Free ride**, **Slope** or **Heart rate**, and press **Start** (or Space).
 4. Press **Finish** when you're done. The ride goes to History and ticks off the planned workout in your calendar.
@@ -128,7 +128,7 @@ Shortcuts: **Space** start/pause, **↑/↓** intensity / slope / difficulty / t
 
 **Time of day and weather**: the menu next to *3D* sets day, sunset or night (with stars, a moon and a bike light) and clear, cloudy, fog or rain. The same choices are in **Settings → Display**.
 
-**On screen while you ride**: your power with its zone, target, cadence and heart rate on the left; speed, distance, time, gradient and climbing on the right; a map of the route and its profile, coloured by gradient, along the bottom; and the controls you need on the bike (view, sky, pause, finish, skip, intensity or difficulty) in a panel at the top. **Home**, the first screen, shows today's workout on a postcard of your route (painted in its scenery's colours for the time of day), your week in figures (time, training load, distance and form), the week day by day, your last rides and what's coming up, and the bar along its bottom sets up the ride: the kind of ride, the workout, the route and who to ride with.
+**On screen while you ride**: your power with its zone, target, cadence and heart rate on the left; speed, distance, time, gradient and climbing on the right; a map of the route and its profile, coloured by gradient, along the bottom; and the controls you need on the bike (view, sky, pause, finish, skip, intensity or difficulty) in a panel at the top. **Home**, the first screen, shows today's workout on a postcard of your route (painted in its scenery's colours for the time of day), your week in figures (time, training load, distance and form), the week day by day, your last rides and what's coming up, and the bar along its bottom sets up the ride: the kind of ride, the workout, the route and who to ride with. Each measure keeps one colour on every screen and on the phone: time yellow, distance blue, speed cyan, power green, cadence mint, heart rate red, training load purple and climbing green.
 
 **Units**: metric or imperial, chosen on the welcome screen or in **Settings → Riding**. Everything is stored in metric, so you can switch at any time.
 
