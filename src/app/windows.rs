@@ -62,9 +62,13 @@ impl App {
                 let to_foot = |ui: &mut egui::Ui| {
                     ui.add_space((ui.available_height() - FOOT).max(12.0));
                 };
+                // In a row of its own: in a column the label would sit to the left.
                 let back = |ui: &mut egui::Ui| {
-                    ui.add(egui::Button::new("Back").min_size(Vec2::new(84.0, FOOT)))
-                        .clicked()
+                    ui.horizontal(|ui| {
+                        ui.add(egui::Button::new("Back").min_size(Vec2::new(84.0, FOOT)))
+                            .clicked()
+                    })
+                    .inner
                 };
                 ui.allocate_ui_with_layout(
                     Vec2::new(ui.available_width(), BODY),
