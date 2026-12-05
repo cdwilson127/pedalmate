@@ -45,12 +45,14 @@ const ATTEMPTS: [(u16, u8); 2] = [(0, 24), (0, 0)];
 
 fn run(attempt: usize) -> eframe::Result {
     let (msaa, depth) = ATTEMPTS[attempt];
+    // `--film`: the trailer is filmed in a window of its own size.
+    let film = app::film_size(&std::env::args().collect::<Vec<_>>());
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_title("VeloForge")
             .with_app_id("veloforge")
-            .with_inner_size([1360.0, 860.0])
-            .with_min_inner_size([900.0, 600.0])
+            .with_inner_size(film.unwrap_or([1360.0, 860.0]))
+            .with_min_inner_size(film.map_or([900.0, 600.0], |_| [64.0, 64.0]))
             .with_icon(std::sync::Arc::new(eframe::egui::IconData {
                 rgba: include_bytes!("../packaging/icons/veloforge-64.rgba").to_vec(),
                 width: 64,
@@ -63,6 +65,7 @@ fn run(attempt: usize) -> eframe::Result {
         },
         multisampling: msaa,
         depth_buffer: depth,
+        persist_window: film.is_none(),
         ..Default::default()
     };
     eframe::run_native(

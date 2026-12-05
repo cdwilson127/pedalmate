@@ -526,6 +526,7 @@ impl App {
                 s.shoe_colour,
             ],
             bottle: s.bottle_colour,
+            aim: None,
         }
     }
 
@@ -545,7 +546,10 @@ impl App {
         // stable_dt is only a guess (a 60th of a second) whenever the app
         // waits for its frame-rate limit, which slowed the 3D world (wind,
         // posture, camera) to half speed at 30 fps.
-        let dt = ui.ctx().input(|i| i.unstable_dt as f64).clamp(0.0, 0.1);
+        let dt = match &self.film {
+            Some(f) => f.view_dt(),
+            None => ui.ctx().input(|i| i.unstable_dt as f64).clamp(0.0, 0.1),
+        };
         // Without a trainer, a notice on the view leads to Devices.
         let view_3d = self.store.settings.view_3d;
         let chart_h = 104.0;
@@ -589,7 +593,8 @@ impl App {
             self.notify("Using the simple 3D view (the detailed one is not supported here — see the log in Devices)");
         }
         let riders = self.scene_riders();
-        let scene = Self::scene_of(
+        let (d, lane) = (riders[0].d, riders[0].lateral);
+        let mut scene = Self::scene_of(
             &self.store.settings,
             &self.routes[self.route_idx],
             riders,
@@ -597,6 +602,10 @@ impl App {
             dt,
             self.store.settings.camera,
         );
+        if let Some(f) = &mut self.film {
+            scene.aim = f.aim(scene.route, d, lane);
+        }
+        let clean = self.film_clean();
         let plan = self.hud_plan(view, controls);
         let gpu = self.store.settings.gpu_3d && self.gpu_capable && self.gpu.error().is_none();
         let clip = painter.with_clip_rect(view);
@@ -606,8 +615,9 @@ impl App {
                 0 => s.gfx_quality.render_scale(),
                 pct => pct as f32 / 100.0,
             };
+            let glass = if clean { Vec::new() } else { plan.glass() };
             self.gpu
-                .draw(&clip, view, &scene, s.gfx_quality, scale, &plan.glass());
+                .draw(&clip, view, &scene, s.gfx_quality, scale, &glass);
             if self.bench.is_some() {
                 let gpu_ms = self.gpu.gpu_ms();
                 let size = (
@@ -618,6 +628,9 @@ impl App {
             }
         } else {
             self.world.draw(&clip, view, &scene);
+        }
+        if clean {
+            return;
         }
         self.hud(&painter, view, &plan, gpu && self.gpu.frosts_glass());
         self.controls_panel(

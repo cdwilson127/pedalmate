@@ -454,6 +454,18 @@ pub struct Scene<'a> {
     /// riders wear the usual kit, in their own jerseys.
     pub kit: [[u8; 3]; 4],
     pub bottle: [u8; 3],
+    /// A camera placed by hand instead of `camera`'s (the trailer's capture
+    /// mode, `--film`); the detailed view follows it exactly.
+    pub aim: Option<Aim>,
+}
+
+/// An eye, the point it looks at (as [east, up, north] in metres) and the
+/// lens's vertical field of view in degrees.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Aim {
+    pub eye: [f64; 3],
+    pub target: [f64; 3],
+    pub fov: f32,
 }
 
 /// Your lane, and the one a companion rides in (to your left).

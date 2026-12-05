@@ -27,6 +27,7 @@ use std::time::Instant;
 mod bench;
 mod calendar_screen;
 mod devices_screen;
+mod film;
 mod history_screen;
 mod home_screen;
 mod hud;
@@ -299,6 +300,13 @@ pub struct App {
     /// What the last check for a newer version found.
     update: Option<crate::update::Status>,
     update_rx: Option<std::sync::mpsc::Receiver<crate::update::Status>>,
+    /// `--film`: filming the trailer, a frame at a time.
+    film: Option<film::Film>,
+}
+
+/// The window's size in pixels when filming the trailer (`--film`).
+pub fn film_size(args: &[String]) -> Option<[f32; 2]> {
+    film::window_size(args)
 }
 
 impl App {
@@ -434,6 +442,7 @@ impl App {
                 .and_then(|v| v.parse().ok()),
             graphics: String::new(),
             tired_dismissed: None,
+            film: None,
             store,
         };
         app.rebuild_routes();
@@ -487,6 +496,14 @@ impl App {
         }
         // `--demo`: ride the simulator straight away, no hardware needed.
         let args: Vec<String> = std::env::args().collect();
+        // `--film <dir>`: the trailer's capture mode (see `film.rs`).
+        match film::Film::from_args(&args) {
+            Ok(f) => app.film = f,
+            Err(e) => {
+                eprintln!("veloforge: {e}");
+                std::process::exit(2);
+            }
+        }
         // `--bench [seconds]`: ride the Valley Loop (or `--route`, from
         // `--km`) with the simulator and measure how fast the 3D view
         // draws, then print it and quit.
@@ -585,6 +602,9 @@ impl App {
             }
             app.ride.start();
             app.tab = Tab::Ride;
+            if let Some(tab) = app.film.as_ref().and_then(|f| f.tab.clone()) {
+                app.film_tab(&tab);
+            }
             return app;
         }
         // Offer today's planned workout on the ride screen.
@@ -596,6 +616,9 @@ impl App {
             .cloned()
         {
             app.load_ride(Some(p.workout_id), Some(p.date));
+        }
+        if let Some(tab) = app.film.as_ref().and_then(|f| f.tab.clone()) {
+            app.film_tab(&tab);
         }
         app
     }
@@ -1013,6 +1036,17 @@ impl App {
         // integrate in small steps so physics and timing stay accurate.
         let mut dt = self.last_frame.elapsed().as_secs_f64().min(5.0);
         self.last_frame = Instant::now();
+        if self.film.is_some() {
+            // Filming: the ride moves on a frame's time each frame, held
+            // while the 3D world is not ready to be filmed.
+            let s = &self.store.settings;
+            let gpu = s.view_3d && s.gpu_3d && self.gpu_capable && self.gpu.error().is_none();
+            let ready = self.tab != Tab::Ride || !gpu || self.gpu.settled();
+            let riding = fresh(&self.metrics.power).unwrap_or(0.0) > 0.0;
+            if let Some(f) = &mut self.film {
+                dt = f.begin_frame(ready, riding);
+            }
+        }
         let s = &self.store.settings;
         let live = Live {
             power: fresh(&self.metrics.power).unwrap_or(0.0),
@@ -1040,6 +1074,25 @@ impl App {
                     .update(step, live, route, phys, s.ftp, s.difficulty, s.auto_pause)
             {
                 control = Some(c);
+            }
+        }
+        if let Some((at, gap)) = self.film.as_mut().and_then(|f| f.take_place()) {
+            if let Some(at) = at {
+                self.ride.distance = at;
+            }
+            // A pacer rides on from beside you; a ghost keeps to its own
+            // ride, so you are moved to be behind it.
+            match (gap, &mut self.ride.companion) {
+                (Some(gap), Some(ride::Companion::Pacer(p))) => {
+                    p.distance = self.ride.distance + gap;
+                    p.speed = self.ride.speed;
+                }
+                (Some(gap), Some(ride::Companion::Ghost(_))) => {
+                    if let Some(c) = self.ride.companion_distance() {
+                        self.ride.distance = c - gap;
+                    }
+                }
+                _ => {}
             }
         }
         if let Some(c) = control {
@@ -1202,13 +1255,16 @@ impl eframe::App for App {
         {
             self.icu_sync();
         }
-        if self.ride_active()
+        // Filming keeps nothing: no checkpoints, no saved settings.
+        let keep = self.film.is_none();
+        if keep
+            && self.ride_active()
             && self.ride.samples.len() >= 10
             && self.last_checkpoint.elapsed().as_secs() >= 60
         {
             self.checkpoint();
         }
-        if self.dirty && self.last_save.elapsed().as_secs_f32() > 2.0 {
+        if keep && self.dirty && self.last_save.elapsed().as_secs_f32() > 2.0 {
             self.save_now();
         }
         self.pump_remote(ctx);
@@ -1234,11 +1290,30 @@ impl eframe::App for App {
                 .mark_frame(&ctx.layer_painter(egui::LayerId::background()), false);
         }
         self.ui_frame(ui, frame);
+        if let Some(f) = &mut self.film {
+            f.end_frame(&ctx);
+        }
         if self.bench.is_some() {
             let top = egui::LayerId::new(egui::Order::Debug, egui::Id::unique("bench-end"));
             self.gpu.mark_frame(&ctx.layer_painter(top), true);
         }
         self.frame_marks.1 = Some(Instant::now());
+    }
+
+    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {
+        // Filming: no pointer hovers over the screen, wherever it rests.
+        if self.film.is_some() {
+            raw.events.retain(|e| {
+                !matches!(
+                    e,
+                    egui::Event::PointerMoved(_)
+                        | egui::Event::MouseMoved(_)
+                        | egui::Event::PointerButton { .. }
+                        | egui::Event::MouseWheel { .. }
+                )
+            });
+            raw.events.push(egui::Event::PointerGone);
+        }
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
@@ -1317,14 +1392,22 @@ impl App {
             }
         }
 
-        egui::Panel::top("tabs")
-            .frame(
-                egui::Frame::new()
-                    .fill(theme::BAR)
-                    .inner_margin(egui::Margin::symmetric(10, 8)),
-            )
-            .show(ui, |ui| self.top_bar(ui));
-        egui::CentralPanel::default_margins().show(ui, |ui| match self.tab {
+        if !self.film_clean() {
+            egui::Panel::top("tabs")
+                .frame(
+                    egui::Frame::new()
+                        .fill(theme::BAR)
+                        .inner_margin(egui::Margin::symmetric(10, 8)),
+                )
+                .show(ui, |ui| self.top_bar(ui));
+        }
+        // Filming the world alone: it fills the window, edge to edge.
+        let panel = if self.film_clean() {
+            egui::CentralPanel::no_frame()
+        } else {
+            egui::CentralPanel::default_margins()
+        };
+        panel.show(ui, |ui| match self.tab {
             Tab::Home => self.home_tab(ui),
             Tab::Ride => self.ride_tab(ui),
             Tab::Workouts => self.workouts_tab(ui),
@@ -1337,7 +1420,7 @@ impl App {
         self.modals(&ctx);
         self.auto_finish_card(&ctx);
 
-        if let Some((msg, at)) = &self.toast {
+        if let Some((msg, at)) = self.toast.as_ref().filter(|_| !self.film_clean()) {
             if at.elapsed().as_secs_f32() < 4.0 {
                 egui::Area::new(egui::Id::unique("toast"))
                     .anchor(Align2::CENTER_BOTTOM, [0.0, -24.0])

@@ -434,6 +434,8 @@ pub struct GpuWorld {
     route: Option<Arc<Route>>,
     terrain: Option<CurrentTerrain>,
     pending: bool,
+    /// The distant land has come for this route (`settled`).
+    far_seen: bool,
     yaw: f64,
     pitch: f64,
     initialised: bool,
@@ -461,6 +463,7 @@ impl Default for GpuWorld {
             route: None,
             terrain: None,
             pending: false,
+            far_seen: false,
             yaw: 0.0,
             pitch: 0.0,
             initialised: false,
@@ -579,6 +582,12 @@ fn wrap_angle(a: f64) -> f64 {
 }
 
 impl GpuWorld {
+    /// The land around the camera and in the distance has come and none is
+    /// on its way (the trailer's capture mode waits for it).
+    pub fn settled(&self) -> bool {
+        self.terrain.is_some() && !self.pending && self.far_seen
+    }
+
     /// Why the GPU renderer gave up, if it did.
     pub fn error(&self) -> Option<String> {
         self.gl.lock().ok().and_then(|g| g.error.clone())
@@ -687,6 +696,7 @@ impl GpuWorld {
             self.water_side = inside_of(route);
             self.terrain = None;
             self.pending = false;
+            self.far_seen = false;
             self.initialised = false;
         }
         let route_arc = self.route.clone().unwrap();
@@ -705,11 +715,16 @@ impl GpuWorld {
             .first()
             .map(|r| r.lateral)
             .unwrap_or(crate::world::LANE);
-        let ([cx, cy, cz], target) = scene.camera.rig(route, d, my_lane);
+        let ([cx, cy, cz], target) = match scene.aim {
+            Some(a) => (a.eye, a.target),
+            None => scene.camera.rig(route, d, my_lane),
+        };
         let (dx, dy, dz) = (target[0] - cx, target[1] - cy, target[2] - cz);
         let yaw_t = dx.atan2(dz);
-        let pitch_t = dy.atan2((dx * dx + dz * dz).sqrt()).clamp(-0.5, 0.5);
-        if !self.initialised || wrap_angle(yaw_t - self.yaw).abs() > 1.2 {
+        // A camera placed by hand looks exactly where it is aimed.
+        let tilt = if scene.aim.is_some() { 1.3 } else { 0.5 };
+        let pitch_t = dy.atan2((dx * dx + dz * dz).sqrt()).clamp(-tilt, tilt);
+        if !self.initialised || scene.aim.is_some() || wrap_angle(yaw_t - self.yaw).abs() > 1.2 {
             self.yaw = yaw_t;
             self.pitch = pitch_t;
             self.initialised = true;
@@ -737,7 +752,10 @@ impl GpuWorld {
                     self.pending = false;
                     upload = Some(Arc::new(*t));
                 }
-                Built::Far(t) if t.route_id == route.id => far = Some(Arc::new(t)),
+                Built::Far(t) if t.route_id == route.id => {
+                    self.far_seen = true;
+                    far = Some(Arc::new(t));
+                }
                 _ => {}
             }
         }
@@ -765,7 +783,8 @@ impl GpuWorld {
             -(self.yaw.cos() * self.pitch.cos()) as f32,
         ];
         let aspect = rect.width() / rect.height().max(1.0);
-        let proj = perspective(55f32.to_radians(), aspect, 0.25, 12000.0);
+        let fov = scene.aim.map_or(55.0, |a| a.fov);
+        let proj = perspective(fov.to_radians(), aspect, 0.25, 12000.0);
         let view = look_at(eye, add(eye, fwd), [0.0, 1.0, 0.0]);
         let vp = mul(&proj, &view);
         let inv_vp = invert(&vp).unwrap_or([0.0; 16]);
