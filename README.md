@@ -114,7 +114,7 @@ VeloForge runs on macOS 11 Big Sur or newer, on Apple Silicon and Intel Macs (on
 
 1. On first start, a short welcome asks for your units, weight, **FTP** and **max heart rate**, then sends you to connect your trainer or to try the simulator. If you don't know your FTP, start with 2.5 × your weight in kg and ride the **Ramp Test**.
 2. Open **Devices**, pedal to wake your trainer, click **Scan**, then **Connect** next to it. Do the same for a heart rate strap. VeloForge remembers your devices and reconnects them automatically.
-3. Go to **Ride**, choose **Workout**, **Free ride**, **Slope** or **Heart rate**, and press **Start** (or Space).
+3. On **Home**, the bar along the bottom sets up the ride: choose **Workout**, **Free ride**, **Slope** or **Heart rate**, the workout, the route and who to ride with, then press **Ride**. Home also shows today's workout on a postcard of your route, your week, your last rides and what's coming up.
 4. Press **Finish** when you're done. The ride goes to History and ticks off the planned workout in your calendar.
 
 ### Riding
@@ -126,33 +126,56 @@ VeloForge runs on macOS 11 Big Sur or newer, on Apple Silicon and Intel Macs (on
 | **Slope** | A fixed gradient of your choice (↑/↓ changes it). |
 | **Heart rate** | Choose a target heart rate (↑/↓ changes it by 2 bpm). The trainer's power is adjusted gently every few seconds to hold it. If the strap drops out, the power stays where it was. |
 
-Shortcuts: **Space** start/pause, **↑/↓** intensity / slope / difficulty / target heart rate, **+/−** (or **]/[**) shift gear with virtual shifting, **N** skip step, **V** 3D view ↔ dashboard, **C** camera. By default the clock pauses automatically when you stop pedalling.
+Shortcuts: **Space** start/pause, **↑/↓** intensity / slope / difficulty / target heart rate, **+/−** (or **]/[**) shift gear, **N** skip step, **V** 3D view ↔ dashboard, **C** camera.
 
-**Virtual shifting** (a single cog, like a Zwift Cog): tick **Settings → Riding → Virtual shifting**. VeloForge then has gears from 34x34 up to 50x11 (15 of them, without the crossed ones), starting in the middle and remembered from ride to ride. From your cadence, the gear and a 700x25c wheel it works out how fast you'd go, and asks the trainer for the power that speed needs on the road (in ERG), eased in over about a second so a shift or a change of gradient never jolts. Stop pedalling and the trainer goes light. Your speed and distance still come from the power you actually ride, as without gears. The gear shows over the 3D view, on the dashboard and on the phone, and lights up as you shift. It needs your cadence, from the trainer or a cadence sensor: without one the trainer follows the road as usual, and the app says so. In a workout's power targets (and in heart-rate rides) the trainer holds the power and the gears rest; free-ride steps use them. Leave it off if your bike has a real cassette. To try it without a trainer: `veloforge --demo --gears`.
+**On screen**
 
-**Zwift Click**: press one of its buttons to wake it, then **Scan** and **Connect** it in **Devices**, like a trainer; VeloForge reconnects it next time. **+** shifts up, **−** shifts down, and its card shows each press. The Click speaks Zwift's own Bluetooth protocol, which VeloForge reads as worked out by the open-source projects [zwiftplay](https://github.com/ajchellew/zwiftplay) and [BikeControl](https://github.com/OpenBikeControl/bikecontrol) and by [makinolo.com](https://www.makinolo.com/blog/2024/07/26/zwift-ride-protocol/). The **Click (v1)** is supported. The **Click v2** shows as two devices, one per half: connect both. Its right half (+) works; Zwift locks its left half (−) to Zwift's own app until Zwift has unlocked it, so while it is locked, **B** on the right half shifts down. A Zwift Ride's shift buttons should work the same way but have not been tried; the Zwift Play encrypts its buttons and is not supported. A Click talks to one app at a time, so close Zwift and Zwift Companion first. Support for the Click is new: if it does not work, send the log (**Devices → Copy log**).
+- Left: your power with its zone, the target, cadence and heart rate. Right: speed, distance, time, gradient and climbing.
+- Along the bottom: a map of the route and its profile, coloured by gradient. At the top: the controls you need on the bike.
+- Each measure keeps one colour, here and on every screen: time yellow, distance blue, speed cyan, power green, cadence mint, heart rate red, training load purple, climbing green.
+- **V** swaps the 3D view for a **dashboard** of big numbers. **C** watches from behind, close up, alongside or from above.
+- The menu next to *3D* sets the time of day (day, sunset, or night with stars, a moon and a bike light) and the weather (clear, cloudy, fog or rain).
 
-**Ride with**: the menu next to the route lets you ride alone, with a **pacer** holding a steady power (with the same weight and bike as you), or against a **ghost**: a replay of one of your earlier rides on the same route, fastest first. The gap shows in metres (pacer) or seconds (ghost). Riding a few metres behind either one saves effort, as on the road, up to a third less air to push: the dashboard shows **DRAFT** and how much you save (switch it off in **Settings → Riding**).
+**Routes and riding with others**
 
-**Routes**: ride a built-in route, make a **random route** (choose the scenery, length, how hilly and whether it is a loop; each has its own bends, climbs and name), or import any `.gpx` file to ride a real road (**Settings → Routes → Import a GPX route…**). A route that ends away from its start, like a climb to a summit, is ridden **point to point**: it finishes at the top, and if your workout is still going the road carries on beyond the finish. Every climb is a timed **segment**: VeloForge finds them on each route (imported ones too), shows your time and your best as you ride, cheers a new personal record, and keeps your records in **Progress**.
+- Ride a built-in route, make a **random route** (choose the scenery, length, how hilly and whether it loops), or import any `.gpx` file (**Settings → Routes → Import a GPX route…**).
+- A route that ends away from its start, like a climb to a summit, is ridden **point to point**: it finishes at the top, and if your workout is still going the road carries on.
+- Every climb is a timed **segment**: your time and your best show as you ride, a new record is cheered, and **Progress** keeps them.
+- **Ride with** a **pacer** at a steady power, or against a **ghost** of one of your earlier rides on the route; the gap shows in metres or seconds. Sit a few metres behind and you **draft**: up to a third less air to push (switch it off in **Settings → Riding**).
 
-**Your rider** pedals with natural ankle movement, breathes harder as the effort rises, stands on steep climbs, tucks on fast descents and moves their hands between the hoods, the tops and the drops. Choose the aero road bike or the classic one, its frame colour, and your jersey, helmet, gloves, socks and shoes in **Settings → Profile**. Press **C** to watch from behind, close up, alongside or from above.
+**Your rider**
 
-**Starting and finishing**: a ride can **start by itself** after 10 s of pedalling (**Settings → Riding → Auto-start**), and **finishes by itself** when its workout is done (press **Keep riding** to cool down first).
+- Pedals with natural ankle movement, breathes harder as the effort rises, stands on steep climbs, tucks on descents and moves their hands between the hoods, the tops and the drops.
+- Choose the aero or classic bike, its frame colour, and your jersey, helmet, gloves, socks and shoes in **Settings → Profile**.
 
-**Sensors and sound**: heart rate, power and cadence sensors connect in **Devices**. Heart rate zones come from your max or your threshold heart rate (the 20-minute FTP test measures it), and a strap reading nonsense is ignored. A 3-2-1 countdown sounds before each interval change, a chime at the end, and a warning if the trainer disconnects.
+**Sensors and sound**
 
-**Time of day and weather**: the menu next to *3D* sets day, sunset or night (with stars, a moon and a bike light) and clear, cloudy, fog or rain. The same choices are in **Settings → Display**.
+- Heart rate, power and cadence sensors connect in **Devices**. Heart rate zones come from your max or threshold heart rate (the 20-minute FTP test measures it), and a strap reading nonsense is ignored.
+- A 3-2-1 countdown before each interval change, a chime at the end, and a warning if the trainer disconnects.
 
-**On screen while you ride**: your power with its zone, target, cadence and heart rate on the left; speed, distance, time, gradient and climbing on the right; a map of the route and its profile, coloured by gradient, along the bottom; and the controls you need on the bike (view, sky, pause, finish, skip, intensity or difficulty) in a panel at the top. **Home**, the first screen, shows today's workout on a postcard of your route (painted in its scenery's colours for the time of day), your week in figures (time, training load, distance and form), the week day by day, your last rides and what's coming up, and the bar along its bottom sets up the ride: the kind of ride, the workout, the route and who to ride with. Each measure keeps one colour on every screen and on the phone: time yellow, distance blue, speed cyan, power green, cadence mint, heart rate red, training load purple and climbing green.
+**Settings worth knowing** (in **Settings → Riding** unless noted)
 
-**Units**: metric or imperial, chosen on the welcome screen or in **Settings → Riding**. Everything is stored in metric, so you can switch at any time.
+- **Auto-pause** stops the clock when you stop pedalling (on by default). **Auto-start** starts a ride after 10 s of pedalling. A workout **finishes by itself** when it's done; press **Keep riding** to cool down first.
+- **Speed** comes from the trainer's wheel speed when it reports one, or is worked out from your power, weight and the gradient.
+- **Units**: metric or imperial, switch any time; everything is stored in metric.
+- **Ride workouts and heart rate rides on the flat**: in a workout the trainer holds the power whatever the road does, so those hills don't count as climbing. Tick this to have speed and distance ignore them too, so rides of the same workout compare.
+- **The screen stays awake** while you ride, since pedalling isn't keyboard or mouse input. Pausing, finishing or ten minutes without pedalling lets it sleep again (**Settings → Display → Ride screen**).
 
-**Workouts on a route**: the trainer holds each step's power whatever the road does, so those hills don't count as climbing (only free rides, a workout's free-ride steps and slope rides climb), while your speed on screen still follows them. Tick **Settings → Riding → Ride workouts and heart rate rides on the flat** to have speed and distance ignore the hills too, so rides of the same workout compare; heart rate rides, where the trainer also holds a power, ride flat with it. A finished workout's chart shows its target steps behind your power.
+### Virtual shifting and the Zwift Click
 
-**The screen stays awake while you ride**: pedalling isn't keyboard or mouse input, so VeloForge asks the system not to dim, blank or lock the screen, or put the computer to sleep, while a ride or workout is running. Pausing, finishing, closing VeloForge or ten minutes without pedalling lets it sleep as usual. Switch it off in **Settings → Display → Ride screen**.
+For a bike with a single cog on the trainer, like a **Zwift Cog**. Leave it off if your bike has a real cassette.
 
-**Speed** comes from your trainer's wheel speed when it reports one, or is calculated from your power, weight and the gradient. Choose which in **Settings → Riding**.
+- **Turn it on** in **Settings → Riding → Virtual shifting**. You get 15 gears from 34x34 to 50x11, starting in the middle and remembered from ride to ride. Try it without a trainer with `veloforge --demo --gears`.
+- **How it works**: from your cadence and the gear, VeloForge works out how fast you'd go on the road and asks the trainer for the power that needs, eased in over a second so nothing jolts. Stop pedalling and the trainer goes light. Your speed and distance still come from the power you actually ride.
+- **It needs your cadence**, from the trainer or a cadence sensor; without one the trainer follows the road as usual, and the app says so. In a workout's power steps and in heart rate rides the trainer holds the power and the gears rest.
+- **Shift** with **+/−** (or **]/[**), on the phone remote, or with a **Zwift Click**. The gear shows over the 3D view, on the dashboard and on the phone.
+
+**Zwift Click**: close Zwift and Zwift Companion first (a Click talks to one app at a time), press a button to wake it, then **Scan** and **Connect** it in **Devices**. VeloForge reconnects it next time.
+
+- **Click (v1)**: supported. **+** shifts up, **−** shifts down.
+- **Click v2**: shows as two devices, one per half; connect both. Zwift locks the left half (−) to its own app until Zwift unlocks it, so meanwhile **B** on the right half shifts down.
+- **Zwift Ride** shift buttons should work the same way but haven't been tried. The **Zwift Play** encrypts its buttons and isn't supported.
+- Support is new: if it doesn't work, send the log (**Devices → Copy log**). VeloForge reads the Click's protocol as worked out by [zwiftplay](https://github.com/ajchellew/zwiftplay), [BikeControl](https://github.com/OpenBikeControl/bikecontrol) and [makinolo.com](https://www.makinolo.com/blog/2024/07/26/zwift-ride-protocol/).
 
 ### Workouts and plans
 
