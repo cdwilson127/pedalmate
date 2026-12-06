@@ -19,6 +19,7 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import edit as E  # noqa: E402
+import shots as S  # noqa: E402
 
 REPO = HERE.parents[1]
 FONTS = REPO / "assets" / "fonts"
@@ -55,13 +56,18 @@ def ramp(t, t0, t1):
 class Clip:
     """A shot's frames, read in order through ffmpeg (reopened to jump)."""
 
-    def __init__(self, path):
+    def __init__(self, path, size):
         self.path = path
         info = json.loads(subprocess.run(
             ["ffprobe", "-v", "error", "-select_streams", "v:0", "-count_packets", "-show_entries",
              "stream=width,height,nb_read_packets", "-of", "json", str(path)],
             capture_output=True, check=True).stdout)["streams"][0]
         self.w, self.h, self.n = info["width"], info["height"], int(info["nb_read_packets"])
+        # A shot filmed at another size (a window manager resized the
+        # window) is fitted to the size it should be.
+        self.want = None if (self.w, self.h) == size else size
+        if self.want:
+            print(f"  {path.name}: {self.w}x{self.h}, fitted to {size[0]}x{size[1]}", flush=True)
         self.proc, self.next, self.last = None, None, None
 
     def frame(self, t):
@@ -81,7 +87,8 @@ class Clip:
         if len(buf) < size:
             # Past the end: hold the last frame.
             return self.last if self.last is not None else np.zeros((self.h, self.w, 3), np.uint8)
-        self.last = np.frombuffer(buf, np.uint8).reshape(self.h, self.w, 3)
+        img = np.frombuffer(buf, np.uint8).reshape(self.h, self.w, 3)
+        self.last = fit(img, self.want) if self.want else img
         self.next = i + 1
         return self.last
 
@@ -91,6 +98,19 @@ class Clip:
             self.proc.kill()
             self.proc.wait()
             self.proc = None
+
+
+def fit(img, size):
+    """`img` cut to the shape of `size` (from its middle) and scaled to it."""
+    w, h = size
+    ih, iw = img.shape[:2]
+    if iw / ih > w / h:
+        cw = round(ih * w / h)
+        img = img[:, (iw - cw) // 2:(iw - cw) // 2 + cw]
+    else:
+        ch = round(iw * h / w)
+        img = img[(ih - ch) // 2:(ih - ch) // 2 + ch]
+    return np.asarray(Image.fromarray(img).resize((w, h), Image.LANCZOS))
 
 
 # --- the look ---------------------------------------------------------------
@@ -545,7 +565,8 @@ def master(score, out):
 
 def render(work, out, score, start=0.0, stop=None):
     work = Path(work)
-    clips = {p.stem: Clip(p) for p in (work / "clips").glob("*.mp4")}
+    clips = {p.stem: Clip(p, S.WIDE if S.BY_NAME[p.stem].kind == "world" else S.FULL)
+             for p in (work / "clips").glob("*.mp4") if p.stem in S.BY_NAME}
     screens = Screens(work, clips)
     stop = E.LENGTH if stop is None else stop
     mastered = work / "score-mastered.wav"

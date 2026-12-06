@@ -53,6 +53,8 @@ struct Key {
 
 pub(super) struct Film {
     dir: PathBuf,
+    /// The frame's size in pixels (`--film-size`).
+    size: [usize; 2],
     frames: u32,
     fps: f64,
     keys: Vec<Key>,
@@ -103,8 +105,10 @@ impl Film {
             Some(v) => parse_keys(&v)?,
         };
         std::fs::create_dir_all(&dir).map_err(|e| format!("--film {dir}: {e}"))?;
+        let [w, h] = window_size(args).unwrap_or([1920.0, 1080.0]);
         Ok(Some(Film {
             dir: dir.into(),
+            size: [w as usize, h as usize],
             frames: num("--film-frames", 1.0)?.max(1.0) as u32,
             fps: num("--film-fps", 30.0)?.clamp(0.1, 240.0),
             keys,
@@ -232,8 +236,9 @@ impl Film {
             // Straight out: nothing of a filmed ride is saved.
             std::process::exit(0);
         }
-        let (dir, painting, written, ctx2) = (
+        let (dir, size, painting, written, ctx2) = (
             self.dir.clone(),
+            self.size,
             self.painting.clone(),
             self.written.clone(),
             ctx.clone(),
@@ -243,6 +248,16 @@ impl Film {
             let Some(n) = painting.lock().ok().and_then(|mut p| p.take()) else {
                 return;
             };
+            // A window manager may have resized the window (maximised it,
+            // say): stop rather than film the wrong frame.
+            if image.size != size {
+                eprintln!(
+                    "veloforge: --film: the window is {}x{}, not the {}x{} asked for \
+                     (resized by the window manager?)",
+                    image.size[0], image.size[1], size[0], size[1]
+                );
+                std::process::exit(3);
+            }
             let path = dir.join(format!("{n:05}.ppm"));
             if let Err(e) = write_ppm(&path, &image) {
                 eprintln!("veloforge: --film {}: {e}", path.display());

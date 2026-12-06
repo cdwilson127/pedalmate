@@ -53,6 +53,8 @@ fn run(attempt: usize) -> eframe::Result {
             .with_app_id("veloforge")
             .with_inner_size(film.unwrap_or([1360.0, 860.0]))
             .with_min_inner_size(film.map_or([900.0, 600.0], |_| [64.0, 64.0]))
+            // Filming: a window manager must not maximise or resize it.
+            .with_resizable(film.is_none())
             .with_icon(std::sync::Arc::new(eframe::egui::IconData {
                 rgba: include_bytes!("../packaging/icons/veloforge-64.rgba").to_vec(),
                 width: 64,

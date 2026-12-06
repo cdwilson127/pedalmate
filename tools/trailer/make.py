@@ -110,8 +110,9 @@ def shoot(shot, work, demo):
     n = round(shot.secs * FPS)
     print(f"{shot.name}: filming {n} frames x {shot.blur}", flush=True)
     if shot.kind == "still":
-        # Twice the size, the same layout: sharp when it is moved and scaled.
-        frames, proc = film(shot, work, demo, (3840, 2160), 1, FPS, scale=2.5)
+        # Shown at most 1400 pixels wide: 1080p is sharp enough, and fits
+        # on a laptop's screen too (`--display`).
+        frames, proc = film(shot, work, demo, S.FULL, 1, FPS)
         finish(proc, shot.name)
         run(["ffmpeg", "-loglevel", "error", "-y", "-i", frames / "00000.ppm", done])
     elif shot.kind == "phone":
