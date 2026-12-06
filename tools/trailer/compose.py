@@ -185,12 +185,34 @@ def put_centred(canvas, img, cx, cy, **kw):
     put(canvas, img, cx - img.width / 2, cy - img.height / 2, **kw)
 
 
+def put_text(canvas, img, x, y, alpha=1.0, blur=0.0, halo=0.5):
+    """Words with a soft dark halo, to read over a bright sky as well."""
+    if halo > 0:
+        r = max(6, img.height * 0.18)
+        put_glow(canvas, img, x, y, r, (0, 0, 0), alpha=alpha * halo)
+    put(canvas, img, x, y, alpha=alpha, blur=blur)
+
+
+def put_text_centred(canvas, img, cx, cy, **kw):
+    put_text(canvas, img, cx - img.width / 2, cy - img.height / 2, **kw)
+
+
 def glow(img, radius, colour=(255, 255, 255)):
-    """A soft light around an image's shape."""
-    a = img.getchannel("A").filter(ImageFilter.GaussianBlur(radius))
-    out = Image.new("RGBA", img.size, colour + (0,))
+    """A soft light around an image's shape, on a larger image with the
+    shape in its middle (room for the light to fade out)."""
+    pad = int(radius * 3) + 2
+    a = Image.new("L", (img.width + 2 * pad, img.height + 2 * pad), 0)
+    a.paste(img.getchannel("A"), (pad, pad))
+    a = a.filter(ImageFilter.GaussianBlur(radius))
+    out = Image.new("RGBA", a.size, colour + (0,))
     out.putalpha(a)
     return out
+
+
+def put_glow(canvas, img, x, y, radius, colour=(255, 255, 255), **kw):
+    """The glow of an image laid at (x, y)."""
+    g = glow(img, radius, colour)
+    put(canvas, g, x - (g.width - img.width) / 2, y - (g.height - img.height) / 2, **kw)
 
 
 @lru_cache(None)
@@ -204,17 +226,17 @@ def title(canvas, t, start, end, style, text, sub):
     if style == "quiet":
         k = ease_out(ramp(u, 0, 0.8)) * (1 - ease_in_out(ramp(t, end - 0.6, end)))
         img = text_image(text, "Medium", 66, 0.01)
-        put_centred(canvas, img, W / 2, H / 2 - 4 * k, alpha=k, blur=8 * (1 - k))
+        put_text_centred(canvas, img, W / 2, H / 2 - 4 * k, alpha=k, blur=8 * (1 - k))
     elif style == "statement":
         k = ease_out(ramp(u, 0, 0.4))
         spacing = 0.42 - 0.26 * ease_out(u / dur)
         img = text_image(text, "Bold", 92, spacing)
         a = k * (1 - out_k)
-        put_centred(canvas, img, W / 2, H / 2 - 10, alpha=a, blur=10 * (1 - k) + 8 * out_k)
+        put_text_centred(canvas, img, W / 2, H / 2 - 10, alpha=a, blur=10 * (1 - k) + 8 * out_k)
         if sub:
             s = text_image(sub, "Medium", 34, 0.02)
             k2 = ease_out(ramp(u, 0.35, 0.85))
-            put_centred(canvas, s, W / 2, H / 2 + 72 + 10 * (1 - k2), alpha=k2 * (1 - out_k) * 0.92)
+            put_text_centred(canvas, s, W / 2, H / 2 + 72 + 10 * (1 - k2), alpha=k2 * (1 - out_k) * 0.92)
     elif style == "place":
         k = ease_out(ramp(u, 0, 0.5))
         a = k * (1 - out_k)
@@ -243,16 +265,18 @@ def logo_title(canvas, u, dur, text, sub):
     ic = icon(int(176 * scale))
     gap = 44 * scale
     total = ic.width + gap + word.width
-    cx, cy = W / 2, H / 2 - 30
+    # In the sky, above the rider.
+    cx, cy = W / 2, TOP + 190
     x0 = cx - total / 2
     a = clamp(u / 0.12) * (1 - out)
     blur = 6 * (1 - slam) + 10 * out
     # The flare.
     flare = math.exp(-u / 0.35) * (1 - out)
-    put(canvas, glow(word, 26 * scale), x0 + ic.width + gap, cy - word.height / 2, alpha=0.9 * flare, add=True)
-    put(canvas, glow(ic, 26 * scale), x0, cy - ic.height / 2, alpha=0.7 * flare, add=True)
+    put_glow(canvas, word, x0 + ic.width + gap, cy - word.height / 2, 26 * scale, alpha=0.9 * flare, add=True)
+    put_glow(canvas, ic, x0, cy - ic.height / 2, 26 * scale, alpha=0.7 * flare, add=True)
+    put_glow(canvas, ic, x0, cy - ic.height / 2, 24, (0, 0, 0), alpha=0.4 * a)
     put(canvas, ic, x0, cy - ic.height / 2, alpha=a, blur=blur)
-    put(canvas, word, x0 + ic.width + gap, cy - word.height / 2, alpha=a, blur=blur)
+    put_text(canvas, word, x0 + ic.width + gap, cy - word.height / 2, alpha=a, blur=blur, halo=0.55)
     # A sweep of light across the letters.
     s = ramp(u, 1.3, 2.4)
     if 0 < s < 1:
@@ -268,7 +292,7 @@ def logo_title(canvas, u, dur, text, sub):
     if sub:
         k = ease_out(ramp(u, 1.0, 1.7))
         line = text_image(sub, "Medium", 42, 0.04, fill=(255, 238, 222))
-        put_centred(canvas, line, cx, cy + 128 + 12 * (1 - k), alpha=k * (1 - out), blur=6 * (1 - k))
+        put_text_centred(canvas, line, cx, cy + 128 + 12 * (1 - k), alpha=k * (1 - out), blur=6 * (1 - k))
 
 
 def end_card(canvas, u):
