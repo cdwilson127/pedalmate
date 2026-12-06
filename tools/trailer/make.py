@@ -120,7 +120,7 @@ def shoot(shot, work, demo):
         shutil.rmtree(phone, ignore_errors=True)
         url = f"http://127.0.0.1:{shot.state['remote_port']}/?k={shot.state['remote_token']}"
         presses = [f"{round(n * f)}:shift_up" for f in (0.25, 0.5, 0.72)]
-        node = subprocess.Popen(["node", HERE / "phone.js", url, frames, phone, n, *presses])
+        node = subprocess.Popen([str(c) for c in ("node", HERE / "phone.js", url, frames, phone, n, *presses)])
         finish(proc, shot.name)
         if node.wait() != 0:
             sys.exit("the phone's pictures failed")
