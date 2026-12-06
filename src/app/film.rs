@@ -16,6 +16,7 @@
 //!   --film-preroll <s>   ride this many seconds before the first frame
 //!   --film-km <km>       then be here (arriving at speed)
 //!   --film-gap <m>       with your pacer or ghost this far ahead of you
+//!   --film-watts <W>     the simulated trainer's rider pushes this hard
 //!   --film-size <w>x<h>  the window's size in pixels (1920x1080)
 //!
 //! A camera is keys `u:angle,dist,height,along,side,up[,fov]` joined by
@@ -59,6 +60,8 @@ pub(super) struct Film {
     /// The 3D world alone, without the interface over it.
     pub clean: bool,
     pub tab: Option<String>,
+    /// The simulated rider's power (`--film-watts`).
+    pub watts: Option<f32>,
     /// Seconds still to ride before filming.
     preroll: f64,
     /// Where to be once the preroll is ridden, and the companion's lead.
@@ -108,6 +111,7 @@ impl Film {
             fixed: args.iter().any(|a| a == "--film-fixed"),
             clean: args.iter().any(|a| a == "--film-clean"),
             tab: value(args, "--film-tab"),
+            watts: maybe("--film-watts")?.map(|w| w.clamp(50.0, 1500.0) as f32),
             preroll: num("--film-preroll", 0.0)?.max(0.0),
             place: (km.is_some() || gap.is_some()).then_some((km.map(|km| km * 1000.0), gap)),
             warm: 0,

@@ -791,7 +791,10 @@ impl GpuWorld {
 
         // --- road ribbon -------------------------------------------------
         let mut road = Vec::with_capacity(20_000);
-        let slices = road_slices(d, |s| route.at(s).heading);
+        // A camera placed by hand may look back past the rider: the road
+        // runs on behind them too.
+        let behind = if scene.aim.is_some() { 450.0 } else { 25.0 };
+        let slices = road_slices(d, behind, |s| route.at(s).heading);
         let laterals: [(f64, f64); 4] = [(-5.8, -0.25), (-4.6, 0.03), (4.6, 0.03), (5.8, -0.25)];
         let row = |s: f64| -> Vec<(V3, f32)> {
             let p = route.at(s);
@@ -1724,14 +1727,14 @@ const WALL_BLOCK: f64 = 2.5;
 /// The most the road may turn from one of its pieces to the next.
 const ROAD_TURN_PER_PIECE: f64 = 3.0 * std::f64::consts::PI / 180.0;
 
-/// Where the road ahead of a rider at `d` is cut into pieces (distances
-/// along the route): every 2.5 m close by, 5 m from 150 m ahead and 10 m
+/// Where the road ahead of a rider at `d` (from `behind` metres back) is
+/// cut into pieces (distances along the route): every 2.5 m close by, 5 m from 150 m ahead and 10 m
 /// from 400 m, each at whole multiples of its step so the cuts stay where
 /// they are on the road as the rider moves; and wherever the road turns
 /// more than `ROAD_TURN_PER_PIECE` between two cuts (`heading` at a
 /// distance), more cuts between them, one each time it has turned that much
 /// again, so a bend is round at any distance.
-fn road_slices(d: f64, heading: impl Fn(f64) -> f64) -> Vec<f64> {
+fn road_slices(d: f64, behind: f64, heading: impl Fn(f64) -> f64) -> Vec<f64> {
     let step = |s: f64| {
         if s < d + 150.0 {
             2.5
@@ -1746,7 +1749,7 @@ fn road_slices(d: f64, heading: impl Fn(f64) -> f64) -> Vec<f64> {
         t.min(std::f64::consts::TAU - t)
     };
     let mut slices = Vec::new();
-    let mut s = ((d - 25.0) / 2.5).floor() * 2.5;
+    let mut s = ((d - behind) / 2.5).floor() * 2.5;
     let mut h = heading(s);
     while s < d + 1100.0 {
         slices.push(s);
@@ -4996,8 +4999,8 @@ mod tests {
     #[test]
     fn the_road_is_cut_where_it_was_as_the_rider_moves() {
         let straight = |_: f64| 0.3;
-        let a = road_slices(1000.0, straight);
-        let b = road_slices(1003.7, straight);
+        let a = road_slices(1000.0, 25.0, straight);
+        let b = road_slices(1003.7, 25.0, straight);
         // Every cut of the later frame that lies in the same band in both
         // (each band's cuts are whole multiples of its step) was there before.
         for s in b.iter().filter(|&&s| {
@@ -5024,7 +5027,7 @@ mod tests {
         };
         for at in [40.0, 600.0] {
             let h = hairpin(at);
-            let cuts = road_slices(0.0, h);
+            let cuts = road_slices(0.0, 25.0, h);
             for w in cuts.windows(2) {
                 let turn = (h(w[1]) - h(w[0])).abs();
                 assert!(

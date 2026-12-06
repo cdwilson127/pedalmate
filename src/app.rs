@@ -498,7 +498,13 @@ impl App {
         let args: Vec<String> = std::env::args().collect();
         // `--film <dir>`: the trailer's capture mode (see `film.rs`).
         match film::Film::from_args(&args) {
-            Ok(f) => app.film = f,
+            Ok(f) => {
+                if let Some(w) = f.as_ref().and_then(|f| f.watts) {
+                    app.sim_effort = w;
+                    app.dev.send(Cmd::SimEffort(w));
+                }
+                app.film = f;
+            }
             Err(e) => {
                 eprintln!("veloforge: {e}");
                 std::process::exit(2);
