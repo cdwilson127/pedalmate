@@ -11,6 +11,14 @@ It needs `xvfb-run`, `ffmpeg`, Python 3 with numpy and Pillow, and for the
 phone shot Node.js with Playwright and its Chromium
 (`npm i playwright && npx playwright install chromium`).
 
+With a graphics card, film on your own screen instead of in Xvfb (a few
+minutes instead of an hour; leave the window be while it films):
+
+```bash
+__NV_PRIME_RENDER_OFFLOAD=1 __GLX_VENDOR_LIBRARY_NAME=nvidia \
+  tools/trailer/make.py veloforge-trailer.mp4 --work ~/trailer-work --display
+```
+
 - `shots.py`: every shot: its route, light and weather, how hard the rider
   pushes, and the camera's move.
 - `edit.py`: what goes where: the shots in order, the words over them, the

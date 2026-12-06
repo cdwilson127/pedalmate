@@ -47,6 +47,11 @@ def demo_data(work):
     return demo
 
 
+# Film on the screen and graphics card in use (`--display`) rather than in a
+# virtual screen drawn in software.
+DISPLAY = False
+
+
 def film(shot, work, demo, size, frames, fps, scale=1.25):
     """Start the app filming `frames` frames of a shot into .ppm files."""
     data = work / "shots" / shot.name / "data"
@@ -62,8 +67,14 @@ def film(shot, work, demo, size, frames, fps, scale=1.25):
     shutil.rmtree(out, ignore_errors=True)
     w, h = size
     env = dict(os.environ, VELOFORGE_DATA=str(data), WINIT_X11_SCALE_FACTOR="1")
-    cmd = ["xvfb-run", "-a", "-s", f"-screen 0 {max(w, 1920)}x{max(h, 1080)}x24", BIN, *shot.args,
-           "--film", out, "--film-size", f"{w}x{h}", "--film-frames", frames, "--film-fps", fps]
+    cmd = [BIN, *shot.args, "--film", out, "--film-size", f"{w}x{h}", "--film-frames", frames,
+           "--film-fps", fps]
+    if DISPLAY:
+        # Through X (XWayland on a Wayland desktop) at scale 1, so the
+        # window has exactly the pixels asked for.
+        env.pop("WAYLAND_DISPLAY", None)
+    else:
+        cmd = ["xvfb-run", "-a", "-s", f"-screen 0 {max(w, 1920)}x{max(h, 1080)}x24", *cmd]
     proc = subprocess.Popen([str(c) for c in cmd], env=env, stdout=subprocess.DEVNULL,
                             stderr=subprocess.PIPE, text=True)
     return out, proc
@@ -157,8 +168,12 @@ def main():
     p.add_argument("--scout", action="store_true")
     p.add_argument("--film-only", action="store_true", help="film the shots and stop")
     p.add_argument("--music", type=Path, help="a music file to use instead of the score")
+    p.add_argument("--display", action="store_true",
+                   help="film on this screen with its graphics card (much faster) instead of Xvfb")
     a = p.parse_args()
-    for tool in ("xvfb-run", "ffmpeg", "cargo"):
+    global DISPLAY
+    DISPLAY = a.display
+    for tool in (("ffmpeg", "cargo") if a.display else ("xvfb-run", "ffmpeg", "cargo")):
         if not shutil.which(tool):
             sys.exit(f"{tool} is needed")
     work = (a.work or Path(tempfile.mkdtemp(prefix="veloforge-trailer-"))).resolve()
