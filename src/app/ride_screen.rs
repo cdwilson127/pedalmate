@@ -461,6 +461,11 @@ impl App {
                 self.shift(true);
             }
         }
+        // Only a hint, so it never takes a row of its own: on a narrow
+        // window it is left out rather than wrapped.
+        if ui.available_size_before_wrap().x < 24.0 {
+            return;
+        }
         keyboard_icon(ui).on_hover_text(
             "Space: start / pause / resume\n\
                  Up / Down: workout intensity, slope, or trainer difficulty\n\

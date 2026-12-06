@@ -207,19 +207,18 @@ fn handle(mut stream: TcpStream, s: &Shared) -> std::io::Result<()> {
     let (path, query) = target.split_once('?').unwrap_or((target, ""));
     let authorised = query_param(query, "k") == Some(s.token.as_str());
 
-    let (status, ctype, body): (&str, &str, String) = match (method, path) {
-        ("GET", "/") if authorised => ("200 OK", "text/html; charset=utf-8", PAGE.to_string()),
-        ("GET", "/") => (
-            "403 Forbidden",
-            "text/html; charset=utf-8",
-            DENIED.to_string(),
-        ),
+    let (status, ctype, body): (&str, &str, Vec<u8>) = match (method, path) {
+        ("GET", "/") if authorised => ("200 OK", "text/html; charset=utf-8", PAGE.into()),
+        // The app's icon, for the page and a home-screen shortcut (public:
+        // it is the same picture as on GitHub).
+        ("GET", "/icon.png") => ("200 OK", "image/png", ICON.to_vec()),
+        ("GET", "/") => ("403 Forbidden", "text/html; charset=utf-8", DENIED.into()),
         ("GET", "/api/state") if authorised => {
             if let Ok(mut t) = s.last_seen.lock() {
                 *t = Some(Instant::now());
             }
             let state = s.state.lock().map(|j| j.clone()).unwrap_or_default();
-            ("200 OK", "application/json", state)
+            ("200 OK", "application/json", state.into_bytes())
         }
         ("POST", "/api/do") if authorised => {
             match query_param(query, "a").and_then(Action::parse) {
@@ -228,21 +227,21 @@ fn handle(mut stream: TcpStream, s: &Shared) -> std::io::Result<()> {
                         let _ = tx.send(a);
                     }
                     (s.wake)();
-                    ("200 OK", "application/json", "{\"ok\":true}".into())
+                    ("200 OK", "application/json", b"{\"ok\":true}".to_vec())
                 }
                 None => (
                     "400 Bad Request",
                     "application/json",
-                    "{\"ok\":false}".into(),
+                    b"{\"ok\":false}".to_vec(),
                 ),
             }
         }
         (_, "/api/state" | "/api/do") => (
             "403 Forbidden",
             "application/json",
-            "{\"error\":\"wrong code\"}".into(),
+            b"{\"error\":\"wrong code\"}".to_vec(),
         ),
-        _ => ("404 Not Found", "text/plain", "Not found".into()),
+        _ => ("404 Not Found", "text/plain", b"Not found".to_vec()),
     };
     let head = format!(
         "HTTP/1.1 {status}\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\n\
@@ -251,9 +250,11 @@ fn handle(mut stream: TcpStream, s: &Shared) -> std::io::Result<()> {
         body.len()
     );
     stream.write_all(head.as_bytes())?;
-    stream.write_all(body.as_bytes())?;
+    stream.write_all(&body)?;
     stream.flush()
 }
+
+const ICON: &[u8] = include_bytes!("../packaging/icons/veloforge-128.png");
 
 const DENIED: &str = r#"<!doctype html><html><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -272,6 +273,8 @@ const PAGE: &str = r##"<!doctype html>
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <title>VeloForge</title>
+<link rel="icon" href="/icon.png">
+<link rel="apple-touch-icon" href="/icon.png">
 <style>
 :root { --bg:#0f1116; --card:#191c24; --card-hi:#222631; --line:#ffffff12; --text:#e8eaf0; --dim:#9ea5b2; --faint:#6c7382; --accent:#f07028; --go:#28a85e;
   --time:#f5d33f; --distance:#4da3ff; --speed:#3fd0e0; --power:#b8e64a; --cadence:#6ee7b7; --heart:#ff4d6a; --climb:#6fd08c; }
@@ -280,8 +283,7 @@ html,body { margin:0; background:var(--bg); color:var(--text); font-family:Inter
 body { padding:calc(12px + env(safe-area-inset-top)) 14px calc(18px + env(safe-area-inset-bottom)); max-width:560px; margin:0 auto; }
 header { display:flex; align-items:center; justify-content:space-between; gap:10px; margin-bottom:4px; }
 .brand { font-weight:700; font-size:17px; letter-spacing:.2px; display:flex; align-items:center; gap:9px; }
-.logo { width:26px; height:26px; border-radius:8px; background:linear-gradient(160deg,#f5a04a,#f07028 55%,#b24a1c); box-shadow:0 2px 10px #f0702855; position:relative; }
-.logo::after { content:""; position:absolute; left:5px; right:5px; bottom:6px; height:9px; background:#0f1116; clip-path:polygon(0 100%,38% 10%,58% 55%,72% 30%,100% 100%); opacity:.85; }
+.logo { width:28px; height:28px; border-radius:8px; display:block; }
 .chip { font-size:13px; font-weight:600; padding:5px 11px; border-radius:999px; background:var(--card); color:var(--dim); border:1px solid var(--line); white-space:nowrap; font-variant-numeric:tabular-nums; }
 .chip.run { color:#fff; background:var(--go); border-color:transparent; }
 .chip.pause { color:#1a1406; background:var(--time); border-color:transparent; }
@@ -325,7 +327,7 @@ button:disabled { opacity:.35; }
 #notice { position:fixed; left:14px; right:14px; top:calc(10px + env(safe-area-inset-top)); max-width:532px; margin:0 auto; background:var(--card-hi); border:1px solid var(--line); color:var(--text); padding:10px 14px; border-radius:12px; font-size:15px; display:none; box-shadow:0 6px 24px #0008; }
 </style></head>
 <body>
-<header><div class="brand"><span class="logo"></span>VeloForge</div><span id="state" class="chip">…</span></header>
+<header><div class="brand"><img class="logo" src="/icon.png" alt="">VeloForge</div><span id="state" class="chip">…</span></header>
 <div id="notice"></div>
 <div id="lost">Can't reach VeloForge — is it still running, and is this phone on the same Wi-Fi?</div>
 <p id="title"></p>
@@ -517,6 +519,15 @@ mod tests {
         assert!(page.contains("act('shift_up')") && page.contains("act('shift_down')"));
         let bad = request(port, "POST /api/do?k=abc23456&a=explode HTTP/1.1\r\n\r\n");
         assert!(bad.starts_with("HTTP/1.1 400"));
+
+        // The icon the page shows: the app's own, a whole PNG.
+        assert!(page.contains("src=\"/icon.png\""));
+        let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        s.write_all(b"GET /icon.png HTTP/1.1\r\n\r\n").unwrap();
+        let mut icon = Vec::new();
+        s.read_to_end(&mut icon).unwrap();
+        assert!(icon.starts_with(b"HTTP/1.1 200"));
+        assert!(icon.ends_with(ICON) && ICON.starts_with(b"\x89PNG"));
     }
 
     #[test]
