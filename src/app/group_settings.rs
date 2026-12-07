@@ -46,18 +46,22 @@ impl App {
     /// solo ride this does nothing at all.
     pub(super) fn pump_group(&mut self) {
         let s = &self.store.settings;
+        // A private ride is joined as soon as it is asked for (so the code
+        // can be read out), but nothing about the rider is sent until the
+        // ride has started.
+        let private = self.friend.ask.is_some() && self.ride.mode == Mode::Route;
         let target = group::target(
-            self.join_group,
+            self.join_group || private,
             &s.group_server,
             self.relay_arg.as_deref(),
-            self.riding_route(),
+            self.riding_route() || private,
         );
         if target == Target::Off && !self.group.active() {
             return;
         }
         let route = &self.routes[self.route_idx];
         let paused = self.ride.state == ride::State::Paused;
-        let sample = matches!(target, Target::Ride(_)).then(|| {
+        let sample = (matches!(target, Target::Ride(_)) && self.riding_route()).then(|| {
             group::sample_for(
                 self.ride.route_pos(),
                 self.ride.speed,
@@ -69,10 +73,20 @@ impl App {
         });
         let ctx = self.egui_ctx.clone();
         let base = route.base_id().to_string();
+        let random = self
+            .store
+            .random_routes
+            .iter()
+            .find(|r| r.id() == base)
+            .cloned();
+        self.group.ask = self.friend.ask.clone().unwrap_or_default();
         self.group.sync(
             &target,
             route,
-            || route::builtin().iter().any(|r| r.id == base),
+            || match random {
+                Some(spec) => group::Origin::Random(spec),
+                None => group::Origin::from(route::builtin().iter().any(|r| r.id == base)),
+            },
             &self.store.settings,
             &self.paths.data,
             sample,

@@ -20,7 +20,7 @@ pub(super) struct HomeGroup {
     server: String,
     name: String,
     loaded: bool,
-    code: String,
+    pub(super) code: String,
     /// A road to join once the rider has given a name.
     pending: Option<String>,
     /// The workout the Start a workout card offers.
@@ -126,6 +126,7 @@ impl App {
         if want.is_none() && !self.lobby.active() {
             if home && !self.ride_active() {
                 self.join_group = false;
+                self.friend_left_home();
             }
             return;
         }
@@ -139,6 +140,7 @@ impl App {
         self.lobby.pump();
         if home && !self.ride_active() {
             self.join_group = false;
+            self.friend_left_home();
         }
     }
 
@@ -219,6 +221,10 @@ impl App {
             self.home.loaded = true;
             self.home.server = self.store.settings.group_server.clone();
             self.home.name = self.store.settings.rider_name.clone();
+        }
+        if self.friend_showing() {
+            self.friend_panel(ui);
+            return;
         }
         let view = self.home_view();
         let mut act: Option<Act> = None;
@@ -426,35 +432,9 @@ impl App {
         }
     }
 
-    /// Join a friend: the code box. Joining by code is not built yet.
+    /// Join a friend: the code box, and Ride with a friend.
     fn card_friend(&mut self, ui: &mut egui::Ui, w: f32, h: f32) {
-        Self::entry_frame(ui, w, h, "Join a friend", |ui| {
-            ui.label(
-                RichText::new("Type the code your friend read out or texted.")
-                    .color(theme::TEXT_DIM),
-            );
-            ui.add_space(6.0);
-            ui.add(
-                egui::TextEdit::singleline(&mut self.home.code)
-                    .hint_text("K7M-4PX")
-                    .font(theme::semibold(20.0))
-                    .char_limit(16)
-                    .desired_width(w - 32.0),
-            );
-            match code_state(&self.home.code) {
-                CodeState::Empty => {}
-                CodeState::Valid(c) => {
-                    ui.colored_label(theme::GOOD, format!("{c}: that looks right"));
-                }
-                CodeState::Invalid => {
-                    ui.colored_label(theme::WARN, "Codes are 6 letters and digits, like K7M-4PX");
-                }
-            }
-            ui.add_space(6.0);
-            ui.add_enabled(false, egui::Button::new("Join"))
-                .on_disabled_hover_text("Joining by code is coming soon");
-            ui.label(RichText::new("Coming soon").color(theme::TEXT_FAINT));
-        });
+        Self::entry_frame(ui, w, h, "Join a friend", |ui| self.friend_card(ui, w));
     }
 
     /// Start a workout: the chooser, and the first interval with its target.

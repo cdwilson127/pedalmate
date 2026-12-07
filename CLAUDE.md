@@ -186,6 +186,11 @@ the Release workflow run and look again a few minutes later.
   road of the day, the busiest road and the totals (pure). Home's cards and
   the Ride with others panel are `src/app/home_group.rs`; Settings are in
   `src/app/group_settings.rs`
+  Riding with a friend by code: `group/join.rs` (what a code's answer means:
+  switch road, message, ask first; pure), `Lobby::lookup` (LookupRoom on
+  Home's connection), `RoomAsk` (open road, new private ride, or a code: the
+  server makes codes) and `src/app/group_friend.rs` (Ride with a friend, Join
+  a friend, the ride-under-way question, the HUD's corner code).
 - `src/gfx/tiers.rs`: which riders are drawn in full, with the coarse body
   (no shadow of their own, one more `body::build` at 3 cm) or not at all
 - `relay-wire/`: protocol v1 (messages, name checks, private codes), no

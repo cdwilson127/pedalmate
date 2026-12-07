@@ -357,6 +357,7 @@ impl App {
     /// Paint the HUD. `frosted`: the 3D view blurs what is behind the panels.
     pub(super) fn hud(&self, painter: &egui::Painter, view: Rect, plan: &HudPlan, frosted: bool) {
         let painter = painter.with_clip_rect(view);
+        self.paint_friend_code(&painter, view);
         if plan.fork.is_some() {
             return self.fork_hud(&painter, view, plan, frosted);
         }

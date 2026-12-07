@@ -20,8 +20,8 @@
 
 use super::me::Me;
 use relay_wire::{
-    feature, flag, leave, reject, room, Client, Hello, Join, Kit, Place, RoomCount, RosterEntry,
-    Server, SnapshotEntry, State, VERSION,
+    feature, flag, leave, reject, room, Client, Hello, Join, Kit, Place, RoomCount, RoomInfo,
+    RosterEntry, Server, SnapshotEntry, State, VERSION,
 };
 use std::io;
 use std::net::{IpAddr, TcpStream, ToSocketAddrs};
@@ -287,6 +287,10 @@ pub enum Event {
     Rtt(f32),
     /// Riders on each busy open road (browsing only).
     Counts(Vec<RoomCount>),
+    /// The answer to a lookup of a friend's code (browsing only).
+    Room(RoomInfo),
+    /// The server turned a lookup down (browsing only): a `reject` code.
+    Rejected(u8),
 }
 
 /// Where you are and how hard you are riding: the latest, not a queue.
@@ -299,14 +303,34 @@ pub struct Sample {
     pub paused: bool,
 }
 
+/// Which room a ride joins.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum RoomAsk {
+    /// The open road: anyone on this road.
+    #[default]
+    Open,
+    /// A new private ride: the server makes the code.
+    NewPrivate,
+    /// A friend's private ride, by its code (plain form: lower case, no dash).
+    Private(String),
+}
+
+impl RoomAsk {
+    pub fn is_private(&self) -> bool {
+        !matches!(self, RoomAsk::Open)
+    }
+}
+
 /// What a connection is made from.
 #[derive(Debug, Clone)]
 pub struct Params {
     pub url: ServerUrl,
     pub me: Me,
-    /// The road to ride on (an open-road room). `None`: only look, and ask
-    /// for the room counts (Home's "riding now"); no room is joined.
+    /// The road to ride on. `None`: only look, and ask for the room counts
+    /// (Home's "riding now") and about a friend's code; no room is joined.
     pub place: Option<Place>,
+    /// Which room on that road (ignored while only looking).
+    pub ask: RoomAsk,
 }
 
 /// What the app can do to wake itself when something arrives.
@@ -317,6 +341,11 @@ struct Shared {
     stop: AtomicBool,
     sample: Mutex<Option<(Sample, Instant)>>,
     kit: Mutex<Kit>,
+    /// The private code: from the server once it has made one, so a lost
+    /// connection comes back to the same ride and never makes a second.
+    room_key: Mutex<String>,
+    /// A friend's code to look up (browsing only), until it is sent.
+    lookup: Mutex<Option<String>>,
     cpu_ns: AtomicU64,
     msgs_in: AtomicU64,
     bytes_in: AtomicU64,
@@ -343,8 +372,13 @@ pub struct Counts {
 
 impl Handle {
     pub fn spawn(params: Params, wake: Wake) -> io::Result<Handle> {
+        let key = match &params.ask {
+            RoomAsk::Private(code) => code.clone(),
+            _ => String::new(),
+        };
         let shared = Arc::new(Shared {
             kit: Mutex::new(params.me.kit),
+            room_key: Mutex::new(key),
             ..Shared::default()
         });
         let (tx, events) = sync_channel(EVENT_QUEUE);
@@ -369,6 +403,14 @@ impl Handle {
     pub fn set_sample(&self, sample: Option<Sample>) {
         if let Ok(mut s) = self.shared.sample.lock() {
             *s = sample.map(|v| (v, Instant::now()));
+        }
+    }
+
+    /// Ask which road a friend's code is on (a connection that only looks
+    /// answers with `Event::Room`).
+    pub fn lookup(&self, code: &str) {
+        if let Ok(mut l) = self.shared.lookup.lock() {
+            *l = Some(code.to_string());
         }
     }
 
@@ -516,6 +558,16 @@ fn run(ctx: Ctx) {
         if let Sent::Gone = ctx.emit(Event::Link { phase, note }) {
             return;
         }
+        // A friend's ride that is not there, is full or is on another road
+        // will not change by asking again.
+        if let (Phase::Refused(code), true) = (phase, ctx.params.ask.is_private()) {
+            if matches!(
+                code,
+                reject::NO_SUCH_ROOM | reject::ROOM_FULL | reject::WRONG_ROUTE
+            ) {
+                return;
+            }
+        }
         ctx.sleep(backoff.next_delay().max(wait_more));
     }
 }
@@ -566,12 +618,8 @@ fn is_tls_failure(e: &tungstenite::Error) -> bool {
     }
 }
 
-/// The TCP connection and the WebSocket on it, handshake done. The stream
-/// returned beside it is the same socket, to set timeouts on.
-fn open(
-    url: &ServerUrl,
-    tls: &mut Option<Arc<rustls::ClientConfig>>,
-) -> Result<(Socket, TcpStream), String> {
+/// The TCP connection and the WebSocket on it, handshake done.
+fn open(url: &ServerUrl, tls: &mut Option<Arc<rustls::ClientConfig>>) -> Result<Socket, String> {
     let addrs = (url.host.as_str(), url.port)
         .to_socket_addrs()
         .map_err(|e| format!("no such server: {e}"))?;
@@ -590,7 +638,6 @@ fn open(
     let _ = tcp.set_nodelay(true);
     let _ = tcp.set_read_timeout(Some(HANDSHAKE_TIMEOUT));
     let _ = tcp.set_write_timeout(Some(CONNECT_TIMEOUT));
-    let ctl = tcp.try_clone().map_err(|e| e.to_string())?;
     let connector = if url.tls {
         if tls.is_none() {
             *tls = Some(tls_config()?);
@@ -608,7 +655,7 @@ fn open(
         .max_message_size(Some(64 * 1024))
         .max_frame_size(Some(64 * 1024));
     match client_tls_with_config(request, tcp, Some(config), connector) {
-        Ok((ws, _)) => Ok((ws, ctl)),
+        Ok((ws, _)) => Ok(ws),
         Err(tungstenite::HandshakeError::Failure(e)) if is_tls_failure(&e) => {
             Err(format!("secure connection refused by this network ({e})"))
         }
@@ -626,11 +673,21 @@ fn send(ws: &mut Socket, msg: &Client) -> Result<(), String> {
 fn session(ctx: &Ctx, tls: &mut Option<Arc<rustls::ClientConfig>>) -> Outcome {
     let p = &ctx.params;
     ctx.shared.connects.fetch_add(1, Relaxed);
-    let (mut ws, ctl) = match open(&p.url, tls) {
+    let mut ws = match open(&p.url, tls) {
         Ok(v) => v,
         Err(e) => return lost(false, e),
     };
-    let _ = ctl.set_read_timeout(Some(TICK));
+    // Set on the stream the socket really reads from (a clone of the TCP
+    // handle does not share it on Windows): without it an idle connection
+    // blocks for the handshake's ten seconds and is thought dead.
+    let tcp = match ws.get_mut() {
+        MaybeTlsStream::Plain(s) => Some(&*s),
+        MaybeTlsStream::Rustls(s) => Some(s.get_ref()),
+        _ => None,
+    };
+    if let Some(tcp) = tcp {
+        let _ = tcp.set_read_timeout(Some(TICK));
+    }
     let hello = Client::Hello(Hello {
         version: VERSION,
         install_id: p.me.install_id,
@@ -742,11 +799,23 @@ fn on_server(ctx: &Ctx, me: &mut Conn, ws: &mut Socket, msg: Server) -> Option<O
             if !me.asked_join {
                 me.asked_join = true;
                 let first = match &ctx.params.place {
-                    Some(place) => Client::Join(Join {
-                        room_kind: room::OPEN_ROAD,
-                        key: String::new(),
-                        place: place.clone(),
-                    }),
+                    Some(place) => {
+                        let key = ctx
+                            .shared
+                            .room_key
+                            .lock()
+                            .map(|k| k.clone())
+                            .unwrap_or_default();
+                        Client::Join(Join {
+                            room_kind: if ctx.params.ask.is_private() {
+                                room::PRIVATE
+                            } else {
+                                room::OPEN_ROAD
+                            },
+                            key,
+                            place: place.clone(),
+                        })
+                    }
                     None => {
                         // Looking only: connected now, counts on the way.
                         me.joined = true;
@@ -771,12 +840,20 @@ fn on_server(ctx: &Ctx, me: &mut Conn, ws: &mut Socket, msg: Server) -> Option<O
                 },
             })
         }
+        // A lookup the server turned down (too many): the app is told.
+        Server::Reject(r) if ctx.params.place.is_none() => Event::Rejected(r.code),
         // Once in the room a refusal is about one message (too many, a
         // value it did not like): nothing to do.
         Server::Reject(_) => return None,
+        Server::RoomInfo(info) => Event::Room(info),
         Server::Joined(j) => {
             me.joined = true;
             me.next_state = Instant::now();
+            if !j.room_key.is_empty() {
+                if let Ok(mut k) = ctx.shared.room_key.lock() {
+                    k.clone_from(&j.room_key);
+                }
+            }
             Event::Joined {
                 your_slot: j.your_slot,
                 in_room: j.riders_in_room,
@@ -825,6 +902,12 @@ fn send_due(ctx: &Ctx, me: &mut Conn, ws: &mut Socket, now: Instant) -> Result<(
     if me.next_list.is_some_and(|t| now >= t) {
         me.next_list = Some(now + LIST_EVERY);
         send(ws, &Client::ListRooms)?;
+    }
+    if ctx.params.place.is_none() {
+        let code = ctx.shared.lookup.lock().ok().and_then(|mut l| l.take());
+        if let Some(code) = code {
+            send(ws, &Client::LookupRoom { code })?;
+        }
     }
     let sample = ctx.shared.sample.lock().ok().and_then(|s| *s);
     if let Some((s, taken)) = sample {
