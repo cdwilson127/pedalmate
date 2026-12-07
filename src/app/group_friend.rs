@@ -61,6 +61,8 @@ pub(super) struct Friend {
     look: Look,
     pending: Option<Pending>,
     copied: Option<Instant>,
+    /// The rider to start beside, picked while the ride is getting ready.
+    pub(super) beside: Option<join::Beside>,
 }
 
 /// What a refused lookup or join says.
@@ -80,6 +82,7 @@ impl App {
     pub(super) fn friend_clear(&mut self) {
         self.friend.ask = None;
         self.friend.stage = Stage::Off;
+        self.friend.beside = None;
     }
 
     /// The code screen is up (in place of Home's cards).
@@ -166,6 +169,7 @@ impl App {
 
     /// Once a frame: take in the server's answer to a code.
     pub(super) fn pump_friend(&mut self) {
+        self.pump_beside();
         let reply = self.lobby.take_reply();
         let Look::Looking { code, since } = self.friend.look.clone() else {
             return;
@@ -194,6 +198,122 @@ impl App {
                 return;
             }
         };
+    }
+
+    // -------------------------------------------------------- start beside
+
+    /// While the ride is getting ready: let go of a pick whose rider has
+    /// left (with a note), or that no longer applies.
+    fn pump_beside(&mut self) {
+        let Some(pick) = self.friend.beside.clone() else {
+            return;
+        };
+        if self.ride.state != ride::State::Ready {
+            self.friend.beside = None;
+            return;
+        }
+        let present: Vec<u32> = self.others.listing().iter().map(|l| l.id).collect();
+        if join::pick_left(Some(&pick), &present) {
+            self.friend.beside = None;
+            self.notify(format!(
+                "{} left: you will start at the normal place",
+                pick.name
+            ));
+        }
+    }
+
+    /// Where the ride will begin if started now: the picked rider's spot on
+    /// this road.
+    pub(super) fn beside_spot(&self) -> Option<f64> {
+        let pick = self.friend.beside.as_ref()?;
+        let d = self.others.listing().iter().find(|l| l.id == pick.id)?.d;
+        let route = &self.routes[self.route_idx];
+        Some(join::start_beside(d, route.length, route.is_loop()))
+    }
+
+    /// Start a ready ride: beside the rider picked, if there is one, else at
+    /// the normal place.
+    pub(super) fn start_ride(&mut self) {
+        if self.ride.state == ride::State::Ready {
+            if let Some(spot) = self.beside_spot() {
+                let route = &self.routes[self.route_idx];
+                let ghost = join::begin_beside(&mut self.ride, spot, route.length, route.is_loop());
+                if ghost {
+                    self.notify("Your ghost was let go: it rides from the start line");
+                }
+            }
+            self.friend.beside = None;
+        }
+        self.ride.start();
+    }
+
+    /// While getting ready with others in the room: who to start beside.
+    pub(super) fn beside_panel(&mut self, ctx: &egui::Context) {
+        if self.ride.state != ride::State::Ready
+            || self.ride.mode != Mode::Route
+            || self.tab != Tab::Ride
+        {
+            return;
+        }
+        let mut others = self.others.listing();
+        if others.is_empty() {
+            return;
+        }
+        others.sort_by(|a, b| a.name.cmp(&b.name).then(a.id.cmp(&b.id)));
+        let picked = self.friend.beside.as_ref().map(|b| b.id);
+        let mut choose = None;
+        let mut clear = false;
+        egui::Window::new("Start beside")
+            .title_bar(false)
+            .collapsible(false)
+            .resizable(false)
+            .anchor(Align2::LEFT_BOTTOM, [14.0, -130.0])
+            .show(ctx, |ui| {
+                ui.label(
+                    RichText::new("START BESIDE")
+                        .font(theme::semibold(12.0))
+                        .color(theme::TEXT_DIM),
+                );
+                for l in others.iter().take(6) {
+                    let on = picked == Some(l.id);
+                    let label = format!("Start beside {}", l.name);
+                    if ui
+                        .add(egui::Button::new(label).fill(if on { ACCENT } else { CARD }))
+                        .clicked()
+                    {
+                        if on {
+                            clear = true;
+                        } else {
+                            choose = Some(join::Beside {
+                                id: l.id,
+                                name: l.name.clone(),
+                            });
+                        }
+                    }
+                }
+                match self.friend.beside.as_ref() {
+                    Some(b) => {
+                        ui.label(
+                            RichText::new(format!("You will appear beside {}", b.name))
+                                .color(theme::GOOD),
+                        );
+                        if ui.small_button("Start at the normal place").clicked() {
+                            clear = true;
+                        }
+                    }
+                    None => {
+                        ui.label(
+                            RichText::new("Or press Start to begin at the start line")
+                                .color(theme::TEXT_DIM),
+                        );
+                    }
+                }
+            });
+        if clear {
+            self.friend.beside = None;
+        } else if choose.is_some() {
+            self.friend.beside = choose;
+        }
     }
 
     // ---------------------------------------------------------- the cards

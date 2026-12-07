@@ -216,7 +216,7 @@ impl App {
             && self.can_start()
             && self.trainer_link().is_some()
         {
-            self.ride.start();
+            self.start_ride();
         }
     }
 

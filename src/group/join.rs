@@ -168,6 +168,53 @@ pub fn plan(info: &RoomInfo, have: &[HaveRoute]) -> Plan {
     }
 }
 
+// -------------------------------------------------------- start beside
+
+/// A point-to-point start is kept this far (metres) before the finish line,
+/// so the ride is not over before it begins.
+const FINISH_MARGIN: f64 = 5.0;
+
+/// The rider picked to start beside (named, so a note can say who left).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Beside {
+    pub id: u32,
+    pub name: String,
+}
+
+/// Where on the road to start to be where a rider is: wrapped into the lap
+/// on a loop, kept on the road (and short of the finish line) on a
+/// point-to-point route.
+pub fn start_beside(rider_d: f64, length: f64, is_loop: bool) -> f64 {
+    if is_loop {
+        rider_d.rem_euclid(length)
+    } else {
+        rider_d.clamp(0.0, (length - FINISH_MARGIN).max(0.0))
+    }
+}
+
+/// Whether the rider picked is gone from the room.
+pub fn pick_left(pick: Option<&Beside>, present: &[u32]) -> bool {
+    pick.is_some_and(|b| !present.contains(&b.id))
+}
+
+/// Put a ride that has not started where `rider_d` is. Nothing skipped
+/// counts as ridden (`distance` stays 0), and a ghost, which replays the
+/// road from the start line, is let go: returns whether one was.
+pub fn begin_beside(
+    ride: &mut crate::ride::Ride,
+    rider_d: f64,
+    length: f64,
+    is_loop: bool,
+) -> bool {
+    ride.start_pos = start_beside(rider_d, length, is_loop);
+    ride.distance = 0.0;
+    let ghost = matches!(ride.companion, Some(crate::ride::Companion::Ghost(_)));
+    if ghost {
+        ride.companion = None;
+    }
+    ghost
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -361,5 +408,44 @@ mod tests {
             panic!()
         };
         assert_eq!(recipe_of(&p.route_ref.unwrap()), Some((s, true)));
+    }
+
+    #[test]
+    fn start_beside_wraps_on_a_loop() {
+        assert_eq!(start_beside(1234.5, 5000.0, true), 1234.5);
+        assert!((start_beside(5003.0, 5000.0, true) - 3.0).abs() < 1e-9);
+        assert!((start_beside(-4.0, 5000.0, true) - 4996.0).abs() < 1e-9);
+        assert!((start_beside(12_345.0, 5000.0, true) - 2345.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn start_beside_clamps_on_point_to_point() {
+        assert_eq!(start_beside(2500.0, 8000.0, false), 2500.0);
+        assert_eq!(start_beside(9000.0, 8000.0, false), 8000.0 - FINISH_MARGIN);
+        assert_eq!(start_beside(8000.0, 8000.0, false), 8000.0 - FINISH_MARGIN);
+        assert_eq!(start_beside(-30.0, 8000.0, false), 0.0);
+    }
+
+    #[test]
+    fn beside_a_friend_nothing_skipped_is_ridden() {
+        use crate::ride::{Mode, Ride};
+        let mut ride = Ride::new(Mode::Route, None, None);
+        assert!(!begin_beside(&mut ride, 3210.0, 5000.0, true));
+        ride.start();
+        assert_eq!(ride.start_pos, 3210.0);
+        assert_eq!(ride.distance, 0.0);
+        assert_eq!(ride.route_pos(), 3210.0);
+    }
+
+    #[test]
+    fn the_pick_is_cleared_when_the_rider_leaves() {
+        let pick = Beside {
+            id: 4,
+            name: "Lee".into(),
+        };
+        assert!(!pick_left(Some(&pick), &[1, 4]));
+        assert!(pick_left(Some(&pick), &[1, 2]));
+        assert!(pick_left(Some(&pick), &[]));
+        assert!(!pick_left(None, &[]));
     }
 }

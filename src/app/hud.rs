@@ -775,6 +775,10 @@ impl App {
         if let Some(gap) = self.ride.companion_gap() {
             dot(here + gap, Color32::from_rgb(150, 205, 255), 3.0);
         }
+        // Getting ready beside a friend: where you will appear.
+        if let Some(spot) = self.beside_spot() {
+            dot(spot, Color32::from_rgb(255, 170, 60), 4.5);
+        }
         dot(here, Color32::WHITE, 4.0);
     }
 
