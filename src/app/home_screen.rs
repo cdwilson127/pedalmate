@@ -191,7 +191,7 @@ impl App {
                         ui.add_space(8.0);
                         ui.label(
                             RichText::new(
-                                "No workouts planned this week. Plan one, or let VeloForge \
+                                "No workouts planned this week. Plan one, or let PedalMate \
                                  build a plan in Calendar & Plan.",
                             )
                             .color(theme::TEXT_FAINT),

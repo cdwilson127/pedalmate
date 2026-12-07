@@ -1,6 +1,6 @@
 # Check every change: formatting, lints and tests on Linux, lints, tests
 # and a build on a real Windows machine (with Microsoft's compiler, the way
-# someone building VeloForge on Windows would), and lints and tests on a Mac. A change that only touches
+# someone building PedalMate on Windows would), and lints and tests on a Mac. A change that only touches
 # documentation is not checked: none of these files are built into the app.
 name: CI
 
@@ -64,14 +64,14 @@ jobs:
         run: cargo clippy --all-targets --locked -- -D warnings
       - name: Tests
         run: cargo test --locked
-      - name: Build veloforge.exe
+      - name: Build pedalmate.exe
         run: cargo build --locked
       - name: The program has its name, version and icon
         shell: pwsh
         run: |
-          $info = (Get-Item target\debug\veloforge.exe).VersionInfo
+          $info = (Get-Item target\debug\pedalmate.exe).VersionInfo
           "FileDescription: $($info.FileDescription), version: $($info.FileVersion)"
-          if ($info.FileDescription -ne 'VeloForge') { throw 'veloforge.exe is missing its Windows resources (name and icon)' }
+          if ($info.FileDescription -ne 'PedalMate') { throw 'pedalmate.exe is missing its Windows resources (name and icon)' }
 
   macos:
     if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository

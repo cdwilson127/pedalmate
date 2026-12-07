@@ -169,7 +169,7 @@ impl App {
                 (
                     Mode::HeartRate,
                     "Heart rate",
-                    "Hold a target heart rate: VeloForge adjusts the trainer's power for you",
+                    "Hold a target heart rate: PedalMate adjusts the trainer's power for you",
                 ),
             ],
         ) {

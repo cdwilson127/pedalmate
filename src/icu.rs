@@ -240,7 +240,7 @@ impl Client {
     /// Upload a ride file; returns the new activity id.
     pub fn upload(&self, file_name: &str, data: &[u8], name: &str) -> Result<String> {
         let boundary = format!(
-            "veloforge{:x}",
+            "pedalmate{:x}",
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map(|d| d.as_nanos())
@@ -547,7 +547,7 @@ mod tests {
     #[test]
     fn credentials_file_is_private() {
         let path =
-            std::env::temp_dir().join(format!("veloforge-creds-{}.json", std::process::id()));
+            std::env::temp_dir().join(format!("pedalmate-creds-{}.json", std::process::id()));
         creds().save(&path).unwrap();
         #[cfg(unix)]
         {

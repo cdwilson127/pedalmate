@@ -29,7 +29,7 @@ impl App {
                             );
                             help_tip(
                                 ui,
-                                "VeloForge puts a plan for your goal in the calendar: \
+                                "PedalMate puts a plan for your goal in the calendar: \
                                  workouts on the days you ride, building week by week, \
                                  with an easier week now and then.",
                             );

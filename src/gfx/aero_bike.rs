@@ -1,5 +1,5 @@
 //! The aero road bike: a modern race bike built from the app's own shapes,
-//! free to share like the rest of VeloForge.
+//! free to share like the rest of PedalMate.
 //!
 //! - Frame: deep, flat-backed aero tubes, seat stays dropped low on the
 //!   seat tube, a tapered head tube and a fork whose blades sweep forward.

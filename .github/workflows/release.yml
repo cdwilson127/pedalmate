@@ -1,8 +1,8 @@
 # Build the downloads and attach them to a GitHub release:
-#   VeloForge-<version>-windows-x64.zip   Windows 10 and 11
-#   veloforge_<version>-1_amd64.deb       Ubuntu, Debian, Linux Mint, Pop!_OS
-#   VeloForge-<version>-linux-x64.tar.gz  any other Linux (./install.sh)
-#   VeloForge-<version>-macos.dmg         macOS 11 or newer, Apple Silicon and Intel
+#   PedalMate-<version>-windows-x64.zip   Windows 10 and 11
+#   pedalmate_<version>-1_amd64.deb       Ubuntu, Debian, Linux Mint, Pop!_OS
+#   PedalMate-<version>-linux-x64.tar.gz  any other Linux (./install.sh)
+#   PedalMate-<version>-macos.dmg         macOS 11 or newer, Apple Silicon and Intel
 #   SHA256SUMS                            checksums of the four
 #
 # Either publish a release on GitHub (Releases > Draft a new release, with
@@ -65,20 +65,20 @@ jobs:
           rustup toolchain install
           rustup target add x86_64-pc-windows-gnu
 
-      - name: Build veloforge.exe
+      - name: Build pedalmate.exe
         run: cargo build --release --locked --target x86_64-pc-windows-gnu
 
       - name: Package the zip
         run: |
           version=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
-          mkdir -p dist/VeloForge
-          x86_64-w64-mingw32-strip -o dist/VeloForge/veloforge.exe \
-            target/x86_64-pc-windows-gnu/release/veloforge.exe
+          mkdir -p dist/PedalMate
+          x86_64-w64-mingw32-strip -o dist/PedalMate/pedalmate.exe \
+            target/x86_64-pc-windows-gnu/release/pedalmate.exe
           # Windows line endings, so Notepad shows them properly everywhere.
-          sed 's/$/\r/' packaging/windows/README-Windows.txt > dist/VeloForge/README-Windows.txt
-          sed 's/$/\r/' LICENSE > dist/VeloForge/LICENSE.txt
+          sed 's/$/\r/' packaging/windows/README-Windows.txt > dist/PedalMate/README-Windows.txt
+          sed 's/$/\r/' LICENSE > dist/PedalMate/LICENSE.txt
           cd dist
-          zip -9 -r "VeloForge-$version-windows-x64.zip" VeloForge
+          zip -9 -r "PedalMate-$version-windows-x64.zip" PedalMate
 
       - uses: actions/upload-artifact@v7
         with:
@@ -113,7 +113,7 @@ jobs:
           rustup toolchain install
           cargo install cargo-deb --locked --version 3.8.0
 
-      - name: Build veloforge
+      - name: Build pedalmate
         run: cargo build --release --locked
 
       - name: Package the .tar.gz and .deb
@@ -141,10 +141,10 @@ jobs:
           rustup toolchain install
           rustup target add aarch64-apple-darwin x86_64-apple-darwin
 
-      - name: Build VeloForge.app (universal) and the .dmg
+      - name: Build PedalMate.app (universal) and the .dmg
         run: packaging/macos/package.sh
 
-      - name: Open the .dmg and start VeloForge
+      - name: Open the .dmg and start PedalMate
         run: packaging/macos/smoke-test.sh dist
 
       - uses: actions/upload-artifact@v7
@@ -174,7 +174,7 @@ jobs:
         with:
           name: linux
           path: dist
-      - name: Install it and start VeloForge
+      - name: Install it and start PedalMate
         run: bash packaging/linux/smoke-test.sh ${{ matrix.package }} dist
 
   publish:
@@ -209,7 +209,7 @@ jobs:
             name="$(gh release view "$tag" --json name --jq .name)"
             body="$(gh release view "$tag" --json body --jq .body)"
             if [ -z "$name" ] || [ "$name" = "$tag" ]; then
-              gh release edit "$tag" --title "VeloForge $version"
+              gh release edit "$tag" --title "PedalMate $version"
             fi
             if [ -z "$body" ]; then
               gh release edit "$tag" --notes-file packaging/release-notes.md
@@ -218,7 +218,7 @@ jobs:
             pre=""
             case "$tag" in *-*) pre="--prerelease" ;; esac
             gh release create "$tag" "${files[@]}" --verify-tag $pre \
-              --title "VeloForge $version" \
+              --title "PedalMate $version" \
               --notes-file packaging/release-notes.md
           fi
 

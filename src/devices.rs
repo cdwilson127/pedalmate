@@ -636,7 +636,7 @@ impl State {
             }
             Some(_) => fail(
                 &self.ui,
-                "This trainer is using Wahoo's older protocol, which VeloForge cannot calibrate. Run the spindown in the Wahoo app, or update the trainer firmware.",
+                "This trainer is using Wahoo's older protocol, which PedalMate cannot calibrate. Run the spindown in the Wahoo app, or update the trainer firmware.",
             ),
             None if self.sim.on => {
                 CALIBRATING.store(true, Ordering::SeqCst);
@@ -1318,7 +1318,7 @@ async fn setup(
             if !got_data.load(Ordering::Relaxed) {
                 watch_ui.log(format!(
                     "{watch_name}: connected but no data received yet. Pedal to wake it; if it stays silent, \
-                     remove (forget) it in your system Bluetooth settings and connect again from VeloForge."
+                     remove (forget) it in your system Bluetooth settings and connect again from PedalMate."
                 ));
             }
         });
@@ -1475,7 +1475,7 @@ async fn zwift_setup(
             .collect();
         ui.log(format!(
             "{name}: a Zwift controller ({what}), but its Zwift service is not there (services: {}). \
-             A Zwift Click v2 hides it while Zwift has it locked. VeloForge cannot use it as it is.",
+             A Zwift Click v2 hides it while Zwift has it locked. PedalMate cannot use it as it is.",
             found.join(", ")
         ));
         return None;
@@ -1492,7 +1492,7 @@ async fn zwift_setup(
     ));
     if matches!(kind, Some(zwift::Kind::PlayLeft | zwift::Kind::PlayRight)) {
         ui.log(format!(
-            "{name}: a Zwift Play encrypts its buttons, so VeloForge probably cannot read them; trying anyway"
+            "{name}: a Zwift Play encrypts its buttons, so PedalMate probably cannot read them; trying anyway"
         ));
     }
     Some(ZwiftClick {
@@ -1637,7 +1637,7 @@ impl ClickLog {
                     Some([1, 3]) => "as a Click does",
                     Some([2, 3]) => "as a Click v2 does",
                     Some([1, 4]) => "as a Play does",
-                    _ => "in a way VeloForge has not seen before",
+                    _ => "in a way PedalMate has not seen before",
                 };
                 ui.log(format!("{name}: answered the handshake {like} ({hex})"));
             }

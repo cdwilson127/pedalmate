@@ -254,14 +254,14 @@ fn handle(mut stream: TcpStream, s: &Shared) -> std::io::Result<()> {
     stream.flush()
 }
 
-const ICON: &[u8] = include_bytes!("../packaging/icons/veloforge-128.png");
+const ICON: &[u8] = include_bytes!("../packaging/icons/pedalmate-128.png");
 
 const DENIED: &str = r#"<!doctype html><html><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>VeloForge</title></head>
+<title>PedalMate</title></head>
 <body style="background:#0f1116;color:#e8eaf0;font-family:Inter,system-ui,sans-serif;padding:24px;line-height:1.5">
-<h2>VeloForge remote</h2>
-<p>This link is missing the access code. In VeloForge, open
+<h2>PedalMate remote</h2>
+<p>This link is missing the access code. In PedalMate, open
 <b>Settings &rarr; Phone remote</b> and scan the QR code.</p></body></html>"#;
 
 /// The remote control page (self-contained, no external resources).
@@ -272,7 +272,7 @@ const PAGE: &str = r##"<!doctype html>
 <meta name="theme-color" content="#0f1116">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
-<title>VeloForge</title>
+<title>PedalMate</title>
 <link rel="icon" href="/icon.png">
 <link rel="apple-touch-icon" href="/icon.png">
 <style>
@@ -327,9 +327,9 @@ button:disabled { opacity:.35; }
 #notice { position:fixed; left:14px; right:14px; top:calc(10px + env(safe-area-inset-top)); max-width:532px; margin:0 auto; background:var(--card-hi); border:1px solid var(--line); color:var(--text); padding:10px 14px; border-radius:12px; font-size:15px; display:none; box-shadow:0 6px 24px #0008; }
 </style></head>
 <body>
-<header><div class="brand"><img class="logo" src="/icon.png" alt="">VeloForge</div><span id="state" class="chip">…</span></header>
+<header><div class="brand"><img class="logo" src="/icon.png" alt="">PedalMate</div><span id="state" class="chip">…</span></header>
 <div id="notice"></div>
-<div id="lost">Can't reach VeloForge — is it still running, and is this phone on the same Wi-Fi?</div>
+<div id="lost">Can't reach PedalMate — is it still running, and is this phone on the same Wi-Fi?</div>
 <p id="title"></p>
 <div class="grid">
   <div class="tile big" style="--c:var(--power)"><div class="k"><span class="zone" id="z-power"></span>Power · 3 s</div><div class="v"><span id="power">—</span><small>W</small></div></div>
@@ -496,7 +496,7 @@ mod tests {
         assert!(r.rx.try_recv().is_err());
 
         let page = request(port, "GET /?k=abc23456 HTTP/1.1\r\n\r\n");
-        assert!(page.starts_with("HTTP/1.1 200") && page.contains("<title>VeloForge</title>"));
+        assert!(page.starts_with("HTTP/1.1 200") && page.contains("<title>PedalMate</title>"));
         let state = request(port, "GET /api/state?k=abc23456 HTTP/1.1\r\n\r\n");
         assert!(state.ends_with("{\"state\":\"ready\"}"), "{state}");
         assert!(r.phone_connected());

@@ -25,7 +25,7 @@ impl App {
             Err(e) => {
                 let msg = if e.kind() == std::io::ErrorKind::AddrInUse {
                     format!(
-                        "Port {port} is already in use. Is VeloForge already open in another window?"
+                        "Port {port} is already in use. Is PedalMate already open in another window?"
                     )
                 } else {
                     format!("Could not start the phone remote: {e}")
@@ -318,9 +318,9 @@ impl App {
         self.update_rx = None;
         match &status {
             Status::Available(r) => {
-                self.log_line(format!("VeloForge {} is available: {}", r.version, r.url))
+                self.log_line(format!("PedalMate {} is available: {}", r.version, r.url))
             }
-            Status::UpToDate => self.log_line("VeloForge is up to date".into()),
+            Status::UpToDate => self.log_line("PedalMate is up to date".into()),
             Status::Failed(e) => self.log_line(format!("Could not check for a new version: {e}")),
             Status::Checking => {}
         }

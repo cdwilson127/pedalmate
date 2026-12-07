@@ -1,6 +1,6 @@
-# Testing the Zwift Click with VeloForge
+# Testing the Zwift Click with PedalMate
 
-Thank you for trying this! VeloForge now has virtual shifting for a
+Thank you for trying this! PedalMate now has virtual shifting for a
 single-cog bike (like the Zwift Cog), and can use a Zwift Click as the
 shifter. Nobody on our side has a Click, so your test is the first with
 a real one. It takes about 10 minutes.

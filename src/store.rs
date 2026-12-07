@@ -196,13 +196,13 @@ pub struct Paths {
 
 impl Paths {
     pub fn new() -> Paths {
-        let data = std::env::var_os("VELOFORGE_DATA")
+        let data = std::env::var_os(crate::brand::DATA_ENV)
             .map(PathBuf::from)
             .or_else(|| {
-                directories::ProjectDirs::from("", "", "veloforge")
+                directories::ProjectDirs::from("", "", crate::brand::ID)
                     .map(|p| p.data_dir().to_path_buf())
             })
-            .unwrap_or_else(|| PathBuf::from(".veloforge"));
+            .unwrap_or_else(|| PathBuf::from(format!(".{}", crate::brand::ID)));
         let activities = data.join("activities");
         Paths { data, activities }
     }
@@ -212,7 +212,7 @@ impl Paths {
     }
 
     pub fn log_file(&self) -> PathBuf {
-        self.data.join("veloforge.log")
+        self.data.join(format!("{}.log", crate::brand::ID))
     }
 
     /// intervals.icu credentials, kept apart from the rest and private.
@@ -251,12 +251,12 @@ impl Store {
             Ok(store) => store,
             Err(e) => {
                 // Keep the file as it was, then read what can be read.
-                eprintln!("veloforge: could not read all of {}: {e}", path.display());
+                eprintln!("pedalmate: could not read all of {}: {e}", path.display());
                 let backup = path.with_extension("json.bak");
                 let _ = std::fs::copy(path, backup);
                 let (store, lost) = Store::from_readable(&text);
                 for part in &lost {
-                    eprintln!("veloforge: left out {part} (kept in state.json.bak)");
+                    eprintln!("pedalmate: left out {part} (kept in state.json.bak)");
                 }
                 store
             }
@@ -413,7 +413,7 @@ mod tests {
         // spoiled beyond reading.
         v["settings"]["time_of_day"] = "Twilight".into();
         v["random_routes"][1] = "not a route".into();
-        let dir = std::env::temp_dir().join(format!("veloforge-store-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("pedalmate-store-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("state.json");
         std::fs::write(&path, v.to_string()).unwrap();

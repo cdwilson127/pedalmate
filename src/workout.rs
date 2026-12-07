@@ -398,7 +398,7 @@ pub fn to_zwo(w: &Workout) -> String {
     }
     let cad = |c: Option<u32>| c.map(|c| format!(" Cadence=\"{c}\"")).unwrap_or_default();
     let mut x = String::from("<workout_file>\n");
-    x += "  <author>VeloForge</author>\n";
+    x += "  <author>PedalMate</author>\n";
     x += &format!("  <name>{}</name>\n", esc(&w.name));
     x += &format!("  <description>{}</description>\n", esc(&w.description));
     x += "  <sportType>bike</sportType>\n  <workout>\n";

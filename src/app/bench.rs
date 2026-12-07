@@ -162,7 +162,7 @@ impl Bench {
         let slow = &sorted[..(sorted.len() / 100).max(1).min(sorted.len())];
         let slow_ms = slow.iter().sum::<f32>() / slow.len().max(1) as f32;
         let mut out = format!(
-            "VeloForge {version} benchmark: {:.0} s on {route}{}\n\
+            "PedalMate {version} benchmark: {:.0} s on {route}{}\n\
              Detail {detail}, world drawn at {:.0}% of {:.0}x{:.0} pixels\n\
              Graphics: {graphics}\n\
              Frames: {} ({:.1} per second), {:.1} ms on average, slowest 1% {:.1} ms\n",

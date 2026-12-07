@@ -1,4 +1,4 @@
-//! Tells you when a newer VeloForge has been released. At start-up it asks
+//! Tells you when a newer PedalMate has been released. At start-up it asks
 //! GitHub for the latest release, once, in the background (turn it off in
 //! Settings → Data & about). The request carries no information about you
 //! or your rides, only the app's version.
@@ -8,9 +8,9 @@ use std::sync::mpsc::{channel, Receiver};
 use std::time::Duration;
 
 /// GitHub's description of the newest (non pre-release) release.
-pub const LATEST_URL: &str = "https://api.github.com/repos/hmaltawil/veloforge-1/releases/latest";
+pub const LATEST_URL: &str = crate::brand::LATEST_URL;
 /// Where people can see every release.
-pub const RELEASES_PAGE: &str = "https://github.com/hmaltawil/veloforge-1/releases";
+pub const RELEASES_PAGE: &str = crate::brand::RELEASES_PAGE;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Release {
@@ -81,7 +81,7 @@ pub fn fetch_latest(url: &str) -> Result<Option<Release>> {
         // GitHub asks every client to name itself.
         .header(
             "User-Agent",
-            &format!("VeloForge/{}", env!("CARGO_PKG_VERSION")),
+            &format!("{}/{}", crate::brand::NAME, env!("CARGO_PKG_VERSION")),
         )
         .header("Accept", "application/vnd.github+json")
         .call()
@@ -195,20 +195,20 @@ mod tests {
     fn reads_the_latest_release() {
         let (url, server) = mock(
             200,
-            r#"{"tag_name":"v1.2.0","html_url":"https://github.com/hmaltawil/veloforge-1/releases/tag/v1.2.0","prerelease":false}"#,
+            r#"{"tag_name":"v1.2.0","html_url":"https://github.com/cdwilson127/pedalmate/releases/tag/v1.2.0","prerelease":false}"#,
         );
         let r = fetch_latest(&url).unwrap().unwrap();
         assert_eq!(
             r,
             Release {
                 version: "1.2.0".into(),
-                url: "https://github.com/hmaltawil/veloforge-1/releases/tag/v1.2.0".into(),
+                url: "https://github.com/cdwilson127/pedalmate/releases/tag/v1.2.0".into(),
                 ready: false,
             }
         );
         let head = server.join().unwrap().to_ascii_lowercase();
         assert!(head.starts_with("get /releases/latest http/1.1"), "{head}");
-        assert!(head.contains("user-agent: veloforge/"), "{head}");
+        assert!(head.contains("user-agent: pedalmate/"), "{head}");
     }
 
     #[test]
@@ -218,16 +218,16 @@ mod tests {
         assert!(!fetch_latest(&url).unwrap().unwrap().ready);
         // Only the other system's file so far.
         let other = if cfg!(windows) {
-            r#"{"tag_name":"v9.0.0","assets":[{"name":"VeloForge-9.0.0-linux-x64.tar.gz"}]}"#
+            r#"{"tag_name":"v9.0.0","assets":[{"name":"PedalMate-9.0.0-linux-x64.tar.gz"}]}"#
         } else {
-            r#"{"tag_name":"v9.0.0","assets":[{"name":"VeloForge-9.0.0-windows-x64.zip"}]}"#
+            r#"{"tag_name":"v9.0.0","assets":[{"name":"PedalMate-9.0.0-windows-x64.zip"}]}"#
         };
         let (url, _server) = mock(200, other);
         assert!(!fetch_latest(&url).unwrap().unwrap().ready);
         // All files attached.
         let (url, _server) = mock(
             200,
-            r#"{"tag_name":"v9.0.0","assets":[{"name":"SHA256SUMS"},{"name":"VeloForge-9.0.0-linux-x64.tar.gz"},{"name":"VeloForge-9.0.0-windows-x64.zip"},{"name":"VeloForge-9.0.0-macos.dmg"},{"name":"veloforge_9.0.0-1_amd64.deb"}]}"#,
+            r#"{"tag_name":"v9.0.0","assets":[{"name":"SHA256SUMS"},{"name":"PedalMate-9.0.0-linux-x64.tar.gz"},{"name":"PedalMate-9.0.0-windows-x64.zip"},{"name":"PedalMate-9.0.0-macos.dmg"},{"name":"pedalmate_9.0.0-1_amd64.deb"}]}"#,
         );
         assert!(fetch_latest(&url).unwrap().unwrap().ready);
     }

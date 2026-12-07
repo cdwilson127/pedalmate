@@ -40,7 +40,7 @@ impl Scenery {
     pub fn or_hills<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Scenery, D::Error> {
         let v = serde_json::Value::deserialize(d)?;
         Ok(Scenery::deserialize(&v).unwrap_or_else(|_| {
-            eprintln!("veloforge: unknown scenery {v}; using farmland and hills");
+            eprintln!("pedalmate: unknown scenery {v}; using farmland and hills");
             Scenery::Hills
         }))
     }
@@ -52,7 +52,7 @@ impl Scenery {
         let v = Option::<serde_json::Value>::deserialize(d)?;
         Ok(v.map(|v| {
             Scenery::deserialize(&v).unwrap_or_else(|_| {
-                eprintln!("veloforge: unknown scenery {v}; using farmland and hills");
+                eprintln!("pedalmate: unknown scenery {v}; using farmland and hills");
                 Scenery::Hills
             })
         }))
