@@ -338,6 +338,15 @@ impl Riders {
         )
     }
 
+    /// For the dev gap log: each rider's id, metres ahead of you (negative
+    /// behind) as shown, and milliseconds since their last update.
+    pub fn gaps(&self) -> impl Iterator<Item = (u32, f64, f64)> + '_ {
+        self.riders
+            .iter()
+            .filter(|(_, r)| !r.virt)
+            .map(|(&id, r)| (id, r.shown_d - self.me_d, (self.now - r.arrived) * 1000.0))
+    }
+
     /// Change how a rider looks (their kit changed on the way).
     pub fn set_dress(&mut self, id: u32, dress: Dress) {
         if let Some(r) = self.riders.get_mut(&id) {

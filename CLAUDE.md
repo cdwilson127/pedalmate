@@ -76,6 +76,11 @@ reaction a second, shown as real ones are.
 of their averages and 99th percentiles and the worst frame of all.
 `PEDALMATE_DATA=<dir>` points the app at another data folder (a
 `state.json` there selects the route, e.g. `settings.route_id`).
+Dev only, for trying two apps on one PC (`src/app/dev_tools.rs`):
+`PEDALMATE_GAP_LOG=<file>` writes your road position and the gap to each
+other rider once a second; `PEDALMATE_DEMO_SURGE=1` makes the demo trainer
+alternate 320 W and 100 W every 15 s. `relay-lag` (in `relay/`) is a proxy
+that delays every byte each way, to try a slow link: see `relay/README.md`.
 
 In a cloud session there is no GPU: screenshots under Xvfb (software GL)
 show what is drawn but their timings mean nothing. Ask the owner to run

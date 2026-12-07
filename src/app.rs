@@ -26,6 +26,7 @@ use std::time::Instant;
 
 mod bench;
 mod calendar_screen;
+mod dev_tools;
 mod devices_screen;
 mod fork_hud;
 mod group_friend;
@@ -278,6 +279,9 @@ pub struct App {
     riders_hidden: bool,
     /// Reactions: the bar, the send limit, who was ahead, your last send.
     react: reactions_ui::ReactState,
+    /// Dev only: the gap log and the surging demo (`dev_tools`).
+    gap_log: Option<dev_tools::GapLog>,
+    surge: Option<dev_tools::Surge>,
     /// How far the camera has turned round you since a U-turn (radians,
     /// see `Camera::rig`), and where it is heading: it swings smoothly.
     cam_swing: f64,
@@ -476,6 +480,8 @@ impl App {
             bots_declined: false,
             riders_hidden: false,
             react: Default::default(),
+            gap_log: dev_tools::GapLog::from_env(),
+            surge: dev_tools::Surge::from_env(),
             cam_swing: 0.0,
             cam_goal: 0.0,
             group: Default::default(),
@@ -1143,6 +1149,12 @@ impl App {
         self.pump_friend();
         self.step_crowd(dt);
         self.react_tick();
+        if let Some(log) = &mut self.gap_log {
+            log.tick(self.ride.route_pos(), self.others.gaps());
+        }
+        if let Some(w) = self.surge.as_mut().and_then(|s| s.change()) {
+            self.dev.send(Cmd::SimEffort(w));
+        }
         let s = &self.store.settings;
         let live = Live {
             power: fresh(&self.metrics.power).unwrap_or(0.0),

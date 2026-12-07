@@ -142,6 +142,18 @@ hairpin-pass, sakura-lake, criterium), `--layout bunch|spread`,
 20 to 40 s) and print the ones it receives; with `--react-to NAME` they are
 aimed at the rider called NAME (the app's rider), so the app shows its toast.
 
+### Testing with delay
+
+`relay-lag` is a test-only proxy that holds every byte, each way, for a
+delay plus or minus some jitter (order kept), so two apps on one PC can be
+tried as if on a slow link. It is its own program, listens only on a loopback
+address and says so loudly on start; the relay itself cannot add delay.
+Point the apps at the proxy's port:
+
+```bash
+cargo run --release -p pedalmate-relay --bin relay-lag -- --to 127.0.0.1:9100 --listen 127.0.0.1:9101 --delay-ms 300 --jitter-ms 50
+```
+
 ### Numbers, dev PC (not the CX22)
 
 Windows 11 dev PC, relay and bots on the same machine, release builds, one
