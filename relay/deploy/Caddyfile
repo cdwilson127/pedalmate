@@ -1,0 +1,26 @@
+# Caddy in front of the relay: it gets the certificate, speaks TLS to riders
+# and passes WebSocket on to the relay over localhost.
+#
+# Replace relay.example.org with your server's name (its DNS must point here).
+# Run the relay with:  --listen 127.0.0.1:9100 --health 127.0.0.1:9101 --trusted-proxy 127.0.0.1
+#
+# No access log is configured, on purpose: Caddy logs requests only when a
+# `log` directive asks it to, and the relay's privacy note says nothing keeps
+# riders' addresses. Don't add one.
+relay.example.org {
+	# Riders connect here. Caddy sets X-Forwarded-For to the address it saw,
+	# replacing anything the rider sent, and the relay believes it because the
+	# connection comes from 127.0.0.1 (--trusted-proxy).
+	handle /v1 {
+		reverse_proxy 127.0.0.1:9100
+	}
+
+	# For an uptime check.
+	handle /health {
+		reverse_proxy 127.0.0.1:9101
+	}
+
+	handle {
+		respond "PedalMate relay" 404
+	}
+}
