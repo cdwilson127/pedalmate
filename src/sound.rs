@@ -223,7 +223,7 @@ mod tests {
 
     #[test]
     fn missing_player_is_silent() {
-        let dir = std::env::temp_dir().join(format!("veloforge-sound-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("pedalmate-sound-test-{}", std::process::id()));
         let mut s = Sound::new(dir.clone(), 0.5);
         s.player = None;
         s.play(Cue::Done); // must not panic

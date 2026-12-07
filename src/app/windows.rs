@@ -3,7 +3,7 @@
 use super::*;
 
 impl App {
-    /// The first time VeloForge opens: three short steps (hello, about
+    /// The first time PedalMate opens: three short steps (hello, about
     /// you, your trainer), with dots for where you are.
     fn welcome_window(&mut self, ctx: &egui::Context) {
         if self.store.settings.onboarded || self.demo {
@@ -84,7 +84,7 @@ impl App {
                                     )));
                                     ui.add_space(14.0);
                                     ui.label(
-                                        RichText::new("Welcome to VeloForge")
+                                        RichText::new("Welcome to PedalMate")
                                             .font(theme::semibold(28.0))
                                             .color(theme::TEXT),
                                     );
@@ -170,7 +170,7 @@ impl App {
                                             help_tip(
                                                 ui,
                                                 "Not sure? 220 minus your age is a rough start; \
-                                         VeloForge offers to raise it when a ride goes higher.",
+                                         PedalMate offers to raise it when a ride goes higher.",
                                             );
                                         });
                                         ui.add(
@@ -277,7 +277,7 @@ impl App {
                                 if choice(
                                     ui,
                                     "Connect my trainer",
-                                    "Pedal to wake it; VeloForge looks for it over Bluetooth.",
+                                    "Pedal to wake it; PedalMate looks for it over Bluetooth.",
                                     true,
                                 ) {
                                     action = Some("devices");

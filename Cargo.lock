@@ -2183,6 +2183,32 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "73072a9470554c8e794778acece2312661218aaabb635600957d952cf01c716e"
 
 [[package]]
+name = "pedalmate"
+version = "0.0.1"
+dependencies = [
+ "anyhow",
+ "btleplug",
+ "chrono",
+ "dbus",
+ "directories",
+ "eframe",
+ "epaint_default_fonts",
+ "futures",
+ "getrandom 0.3.4",
+ "qrcode",
+ "rfd",
+ "roxmltree",
+ "serde",
+ "serde_json",
+ "tokio",
+ "trash",
+ "ureq",
+ "uuid",
+ "windows-sys 0.61.2",
+ "winresource",
+]
+
+[[package]]
 name = "peniko"
 version = "0.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3262,32 +3288,6 @@ dependencies = [
  "hashbrown 0.17.1",
  "png",
  "vello_common",
-]
-
-[[package]]
-name = "veloforge"
-version = "1.16.0"
-dependencies = [
- "anyhow",
- "btleplug",
- "chrono",
- "dbus",
- "directories",
- "eframe",
- "epaint_default_fonts",
- "futures",
- "getrandom 0.3.4",
- "qrcode",
- "rfd",
- "roxmltree",
- "serde",
- "serde_json",
- "tokio",
- "trash",
- "ureq",
- "uuid",
- "windows-sys 0.61.2",
- "winresource",
 ]
 
 [[package]]

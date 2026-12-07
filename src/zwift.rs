@@ -247,7 +247,7 @@ fn fields(mut b: &[u8]) -> Result<Vec<(u32, u64)>, &'static str> {
                 b = b.get(len..).ok_or("message cut short")?;
             }
             5 => b = b.get(4..).ok_or("message cut short")?,
-            _ => return Err("not a message VeloForge knows"),
+            _ => return Err("not a message PedalMate knows"),
         }
     }
     Ok(out)

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Install a Linux download on this fresh system and check that VeloForge
+# Install a Linux download on this fresh system and check that PedalMate
 # starts. Run as root in a throwaway container (the release workflow does):
 #   packaging/linux/smoke-test.sh deb|tar DIST_FOLDER
 set -euo pipefail
@@ -19,11 +19,11 @@ fi
 
 case $kind in
     deb)
-        apt-get install -y -qq "$dist"/veloforge_*_amd64.deb >/dev/null
-        program=/usr/bin/veloforge
+        apt-get install -y -qq "$dist"/pedalmate_*_amd64.deb >/dev/null
+        program=/usr/bin/pedalmate
         # Each recommended package (one of each "a | b" choice) exists here
         # and was installed.
-        dpkg-deb -f "$dist"/veloforge_*_amd64.deb Recommends | tr ',' '\n' | while read -r choice; do
+        dpkg-deb -f "$dist"/pedalmate_*_amd64.deb Recommends | tr ',' '\n' | while read -r choice; do
             ok=no
             for p in $(echo "$choice" | tr '|' ' '); do
                 if dpkg -s "$p" >/dev/null 2>&1; then ok=yes; fi
@@ -33,20 +33,20 @@ case $kind in
                 exit 1
             fi
         done
-        grep -qx "PrefersNonDefaultGPU=true" /usr/share/applications/veloforge.desktop
-        test -f /usr/share/icons/hicolor/256x256/apps/veloforge.png
+        grep -qx "PrefersNonDefaultGPU=true" /usr/share/applications/pedalmate.desktop
+        test -f /usr/share/icons/hicolor/256x256/apps/pedalmate.png
         ;;
     tar)
         work=$(mktemp -d)
-        tar -xzf "$dist"/VeloForge-*-linux-x64.tar.gz -C "$work"
-        "$work/VeloForge/install.sh"
-        program="$HOME/.local/bin/veloforge"
-        grep -qx "Exec=$program" "$HOME/.local/share/applications/veloforge.desktop"
-        grep -qx "PrefersNonDefaultGPU=true" "$HOME/.local/share/applications/veloforge.desktop"
+        tar -xzf "$dist"/PedalMate-*-linux-x64.tar.gz -C "$work"
+        "$work/PedalMate/install.sh"
+        program="$HOME/.local/bin/pedalmate"
+        grep -qx "Exec=$program" "$HOME/.local/share/applications/pedalmate.desktop"
+        grep -qx "PrefersNonDefaultGPU=true" "$HOME/.local/share/applications/pedalmate.desktop"
         # The one-command updater comes with it (not run here: it downloads
         # the published release from GitHub).
-        bash -n "$HOME/.local/bin/veloforge-update"
-        test -f "$HOME/.local/share/icons/hicolor/256x256/apps/veloforge.png"
+        bash -n "$HOME/.local/bin/pedalmate-update"
+        test -f "$HOME/.local/share/icons/hicolor/256x256/apps/pedalmate.png"
         ;;
     *)
         echo "usage: $0 deb|tar DIST_FOLDER" >&2
@@ -64,20 +64,20 @@ for _ in $(seq 100); do
 done
 data=$(mktemp -d)
 set +e
-DISPLAY=":$(cat "$number")" VELOFORGE_DATA="$data" timeout 20 "$program" --demo
+DISPLAY=":$(cat "$number")" PEDALMATE_DATA="$data" timeout 20 "$program" --demo
 code=$?
 set -e
-cat "$data/veloforge.log"
+cat "$data/pedalmate.log"
 if [ "$code" -ne 124 ]; then
-    echo "VeloForge stopped early (exit code $code)" >&2
+    echo "PedalMate stopped early (exit code $code)" >&2
     exit 1
 fi
-grep -q "VeloForge .* started" "$data/veloforge.log"
+grep -q "PedalMate .* started" "$data/pedalmate.log"
 
 if [ "$kind" = tar ]; then
-    "$work/VeloForge/install.sh" --uninstall
+    "$work/PedalMate/install.sh" --uninstall
     test ! -e "$program"
-    test ! -e "$HOME/.local/bin/veloforge-update"
-    test ! -e "$HOME/.local/share/applications/veloforge.desktop"
+    test ! -e "$HOME/.local/bin/pedalmate-update"
+    test ! -e "$HOME/.local/share/applications/pedalmate.desktop"
 fi
-echo "OK: the $kind package installs and VeloForge starts"
+echo "OK: the $kind package installs and PedalMate starts"

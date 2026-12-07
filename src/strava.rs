@@ -1,10 +1,10 @@
 //! Strava: upload finished rides.
 //!
-//! Strava only lets an app connect accounts it has approved, so VeloForge
+//! Strava only lets an app connect accounts it has approved, so PedalMate
 //! uses your own (free) Strava API application: you create it once at
 //! strava.com/settings/api and paste its Client ID and Client Secret.
 //! Connecting opens Strava in your browser, which sends you back to
-//! VeloForge on this computer with a code; VeloForge trades it for access
+//! PedalMate on this computer with a code; PedalMate trades it for access
 //! tokens, renews them when they expire, and uploads rides as FIT files.
 //! Requests run on a background thread; results come back over a channel.
 
@@ -74,7 +74,7 @@ impl Client {
         }
     }
 
-    /// Strava's page asking you to let VeloForge upload rides.
+    /// Strava's page asking you to let PedalMate upload rides.
     pub fn authorize_url(&self, client_id: &str, redirect: &str, state: &str) -> String {
         format!(
             "{}/oauth/authorize?client_id={}&response_type=code&redirect_uri={}&approval_prompt=auto&scope=activity:write&state={}",
@@ -92,7 +92,7 @@ impl Client {
                 "Strava did not accept the Client ID or Client Secret. Copy them again from strava.com/settings/api."
             ),
             401 | 403 => bail!(
-                "Strava did not accept VeloForge's access. Reconnect in Settings → Connections → Strava."
+                "Strava did not accept PedalMate's access. Reconnect in Settings → Connections → Strava."
             ),
             429 => bail!("Strava asked us to slow down; try again in a quarter of an hour."),
             _ => bail!(
@@ -176,7 +176,7 @@ impl Client {
             "tcx"
         };
         let boundary = format!(
-            "veloforge{:x}",
+            "pedalmate{:x}",
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map(|d| d.as_nanos())
@@ -299,8 +299,8 @@ fn wait_for_code(listeners: &[TcpListener], state: &str, timeout: Duration) -> R
                 respond(
                     stream,
                     match &result {
-                        Ok(_) => "VeloForge is connected to Strava. You can close this tab.",
-                        Err(_) => "VeloForge could not connect to Strava. Go back to VeloForge to see why.",
+                        Ok(_) => "PedalMate is connected to Strava. You can close this tab.",
+                        Err(_) => "PedalMate could not connect to Strava. Go back to PedalMate to see why.",
                     },
                 );
                 return result;
@@ -315,7 +315,7 @@ fn wait_for_code(listeners: &[TcpListener], state: &str, timeout: Duration) -> R
 
 fn respond(mut stream: TcpStream, message: &str) {
     let page = format!(
-        "<!doctype html><meta charset=utf-8><title>VeloForge</title><body style=\"font:18px sans-serif;margin:3em;background:#0f1116;color:#e8eaf0\"><p>{message}</p>"
+        "<!doctype html><meta charset=utf-8><title>PedalMate</title><body style=\"font:18px sans-serif;margin:3em;background:#0f1116;color:#e8eaf0\"><p>{message}</p>"
     );
     let _ = write!(
         stream,

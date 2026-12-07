@@ -133,7 +133,7 @@ impl App {
                     );
                     help_tip(
                         ui,
-                        "Your trainer and sensors. VeloForge reconnects them next time. To add \
+                        "Your trainer and sensors. PedalMate reconnects them next time. To add \
                          one, wake it (pedal the trainer, move a sensor) and scan.\n\nZwift Click: \
                          press one of its buttons to wake it, then scan. A Click v2 shows as two \
                          devices, one per half: connect both. Zwift locks the left half (−) to its \
@@ -290,7 +290,7 @@ impl App {
                         let path = std::env::var_os("HOME")
                             .map(std::path::PathBuf::from)
                             .unwrap_or_default()
-                            .join("veloforge-log.txt");
+                            .join("pedalmate-log.txt");
                         self.toast = Some(match std::fs::write(&path, text.join("\n")) {
                             Ok(()) => (format!("Log saved to {}", path.display()), Instant::now()),
                             Err(e) => (format!("Could not save log: {e}"), Instant::now()),
@@ -656,7 +656,7 @@ impl App {
                     if legacy {
                         ui.colored_label(
                             Color32::from_rgb(240, 150, 80),
-                            "Your trainer's firmware only supports Wahoo's older protocol, which VeloForge cannot calibrate. Run the spindown in the Wahoo app (the result is stored in the trainer and applies here too), or update the trainer's firmware there to enable calibration in VeloForge.",
+                            "Your trainer's firmware only supports Wahoo's older protocol, which PedalMate cannot calibrate. Run the spindown in the Wahoo app (the result is stored in the trainer and applies here too), or update the trainer's firmware there to enable calibration in PedalMate.",
                         );
                     }
                     if ride_active {

@@ -1,10 +1,10 @@
 [package]
-name = "veloforge"
-version = "1.16.0"
+name = "pedalmate"
+version = "0.0.1"
 edition = "2021"
 description = "Indoor cycling with smart trainer control, workouts, plans and a 3D world"
 license = "MIT"
-repository = "https://github.com/hmaltawil/veloforge-1"
+repository = "https://github.com/cdwilson127/pedalmate"
 
 [dependencies]
 eframe = { version = "0.37", default-features = false, features = ["clipboard", "default_fonts", "glow", "links", "persistence", "system_fonts", "wayland", "x11"] }
@@ -44,8 +44,8 @@ winresource = { version = "0.1", default-features = false }
 
 # The .deb package (built with cargo-deb by the release workflow).
 [package.metadata.deb]
-maintainer = "hmaltawil <342350112+hmaltawil@users.noreply.github.com>"
-copyright = "2026, hmaltawil"
+maintainer = "PedalMate contributors"
+copyright = "2026, hmaltawil and PedalMate contributors"
 license-file = ["LICENSE", "0"]
 extended-description = """\
 Controls FTMS and older Wahoo smart trainers over Bluetooth, plays structured \
@@ -58,12 +58,12 @@ depends = "$auto"
 # Wayland), OpenGL, Bluetooth and a player for the workout sounds.
 recommends = "libx11-6, libx11-xcb1, libxcursor1, libxrandr2, libxi6, libxkbcommon0, libxkbcommon-x11-0, libwayland-client0, libwayland-cursor0, libwayland-egl1, libgl1, libegl1, bluez, pipewire-bin | pulseaudio-utils | alsa-utils"
 assets = [
-    ["target/release/veloforge", "usr/bin/", "755"],
-    ["packaging/veloforge.desktop", "usr/share/applications/", "644"],
-    ["packaging/icons/veloforge-48.png", "usr/share/icons/hicolor/48x48/apps/veloforge.png", "644"],
-    ["packaging/icons/veloforge-64.png", "usr/share/icons/hicolor/64x64/apps/veloforge.png", "644"],
-    ["packaging/icons/veloforge-128.png", "usr/share/icons/hicolor/128x128/apps/veloforge.png", "644"],
-    ["packaging/icons/veloforge-256.png", "usr/share/icons/hicolor/256x256/apps/veloforge.png", "644"],
-    ["packaging/icons/veloforge.svg", "usr/share/icons/hicolor/scalable/apps/veloforge.svg", "644"],
-    ["README.md", "usr/share/doc/veloforge/", "644"],
+    ["target/release/pedalmate", "usr/bin/", "755"],
+    ["packaging/pedalmate.desktop", "usr/share/applications/", "644"],
+    ["packaging/icons/pedalmate-48.png", "usr/share/icons/hicolor/48x48/apps/pedalmate.png", "644"],
+    ["packaging/icons/pedalmate-64.png", "usr/share/icons/hicolor/64x64/apps/pedalmate.png", "644"],
+    ["packaging/icons/pedalmate-128.png", "usr/share/icons/hicolor/128x128/apps/pedalmate.png", "644"],
+    ["packaging/icons/pedalmate-256.png", "usr/share/icons/hicolor/256x256/apps/pedalmate.png", "644"],
+    ["packaging/icons/pedalmate.svg", "usr/share/icons/hicolor/scalable/apps/pedalmate.svg", "644"],
+    ["README.md", "usr/share/doc/pedalmate/", "644"],
 ]

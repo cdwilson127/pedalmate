@@ -310,7 +310,7 @@ impl App {
             "logo",
             egui::ColorImage::from_rgba_unmultiplied(
                 [128, 128],
-                include_bytes!("../packaging/icons/veloforge-128.rgba"),
+                include_bytes!("../packaging/icons/pedalmate-128.rgba"),
             ),
             egui::TextureOptions::LINEAR,
         );
@@ -318,7 +318,7 @@ impl App {
         let paths = Paths::new();
         let mut store = Store::load(&paths.state_file());
         let dropped = store.drop_workout_efforts();
-        // People who already ride with VeloForge do not need the welcome.
+        // People who already ride with PedalMate do not need the welcome.
         if !store.history.is_empty() || !store.settings.auto_connect.is_empty() {
             store.settings.onboarded = true;
         }
@@ -444,7 +444,7 @@ impl App {
             app.mark_dirty();
         }
         app.log_line(format!(
-            "VeloForge {} started ({} graphics)",
+            "PedalMate {} started ({} graphics)",
             env!("CARGO_PKG_VERSION"),
             if app.gpu_capable {
                 "detailed"
@@ -517,7 +517,7 @@ impl App {
                 match find_route(&app.routes, &want) {
                     Ok(r) => app.route_idx = r,
                     Err(why) => {
-                        eprintln!("veloforge: --route {want:?}: {why}. The routes:");
+                        eprintln!("pedalmate: --route {want:?}: {why}. The routes:");
                         for r in &app.routes {
                             eprintln!("  {}  ({})", r.name, r.id);
                         }
@@ -563,7 +563,7 @@ impl App {
                     || (route.shape() == route::Shape::PointToPoint && km * 1000.0 >= route.length)
                 {
                     eprintln!(
-                        "veloforge: --km {km}: {} is {:.1} km long",
+                        "pedalmate: --km {km}: {} is {:.1} km long",
                         route.name,
                         route.length / 1000.0
                     );
@@ -1387,7 +1387,7 @@ impl App {
             ui.add_space(4.0);
             if !compact {
                 ui.label(
-                    RichText::new("VeloForge")
+                    RichText::new("PedalMate")
                         .font(theme::semibold(17.0))
                         .color(Color32::from_rgb(244, 240, 234)),
                 );
@@ -1479,7 +1479,7 @@ impl App {
                         if ui
                             .add(button)
                             .on_hover_text(format!(
-                                "VeloForge {} is available. Click to open its download page.",
+                                "PedalMate {} is available. Click to open its download page.",
                                 r.version
                             ))
                             .clicked()

@@ -1,22 +1,22 @@
 #!/usr/bin/env bash
-# Update VeloForge to the newest release: download the Linux .tar.gz from
+# Update PedalMate to the newest release: download the Linux .tar.gz from
 # GitHub, check it against the release's SHA256SUMS and install it with its
 # own install.sh (into ~/.local, as before). Your settings and rides are kept.
 #
 # install.sh puts this in ~/.local/bin, so updating is one command:
-#   veloforge-update
+#   pedalmate-update
 # (If you installed the .deb instead, download and open the new .deb.)
 set -euo pipefail
 
 # Everything is in a function, so bash has read the whole script before it
 # runs: the new install.sh may replace this very file.
 main() {
-    repo=hmaltawil/veloforge-1
+    repo=cdwilson127/pedalmate
     tmp=$(mktemp -d)
     trap 'rm -rf "${tmp:?}"' EXIT
     cd "$tmp"
 
-    echo "Asking GitHub for the newest VeloForge…"
+    echo "Asking GitHub for the newest PedalMate…"
     # Read the whole reply before searching it: stopping early would cut
     # curl off and count as a failure.
     if ! json=$(curl -fsSL "https://api.github.com/repos/$repo/releases/latest"); then
@@ -29,17 +29,17 @@ main() {
         exit 1
     fi
     version=${tag#v}
-    file="VeloForge-$version-linux-x64.tar.gz"
+    file="PedalMate-$version-linux-x64.tar.gz"
     url="https://github.com/$repo/releases/download/$tag"
     # Right after a release is published its files take a few minutes to be
     # built and attached.
     if ! grep -q "\"name\": *\"$file\"" <<<"$json"; then
-        echo "VeloForge $version was just published and its downloads are still being prepared."
+        echo "PedalMate $version was just published and its downloads are still being prepared."
         echo "Try again in a few minutes."
         exit 1
     fi
 
-    echo "Downloading VeloForge $version…"
+    echo "Downloading PedalMate $version…"
     curl -fsSLO "$url/$file"
     curl -fsSLO "$url/SHA256SUMS"
     if ! grep " $file\$" SHA256SUMS | sha256sum -c --quiet; then
@@ -48,8 +48,8 @@ main() {
     fi
 
     tar -xzf "$file"
-    ./VeloForge/install.sh
-    echo "VeloForge is now at version $version."
+    ./PedalMate/install.sh
+    echo "PedalMate is now at version $version."
 }
 
 main "$@"

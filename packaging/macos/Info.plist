@@ -3,15 +3,15 @@
 <plist version="1.0">
 <dict>
 	<key>CFBundleName</key>
-	<string>VeloForge</string>
+	<string>PedalMate</string>
 	<key>CFBundleDisplayName</key>
-	<string>VeloForge</string>
+	<string>PedalMate</string>
 	<key>CFBundleIdentifier</key>
-	<string>io.github.hmaltawil.veloforge</string>
+	<string>io.github.cdwilson127.pedalmate</string>
 	<key>CFBundleExecutable</key>
-	<string>veloforge</string>
+	<string>pedalmate</string>
 	<key>CFBundleIconFile</key>
-	<string>veloforge</string>
+	<string>pedalmate</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleInfoDictionaryVersion</key>
@@ -27,10 +27,10 @@
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSHumanReadableCopyright</key>
-	<string>Copyright (c) 2026 hmaltawil. MIT License.</string>
+	<string>Copyright (c) 2026 hmaltawil and PedalMate contributors. MIT License.</string>
 	<key>NSBluetoothAlwaysUsageDescription</key>
-	<string>VeloForge connects to your smart trainer, power meter and heart rate strap over Bluetooth.</string>
+	<string>PedalMate connects to your smart trainer, power meter and heart rate strap over Bluetooth.</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>VeloForge serves the phone remote to your phone on this network.</string>
+	<string>PedalMate serves the phone remote to your phone on this network.</string>
 </dict>
 </plist>

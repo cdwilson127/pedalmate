@@ -1,6 +1,8 @@
-# VeloForge
+# PedalMate
 
-[![CI](https://github.com/hmaltawil/veloforge-1/actions/workflows/ci.yml/badge.svg)](https://github.com/hmaltawil/veloforge-1/actions/workflows/ci.yml)
+> PedalMate is based on [VeloForge](https://github.com/hmaltawil/veloforge-1) by hmaltawil, with its own name, data folder and updates. It is not made or endorsed by the VeloForge author. It is MIT licensed, and the original copyright notice is kept in [LICENSE](LICENSE). Based on VeloForge 1.16.0.
+
+[![CI](https://github.com/cdwilson127/pedalmate/actions/workflows/ci.yml/badge.svg)](https://github.com/cdwilson127/pedalmate/actions/workflows/ci.yml)
 
 A free, local indoor-cycling app for Linux, Windows and macOS: smart trainer control, structured workouts, training plans and a 3D world to ride in. Everything runs on your computer, with no account and no subscription.
 
@@ -43,14 +45,14 @@ It also works in metric or imperial, reads heart rate, power and cadence sensors
 
 ## Install
 
-Download VeloForge from the [Releases page](https://github.com/hmaltawil/veloforge-1/releases/latest):
+Download PedalMate from the [Releases page](https://github.com/cdwilson127/pedalmate/releases/latest):
 
-- **Ubuntu, Debian, Linux Mint, Pop!_OS:** the `.deb` file. Open it to install, or run `sudo apt install ./veloforge_*_amd64.deb` in the download folder.
-- **Other Linux (Fedora, Arch, openSUSE…):** the `linux-x64.tar.gz` file. Unpack it and run `./install.sh` in the `VeloForge` folder; it installs for your user, with an app-menu entry and icon. `./install.sh --uninstall` removes it again.
+- **Ubuntu, Debian, Linux Mint, Pop!_OS:** the `.deb` file. Open it to install, or run `sudo apt install ./pedalmate_*_amd64.deb` in the download folder.
+- **Other Linux (Fedora, Arch, openSUSE…):** the `linux-x64.tar.gz` file. Unpack it and run `./install.sh` in the `PedalMate` folder; it installs for your user, with an app-menu entry and icon. `./install.sh --uninstall` removes it again.
 - **Windows:** the `windows-x64.zip` file (see [Windows](#windows-test-version) below).
 - **macOS 11 or newer (Apple Silicon and Intel):** the `macos.dmg` file (see [macOS](#macos-test-version) below).
 
-The Linux downloads need Ubuntu 22.04, Debian 12, Fedora 36 or newer. VeloForge tells you when a new version is out. **To update**, install the new version the same way; your settings, calendar and rides are kept. If you installed the `.tar.gz`, one command does it: `veloforge-update` downloads the newest release, checks it against `SHA256SUMS` and installs it.
+The Linux downloads need Ubuntu 22.04, Debian 12, Fedora 36 or newer. PedalMate tells you when a new version is out. **To update**, install the new version the same way; your settings, calendar and rides are kept. If you installed the `.tar.gz`, one command does it: `pedalmate-update` downloads the newest release, checks it against `SHA256SUMS` and installs it.
 
 ### Build it yourself
 
@@ -71,49 +73,49 @@ sudo apt install build-essential pkg-config libdbus-1-dev cargo
 sudo pacman -S base-devel pkgconf dbus rust
 ```
 
-Then download VeloForge, build it and install it for your user, with an app-menu entry and icon:
+Then download PedalMate, build it and install it for your user, with an app-menu entry and icon:
 
 ```bash
-git clone https://github.com/hmaltawil/veloforge-1.git veloforge
-cd veloforge
+git clone https://github.com/cdwilson127/pedalmate.git pedalmate
+cd pedalmate
 ./install.sh
 ```
 
-**To update:** `git pull && ./install.sh`. Your settings, calendar and rides are kept. `./install.sh --uninstall` removes VeloForge (not your rides).
+**To update:** `git pull && ./install.sh`. Your settings, calendar and rides are kept. `./install.sh --uninstall` removes PedalMate (not your rides).
 
 Try it without any hardware:
 
 ```bash
-veloforge --demo             # free ride with the simulated trainer
-veloforge --demo --workout   # a sweet spot workout, starting just before the first interval
-veloforge --demo --workout cadence-builder   # any workout by its id
-veloforge --demo --pacer     # free ride alongside a pacer
-veloforge --demo --gears     # free ride with virtual shifting (+ and - shift)
+pedalmate --demo             # free ride with the simulated trainer
+pedalmate --demo --workout   # a sweet spot workout, starting just before the first interval
+pedalmate --demo --workout cadence-builder   # any workout by its id
+pedalmate --demo --pacer     # free ride alongside a pacer
+pedalmate --demo --gears     # free ride with virtual shifting (+ and - shift)
 ```
 
 Rides with the simulated trainer (also under **Devices**) are practice: they are not saved to History or Progress, uploaded, or counted for segment records.
 
 ### Windows (test version)
 
-VeloForge also runs on Windows 10 and 11 (64-bit), with trainers and heart rate straps connected over Bluetooth as on Linux.
+PedalMate also runs on Windows 10 and 11 (64-bit), with trainers and heart rate straps connected over Bluetooth as on Linux.
 
-- **Run it:** download the `windows-x64.zip` file from the [Releases page](https://github.com/hmaltawil/veloforge-1/releases), unzip it and double-click `veloforge.exe`. Windows may warn that it "protected your PC" because the program is new and unsigned; click **More info**, then **Run anyway**. To try it without a trainer, run `veloforge.exe --demo --workout` from a terminal in that folder.
-- **Build it yourself:** install Rust from https://rustup.rs, then run `cargo build --release` in the downloaded folder. The program is `target\release\veloforge.exe`.
-- **Phone remote:** when Windows Firewall asks, allow VeloForge on private networks.
+- **Run it:** download the `windows-x64.zip` file from the [Releases page](https://github.com/cdwilson127/pedalmate/releases), unzip it and double-click `pedalmate.exe`. Windows may warn that it "protected your PC" because the program is new and unsigned; click **More info**, then **Run anyway**. To try it without a trainer, run `pedalmate.exe --demo --workout` from a terminal in that folder.
+- **Build it yourself:** install Rust from https://rustup.rs, then run `cargo build --release` in the downloaded folder. The program is `target\release\pedalmate.exe`.
+- **Phone remote:** when Windows Firewall asks, allow PedalMate on private networks.
 
 ### macOS (test version)
 
-VeloForge runs on macOS 11 Big Sur or newer, on Apple Silicon and Intel Macs (one universal app). This version is new and has not been tried on a real Mac with a trainer yet. Reports are welcome.
+PedalMate runs on macOS 11 Big Sur or newer, on Apple Silicon and Intel Macs (one universal app). This version is new and has not been tried on a real Mac with a trainer yet. Reports are welcome.
 
-- **Install:** download the `macos.dmg` file from the [Releases page](https://github.com/hmaltawil/veloforge-1/releases), open it and drag VeloForge onto Applications.
-- **First start:** the app is not signed with an Apple developer certificate, so macOS stops it the first time. Open **System Settings → Privacy & Security**, scroll to the message about VeloForge and click **Open Anyway**. Or run `xattr -dr com.apple.quarantine /Applications/VeloForge.app` in Terminal.
+- **Install:** download the `macos.dmg` file from the [Releases page](https://github.com/cdwilson127/pedalmate/releases), open it and drag PedalMate onto Applications.
+- **First start:** the app is not signed with an Apple developer certificate, so macOS stops it the first time. Open **System Settings → Privacy & Security**, scroll to the message about PedalMate and click **Open Anyway**. Or run `xattr -dr com.apple.quarantine /Applications/PedalMate.app` in Terminal.
 - **Bluetooth:** allow it when macOS asks; it can be changed later in **System Settings → Privacy & Security → Bluetooth**.
 - **Build it yourself:** install Rust from https://rustup.rs and the Xcode command-line tools (`xcode-select --install`), then run `cargo build --release`. `packaging/macos/package.sh` builds the `.app` and `.dmg`.
 
 ## Getting started
 
 1. On first start, a short welcome asks for your units, weight, **FTP** and **max heart rate**, then sends you to connect your trainer or to try the simulator. If you don't know your FTP, start with 2.5 × your weight in kg and ride the **Ramp Test**.
-2. Open **Devices**, pedal to wake your trainer, click **Scan**, then **Connect** next to it. Do the same for a heart rate strap. VeloForge remembers your devices and reconnects them automatically.
+2. Open **Devices**, pedal to wake your trainer, click **Scan**, then **Connect** next to it. Do the same for a heart rate strap. PedalMate remembers your devices and reconnects them automatically.
 3. On **Home**, the bar along the bottom sets up the ride: choose **Workout**, **Free ride**, **Slope** or **Heart rate**, the workout, the route and who to ride with, then press **Ride**. Home also shows today's workout on a postcard of your route, your week, your last rides and what's coming up.
 4. Press **Finish** when you're done. The ride goes to History and ticks off the planned workout in your calendar.
 
@@ -165,17 +167,17 @@ Shortcuts: **Space** start/pause, **↑/↓** intensity / slope / difficulty / t
 
 For a bike with a single cog on the trainer, like a **Zwift Cog**. Leave it off if your bike has a real cassette.
 
-- **Turn it on** in **Settings → Riding → Virtual shifting**. You get 15 gears from 34x34 to 50x11, starting in the middle and remembered from ride to ride. Try it without a trainer with `veloforge --demo --gears`.
-- **How it works**: from your cadence and the gear, VeloForge works out how fast you'd go on the road and asks the trainer for the power that needs, eased in over a second so nothing jolts. Stop pedalling and the trainer goes light. Your speed and distance still come from the power you actually ride.
+- **Turn it on** in **Settings → Riding → Virtual shifting**. You get 15 gears from 34x34 to 50x11, starting in the middle and remembered from ride to ride. Try it without a trainer with `pedalmate --demo --gears`.
+- **How it works**: from your cadence and the gear, PedalMate works out how fast you'd go on the road and asks the trainer for the power that needs, eased in over a second so nothing jolts. Stop pedalling and the trainer goes light. Your speed and distance still come from the power you actually ride.
 - **It needs your cadence**, from the trainer or a cadence sensor; without one the trainer follows the road as usual, and the app says so. In a workout's power steps and in heart rate rides the trainer holds the power and the gears rest.
 - **Shift** with **+/−** (or **]/[**), on the phone remote, or with a **Zwift Click**. The gear shows over the 3D view, on the dashboard and on the phone.
 
-**Zwift Click**: close Zwift and Zwift Companion first (a Click talks to one app at a time), press a button to wake it, then **Scan** and **Connect** it in **Devices**. VeloForge reconnects it next time.
+**Zwift Click**: close Zwift and Zwift Companion first (a Click talks to one app at a time), press a button to wake it, then **Scan** and **Connect** it in **Devices**. PedalMate reconnects it next time.
 
 - **Click (v1)**: supported. **+** shifts up, **−** shifts down.
 - **Click v2**: shows as two devices, one per half; connect both. Zwift locks the left half (−) to its own app until Zwift unlocks it, so meanwhile **B** on the right half shifts down.
 - **Zwift Ride** shift buttons should work the same way but haven't been tried. The **Zwift Play** encrypts its buttons and isn't supported.
-- Support is new: if it doesn't work, send the log (**Devices → Copy log**). VeloForge reads the Click's protocol as worked out by [zwiftplay](https://github.com/ajchellew/zwiftplay), [BikeControl](https://github.com/OpenBikeControl/bikecontrol) and [makinolo.com](https://www.makinolo.com/blog/2024/07/26/zwift-ride-protocol/).
+- Support is new: if it doesn't work, send the log (**Devices → Copy log**). PedalMate reads the Click's protocol as worked out by [zwiftplay](https://github.com/ajchellew/zwiftplay), [BikeControl](https://github.com/OpenBikeControl/bikecontrol) and [makinolo.com](https://www.makinolo.com/blog/2024/07/26/zwift-ride-protocol/).
 
 ### Workouts and plans
 
@@ -183,8 +185,8 @@ For a bike with a single cog on the trainer, like a **Zwift Cog**. Leave it off 
 - **Calendar & Plan**: pick a goal (FTP builder, aerobic base or maintenance), a start date, the number of weeks and your riding days, then **Generate plan**: three build weeks, then a recovery week. Click any day to ride, move, tick off or remove a workout.
 - **Missed and tired**: when you miss a planned workout, the calendar offers to move it to your next free day or skip it. When your form (Progress tab) shows you're very tired, the Ride screen suggests an easier ride for today.
 - **intervals.icu**: in **Settings → Connections → intervals.icu**, enter your athlete ID and API key (on intervals.icu: Settings → Developer Settings). Rides you plan on intervals.icu for the next four weeks appear in the calendar, and finished rides are uploaded automatically (or with **Upload** in History).
-- **Strava**: connect once in **Settings → Connections → Strava**, through your own free Strava API application (VeloForge shows you how). Finished rides then upload by themselves, as indoor rides.
-- **Other sources**: download a workout as **Zwift (.zwo)** from intervals.icu, TrainerRoad, WhatsOnZwift or elsewhere, and drag the file onto the VeloForge window.
+- **Strava**: connect once in **Settings → Connections → Strava**, through your own free Strava API application (PedalMate shows you how). Finished rides then upload by themselves, as indoor rides.
+- **Other sources**: download a workout as **Zwift (.zwo)** from intervals.icu, TrainerRoad, WhatsOnZwift or elsewhere, and drag the file onto the PedalMate window.
 
 ### Phone remote
 
@@ -200,24 +202,24 @@ sudo firewall-cmd --add-port=8642/tcp --permanent && sudo firewall-cmd --reload
 
 ### Calibration
 
-Wheel-on trainers such as the KICKR SNAP read power more accurately after a **spindown**. Go to **Devices → Calibrate** next to your trainer, after about 10 minutes of riding so the tyre is warm. Trainers on older Wahoo firmware can only be calibrated in the Wahoo app; the result is stored in the trainer and applies in VeloForge too.
+Wheel-on trainers such as the KICKR SNAP read power more accurately after a **spindown**. Go to **Devices → Calibrate** next to your trainer, after about 10 minutes of riding so the tyre is warm. Trainers on older Wahoo firmware can only be calibrated in the Wahoo app; the result is stored in the trainer and applies in PedalMate too.
 
 ## Troubleshooting
 
 - **Bluetooth unavailable**: `sudo systemctl enable --now bluetooth`, then `bluetoothctl power on`.
-- **Scan finds nothing**: pedal to wake the trainer, and close the Wahoo app or Zwift on your phone, since a trainer accepts only one controlling app. If a device connects but shows no data, remove ("forget") it in your system's Bluetooth settings and connect again from VeloForge.
+- **Scan finds nothing**: pedal to wake the trainer, and close the Wahoo app or Zwift on your phone, since a trainer accepts only one controlling app. If a device connects but shows no data, remove ("forget") it in your system's Bluetooth settings and connect again from PedalMate.
 - **Heart rate is hidden or looks wrong**: check the strap's card in **Devices**. It shows skin contact and warns when the strap is measuring noise. Wet the electrodes, wear it snug, and replace its battery (CR2032) if it's old.
 - **No sound**: install a player with `sudo dnf install pipewire-utils`, then test in **Settings → Sound**.
 - **3D view is slow, or the graphics card runs hot**: set **Settings → Display → Frame rate** to *30 fps* (smooth enough for riding, and half the work), and/or lower **Settings → Display → Detail** or **Resolution**. *Medium* detail halves the shadow sharpness, grass and edge smoothing; *Low* drops shadows and grass, for older graphics cards. *Resolution* draws the world at 75% or 50% and enlarges it with a sharpening filter (the numbers and panels stay sharp); on *Automatic* it is full on High and Medium and two thirds on Low.
-- **Laptop with two graphics chips**: started from the app menu, VeloForge asks GNOME or KDE for the dedicated one. **Devices → Log** shows which one it got ("Graphics: …"). From a terminal, start it with `__NV_PRIME_RENDER_OFFLOAD=1 __GLX_VENDOR_LIBRARY_NAME=nvidia veloforge` (NVIDIA driver) or `DRI_PRIME=1 veloforge` (AMD and other cards).
-- **How fast does the 3D view draw?** Run `veloforge --bench` (with the same graphics settings as usual). It rides the Valley Loop for a minute, then prints the frame rate and how long the graphics card spends on shadows, the scene (split into trees and objects, ground and road, grass, and the rest) and the finishing pass, and how busy it would be at 30 and 60 fps. The result is also saved as `bench.txt` next to your rides. Compare runs before and after changing **Detail** or **Resolution**.
-- **3D view looks wrong**: choose **Settings → Display → Simple**, or try `VELOFORGE_POST=0 veloforge`, which draws the world without the finishing pass (no glow, light shafts, frosted panels or smoothed edges). If the window doesn't open at all, run `VELOFORGE_GL=1 veloforge` (simple view).
-- **The screen dims during a ride anyway**: **Devices → Log** says how VeloForge kept it awake, or why the desktop refused. While you ride, KDE Plasma lists VeloForge in the battery and brightness applet as blocking sleep and screen locking; on GNOME, `gnome-session-inhibit --list` shows it.
-- **Something else**: **Devices → Open full log** shows everything VeloForge did. Tick **Log raw sensor data** to record exactly what your devices send.
+- **Laptop with two graphics chips**: started from the app menu, PedalMate asks GNOME or KDE for the dedicated one. **Devices → Log** shows which one it got ("Graphics: …"). From a terminal, start it with `__NV_PRIME_RENDER_OFFLOAD=1 __GLX_VENDOR_LIBRARY_NAME=nvidia pedalmate` (NVIDIA driver) or `DRI_PRIME=1 pedalmate` (AMD and other cards).
+- **How fast does the 3D view draw?** Run `pedalmate --bench` (with the same graphics settings as usual). It rides the Valley Loop for a minute, then prints the frame rate and how long the graphics card spends on shadows, the scene (split into trees and objects, ground and road, grass, and the rest) and the finishing pass, and how busy it would be at 30 and 60 fps. The result is also saved as `bench.txt` next to your rides. Compare runs before and after changing **Detail** or **Resolution**.
+- **3D view looks wrong**: choose **Settings → Display → Simple**, or try `VELOFORGE_POST=0 pedalmate`, which draws the world without the finishing pass (no glow, light shafts, frosted panels or smoothed edges). If the window doesn't open at all, run `VELOFORGE_GL=1 pedalmate` (simple view).
+- **The screen dims during a ride anyway**: **Devices → Log** says how PedalMate kept it awake, or why the desktop refused. While you ride, KDE Plasma lists PedalMate in the battery and brightness applet as blocking sleep and screen locking; on GNOME, `gnome-session-inhibit --list` shows it.
+- **Something else**: **Devices → Open full log** shows everything PedalMate did. Tick **Log raw sensor data** to record exactly what your devices send.
 
 ## Your data
 
-Everything stays on your computer in `~/.local/share/veloforge/` (on Windows: `%APPDATA%\veloforge\data\`; on macOS: `~/Library/Application Support/veloforge/`):
+Everything stays on your computer in `~/.local/share/pedalmate/` (on Windows: `%APPDATA%\pedalmate\data\`; on macOS: `~/Library/Application Support/pedalmate/`):
 
 | File | Contents |
 |---|---|
@@ -225,17 +227,17 @@ Everything stays on your computer in `~/.local/share/veloforge/` (on Windows: `%
 | `credentials.json` | your intervals.icu athlete ID and API key (readable only by you) |
 | `strava.json` | your Strava app's ID and secret and the access it was given (readable only by you) |
 | `activities/*.fit`, `*.tcx` | your rides |
-| `veloforge.log` | the log, for troubleshooting |
+| `pedalmate.log` | the log, for troubleshooting |
 
 Each ride is a `.fit` and a `.tcx` file, ready for Strava, Garmin Connect, intervals.icu, TrainingPeaks or GoldenCheetah, with a lap for each workout interval so every effort shows on its own. A ride survives crashes and power cuts and is recovered on the next start.
 
-Deleting a ride in **History** moves its files to the Trash (the Recycle Bin on Windows), so you can restore it from there. Set `VELOFORGE_DATA=/some/dir` to use a different folder.
+Deleting a ride in **History** moves its files to the Trash (the Recycle Bin on Windows), so you can restore it from there. Set `PEDALMATE_DATA=/some/dir` to use a different folder. PedalMate keeps its own folder, so it can be installed beside VeloForge; on the first start it offers once to copy your VeloForge settings and rides across (a copy: VeloForge is left as it was).
 
-**Updates:** when it starts, VeloForge asks GitHub once whether a newer version has been released, and shows **Update** in the top bar if so. The request contains only the app's version, nothing about you or your rides. Turn it off in **Settings → Data & about**.
+**Updates:** when it starts, PedalMate asks GitHub once whether a newer version has been released, and shows **Update** in the top bar if so. The request contains only the app's version, nothing about you or your rides. Turn it off in **Settings → Data & about**.
 
 ## For developers
 
-VeloForge is written in Rust with [egui](https://github.com/emilk/egui) for the interface, [btleplug](https://github.com/deviceplug/btleplug) for Bluetooth and OpenGL for the 3D world. Run the tests with `cargo test`.
+PedalMate is written in Rust with [egui](https://github.com/emilk/egui) for the interface, [btleplug](https://github.com/deviceplug/btleplug) for Bluetooth and OpenGL for the 3D world. Run the tests with `cargo test`.
 
 | File | Purpose |
 |---|---|
@@ -283,11 +285,11 @@ VeloForge is written in Rust with [egui](https://github.com/emilk/egui) for the 
 
 ```bash
 VELOFORGE_DEMO_OUT=/tmp/demo cargo test make_demo_data -- --ignored
-VELOFORGE_DATA=/tmp/demo cargo run --release -- --demo --workout
+PEDALMATE_DATA=/tmp/demo cargo run --release -- --demo --workout
 ```
 
 The interface is set in [Inter](https://rsms.me/inter/), used under the SIL Open Font License (`assets/fonts/LICENSE.txt`).
 
 ## License
 
-VeloForge is released under the [MIT License](LICENSE).
+PedalMate is released under the [MIT License](LICENSE).

@@ -16,7 +16,7 @@
 //!   and others have one or both). Where there is no screen saver service,
 //!   GNOME's `org.gnome.SessionManager.Inhibit` with the idle flag does
 //!   both. Each request is tied to our bus connection, which the thread
-//!   keeps open, so it also ends if VeloForge crashes.
+//!   keeps open, so it also ends if PedalMate crashes.
 //! - Windows: `SetThreadExecutionState` (display and system), which holds
 //!   only for the thread that called it and only while that thread lives.
 //!   The thread lives as long as the app, which is why the calls are made
@@ -186,9 +186,9 @@ mod platform {
     use std::time::Duration;
 
     const TIMEOUT: Duration = Duration::from_secs(3);
-    const APP: &str = "VeloForge";
+    const APP: &str = crate::brand::NAME;
     /// GNOME wants the desktop file's name.
-    const APP_ID: &str = "veloforge";
+    const APP_ID: &str = crate::brand::ID;
     const REASON: &str = "Riding";
     /// `org.gnome.SessionManager.Inhibit` flag: the session is not idle
     /// (no dimming, blanking, locking or sleeping for want of input).
@@ -404,7 +404,7 @@ mod platform {
     /// One IOKit power assertion of the given type, or its error code.
     fn assert(kind: &std::ffi::CStr) -> Result<u32, i32> {
         let kind = cf(kind);
-        let name = cf(c"VeloForge: riding");
+        let name = cf(c"PedalMate: riding");
         let mut id = 0u32;
         let ret = if kind.is_null() || name.is_null() {
             -1

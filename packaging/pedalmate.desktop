@@ -1,12 +1,12 @@
 [Desktop Entry]
 Type=Application
-Name=VeloForge
+Name=PedalMate
 Comment=Smart trainer control, structured workouts and training plans
-Exec=veloforge
-Icon=veloforge
+Exec=pedalmate
+Icon=pedalmate
 Terminal=false
 Categories=Sports;Utility;
-StartupWMClass=veloforge
+StartupWMClass=pedalmate
 # On laptops with two graphics chips, start on the dedicated one: the 3D
 # world runs smoother there (GNOME and KDE honour this; others ignore it).
 PrefersNonDefaultGPU=true

@@ -578,7 +578,7 @@ impl App {
         card_tip(
             ui,
             "Virtual shifting",
-            "For a bike with one fixed sprocket on the trainer, like a Zwift Cog. VeloForge gives it \
+            "For a bike with one fixed sprocket on the trainer, like a Zwift Cog. PedalMate gives it \
                  gears (a 34/50 chainset with an 11-34 cassette): your cadence in the gear you are in \
                  sets how fast you would go, and the trainer is asked for the power that speed needs, so \
                  the same pedalling is harder in a bigger gear and up a steeper hill. Shift with + and - \
@@ -958,8 +958,8 @@ impl App {
                 });
                 for (i, step) in [
                     "Open strava.com/settings/api (the button below) and sign in.",
-                    "Fill in the form: any name (e.g. VeloForge), category Training, any \
-                     website (e.g. https://github.com/hmaltawil/veloforge-1), and \
+                    "Fill in the form: any name (e.g. PedalMate), category Training, any \
+                     website (e.g. https://github.com/cdwilson127/pedalmate), and \
                      Authorization Callback Domain: localhost. Upload any icon.",
                     "Copy the Client ID and Client Secret it shows into the boxes below.",
                     "Press Connect, then Authorize on the Strava page that opens.",
@@ -1154,7 +1154,7 @@ impl App {
             if let Some(ftp) = icu_ftp.filter(|f| (f - s.ftp).abs() >= 1.0) {
                 row(ui, "FTP", "", |ui| {
                     ui.label(format!(
-                        "intervals.icu has {ftp:.0} W, VeloForge {:.0} W.",
+                        "intervals.icu has {ftp:.0} W, PedalMate {:.0} W.",
                         s.ftp
                     ));
                     if ui.button(format!("Use {ftp:.0} W")).clicked() {
@@ -1445,7 +1445,7 @@ impl App {
             row(
                 ui,
                 "Remembered devices",
-                "VeloForge reconnects these when it starts.",
+                "PedalMate reconnects these when it starts.",
                 |ui| {
                     ui.label(match remembered {
                         0 => "None".to_string(),
@@ -1465,13 +1465,16 @@ impl App {
         let mut changed = false;
         card(ui, "About", |ui| {
             ui.label(format!(
-                "VeloForge {} — free, local indoor cycling.",
+                "PedalMate {} — free, local indoor cycling.",
                 env!("CARGO_PKG_VERSION")
             ));
-            ui.hyperlink_to(
-                "Source code on GitHub",
-                "https://github.com/hmaltawil/veloforge-1",
-            );
+            ui.label(format!(
+                "Based on {} {} by hmaltawil. Not made or endorsed by the {} author.",
+                crate::brand::UPSTREAM_NAME,
+                crate::brand::UPSTREAM_VERSION,
+                crate::brand::UPSTREAM_NAME
+            ));
+            ui.hyperlink_to("Source code on GitHub", crate::brand::REPO_URL);
             row(
                 ui,
                 "Updates",
@@ -1500,7 +1503,7 @@ impl App {
                         Some(Status::Available(r)) => {
                             ui.colored_label(
                                 ACCENT,
-                                format!("VeloForge {} is available.", r.version),
+                                format!("PedalMate {} is available.", r.version),
                             );
                             ui.hyperlink_to("Open the download page", &r.url);
                         }

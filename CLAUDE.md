@@ -1,9 +1,14 @@
-# VeloForge: notes for Claude
+# PedalMate: notes for Claude
 
-VeloForge is an indoor cycling app in Rust: egui for the screens, a glow
+PedalMate is an indoor cycling app in Rust: egui for the screens, a glow
 (OpenGL 3.3) renderer for the 3D world. It runs on Linux, Windows and macOS.
+It is a fork of VeloForge (github.com/hmaltawil/veloforge-1, remote
+`upstream`; never push there). The name and ids live in `src/brand.rs`: read
+them from there, and keep the MIT `LICENSE` notice as it is. PedalMate has
+its own data folder, and offers once to copy VeloForge's (`src/migrate.rs`).
 The owner tests on a Fedora laptop (Wayland) with an NVIDIA MX250, which is
-the performance target.
+the performance target. The performance table below is VeloForge's history
+up to its 1.15.0.
 
 ## Working with the owner
 
@@ -47,7 +52,7 @@ counting slows the frames, so take times from a run without it).
 or random; e.g. `--bench 60 --route alpe --km 5`), with `--demo` or
 `--bench`; a name matching none or several routes stops with the list.
 `--reverse` rides it the other way (`--km` then counts from its new start).
-`VELOFORGE_DATA=<dir>` points the app at another data folder (a
+`PEDALMATE_DATA=<dir>` points the app at another data folder (a
 `state.json` there selects the route, e.g. `settings.route_id`).
 
 In a cloud session there is no GPU: screenshots under Xvfb (software GL)
@@ -101,12 +106,12 @@ owner's Model Lab artifact: https://claude.ai/artifact/XRwTc47KujMQ1f3Fbrft2D
 2. Check `main` on GitHub with `git ls-remote origin refs/heads/main` (the
    local ref can be stale) and fast-forward `main` to the branch.
 3. Bump `version` in `Cargo.toml` (patch for fixes, minor for features),
-   build so `Cargo.lock` follows, commit as "VeloForge X.Y.Z", push `main`
+   build so `Cargo.lock` follows, commit as "PedalMate X.Y.Z", push `main`
    and the branch.
 4. Give the owner release notes: "## New" and "## Fixed" sections in plain
    rider's language, then the whole of `packaging/release-notes.md` (the
    Download section) unchanged. Give them as a raw markdown block and as a
-   file, with the title "VeloForge X.Y.Z" and tag `vX.Y.Z`.
+   file, with the title "PedalMate X.Y.Z" and tag `vX.Y.Z`.
 
 The owner publishes the release on GitHub. That starts
 `.github/workflows/release.yml`, which attaches five files: the Windows
@@ -151,5 +156,7 @@ the Release workflow run and look again a few minutes later.
   (`Settings::aero_bike`, `bike_colour`; the classic bike is `mesh::bike`)
 - `src/gfx/preview.rs`: Settings' preview of your rider and bike on their
   own, under a studio light (`GpuWorld::draw_preview`)
+- `src/brand.rs`: the app's name, ids, data-folder variable and update
+  addresses; `src/migrate.rs`: the first-start offer to copy VeloForge's data
 - `src/store.rs`: saved settings and data
 - `packaging/`: installers and the release notes' Download section

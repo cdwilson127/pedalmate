@@ -1,4 +1,4 @@
-//! Metric or imperial units for what VeloForge shows. Everything is kept
+//! Metric or imperial units for what PedalMate shows. Everything is kept
 //! and calculated in metric (metres, km/h, kg); only the display changes.
 
 use serde::{Deserialize, Serialize};

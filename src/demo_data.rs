@@ -5,7 +5,7 @@
 //!
 //! Run with
 //!   VELOFORGE_DEMO_OUT=/some/empty/dir cargo test make_demo_data -- --ignored
-//! and start VeloForge with VELOFORGE_DATA=/some/empty/dir.
+//! and start PedalMate with PEDALMATE_DATA=/some/empty/dir.
 
 use crate::plan::{self, Goal, PlanConfig};
 use crate::ride::{Live, Mode, Physics, Ride};

@@ -1,4 +1,4 @@
-VeloForge for Linux
+PedalMate for Linux
 ===================
 
 Install
@@ -7,16 +7,16 @@ Open a terminal in this folder and run:
 
     ./install.sh
 
-This copies VeloForge to ~/.local/bin and adds it to your app menu (no
-administrator password needed). Then open VeloForge from the menu, or run:
+This copies PedalMate to ~/.local/bin and adds it to your app menu (no
+administrator password needed). Then open PedalMate from the menu, or run:
 
-    ~/.local/bin/veloforge
+    ~/.local/bin/pedalmate
 
 To look around without a trainer:
 
-    ~/.local/bin/veloforge --demo --workout
+    ~/.local/bin/pedalmate --demo --workout
 
-Update: run  veloforge-update  in a terminal. It downloads the newest
+Update: run  pedalmate-update  in a terminal. It downloads the newest
 release from GitHub, checks it and installs it. (Or download the new
 version yourself and run ./install.sh again.)
 Remove: ./install.sh --uninstall (your settings and rides are kept).
@@ -37,6 +37,6 @@ sudo dnf install libXcursor libXrandr libXi libxkbcommon-x11
 
 Your data
 ---------
-Settings and rides are kept in ~/.local/share/veloforge.
+Settings and rides are kept in ~/.local/share/pedalmate.
 Problems? In Devices, click "Copy log", then open an issue at
-https://github.com/hmaltawil/veloforge-1/issues and paste the log there.
+https://github.com/cdwilson127/pedalmate/issues and paste the log there.

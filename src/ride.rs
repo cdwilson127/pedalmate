@@ -1002,7 +1002,7 @@ impl Ride {
         // A Device_t creator must also give a unit, product and version.
         let _ = writeln!(
             x,
-            "   <Creator xsi:type=\"Device_t\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\"><Name>VeloForge</Name><UnitId>0</UnitId><ProductID>0</ProductID><Version><VersionMajor>{}</VersionMajor><VersionMinor>{}</VersionMinor></Version></Creator>",
+            "   <Creator xsi:type=\"Device_t\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\"><Name>PedalMate</Name><UnitId>0</UnitId><ProductID>0</ProductID><Version><VersionMajor>{}</VersionMajor><VersionMinor>{}</VersionMinor></Version></Creator>",
             env!("CARGO_PKG_VERSION_MAJOR"),
             env!("CARGO_PKG_VERSION_MINOR")
         );
@@ -1305,7 +1305,7 @@ mod tests {
         assert!((lap_distance - ride.distance).abs() < 0.1 * times.len() as f64);
         assert_eq!(xml.matches("<Trackpoint>").count(), ride.samples.len());
         assert_eq!(tags(xml, "ns3:AvgWatts").len(), times.len());
-        assert!(xml.contains("<Name>VeloForge</Name><UnitId>0</UnitId><ProductID>0</ProductID>"));
+        assert!(xml.contains("<Name>PedalMate</Name><UnitId>0</UnitId><ProductID>0</ProductID>"));
         // Every sample survives being read back.
         let back = crate::activity::parse_tcx(xml).unwrap();
         assert_eq!(back.samples.len(), ride.samples.len());

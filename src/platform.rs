@@ -82,7 +82,7 @@ pub const BLUETOOTH_HINT: &str =
     "Is Bluetooth turned on in Windows Settings → Bluetooth & devices?";
 #[cfg(target_os = "macos")]
 pub const BLUETOOTH_HINT: &str =
-    "Is Bluetooth turned on, and is VeloForge allowed in System Settings → \
+    "Is Bluetooth turned on, and is PedalMate allowed in System Settings → \
      Privacy & Security → Bluetooth?";
 #[cfg(not(any(windows, target_os = "macos")))]
 pub const BLUETOOTH_HINT: &str = "Is bluetoothd running and the adapter powered on?";
@@ -95,7 +95,7 @@ pub fn firewall_hint(port: u16) -> (&'static str, String) {
         "Check that the phone is on the same Wi-Fi. If it is, Windows Firewall may be \
          blocking it; allow the port in a terminal opened with \"Run as administrator\":",
         format!(
-            "netsh advfirewall firewall add rule name=\"VeloForge remote\" dir=in action=allow protocol=TCP localport={port}"
+            "netsh advfirewall firewall add rule name=\"PedalMate remote\" dir=in action=allow protocol=TCP localport={port}"
         ),
     )
 }
@@ -104,9 +104,9 @@ pub fn firewall_hint(port: u16) -> (&'static str, String) {
 pub fn firewall_hint(_port: u16) -> (&'static str, String) {
     (
         "Check that the phone is on the same Wi-Fi. If it is, the macOS firewall may be \
-         blocking it: allow VeloForge in System Settings → Network → Firewall → Options, \
+         blocking it: allow PedalMate in System Settings → Network → Firewall → Options, \
          or in Terminal with:",
-        "sudo /usr/libexec/ApplicationFirewall/socketfilterfw --unblockapp /Applications/VeloForge.app"
+        "sudo /usr/libexec/ApplicationFirewall/socketfilterfw --unblockapp /Applications/PedalMate.app"
             .to_string(),
     )
 }

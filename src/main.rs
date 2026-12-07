@@ -4,6 +4,7 @@
 mod activity;
 mod app;
 mod awake;
+mod brand;
 mod builder;
 mod charts;
 #[cfg(test)]
@@ -13,6 +14,7 @@ mod fit;
 mod gears;
 mod gfx;
 mod icu;
+mod migrate;
 mod plan;
 mod platform;
 mod progress;
@@ -47,12 +49,12 @@ fn run(attempt: usize) -> eframe::Result {
     let (msaa, depth) = ATTEMPTS[attempt];
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
-            .with_title("VeloForge")
-            .with_app_id("veloforge")
+            .with_title(brand::NAME)
+            .with_app_id(brand::ID)
             .with_inner_size([1360.0, 860.0])
             .with_min_inner_size([900.0, 600.0])
             .with_icon(std::sync::Arc::new(eframe::egui::IconData {
-                rgba: include_bytes!("../packaging/icons/veloforge-64.rgba").to_vec(),
+                rgba: include_bytes!("../packaging/icons/pedalmate-64.rgba").to_vec(),
                 width: 64,
                 height: 64,
             })),
@@ -66,7 +68,7 @@ fn run(attempt: usize) -> eframe::Result {
         ..Default::default()
     };
     eframe::run_native(
-        "VeloForge",
+        brand::NAME,
         options,
         Box::new(move |cc| Ok(Box::new(app::App::new(cc, depth > 0)))),
     )
@@ -78,9 +80,14 @@ fn main() -> eframe::Result {
         .and_then(|v| v.parse().ok())
         .unwrap_or(0)
         .min(ATTEMPTS.len() - 1);
+    // The offer to copy VeloForge's settings and rides comes once, on a normal
+    // start (not a test run, and not the retry with simpler graphics).
+    if attempt == 0 && !std::env::args().any(|a| a == "--demo" || a == "--bench") {
+        migrate::offer_import();
+    }
     match run(attempt) {
         Err(e) if attempt + 1 < ATTEMPTS.len() => {
-            eprintln!("veloforge: {e}; retrying with simpler graphics settings");
+            eprintln!("pedalmate: {e}; retrying with simpler graphics settings");
             let exe = std::env::current_exe().expect("current executable");
             let status = std::process::Command::new(exe)
                 .args(std::env::args_os().skip(1))
