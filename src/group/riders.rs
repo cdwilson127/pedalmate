@@ -55,6 +55,9 @@ pub struct Update {
     pub d: f64,
     /// Metres right of the road's centre line.
     pub lateral: f64,
+    /// Riding towards the start of your route (the other way from you
+    /// when you ride forward): their `d` goes down.
+    pub back: bool,
     /// Metres per second.
     pub speed: f64,
     pub power: f32,
@@ -80,6 +83,8 @@ pub struct Listed {
     pub id: u32,
     pub name: String,
     pub d: f64,
+    /// Riding towards the start of your route.
+    pub back: bool,
     pub power: f32,
     pub jersey: Option<[u8; 3]>,
     /// Hidden from the road by the rider (this ride only).
@@ -123,7 +128,8 @@ impl Rider {
             self.last.d
         } else {
             let t = (self.age + now - self.arrived).clamp(0.0, LOOK_AHEAD);
-            self.last.d + self.last.speed * t
+            let way = if self.last.back { -1.0 } else { 1.0 };
+            self.last.d + way * self.last.speed * t
         }
     }
 }
@@ -164,9 +170,14 @@ impl Riders {
         self.riders.len()
     }
 
-    /// Where each real rider is (metres along the road, as shown).
+    /// Where each real rider who rides forward is (metres along the road,
+    /// as shown): the ones the virtual riders, who ride forward, can
+    /// shelter behind. Someone coming the other way gives no shelter.
     pub fn human_spots(&self) -> impl Iterator<Item = f64> + Clone + '_ {
-        self.riders.values().filter(|r| !r.virt).map(|r| r.shown_d)
+        self.riders
+            .values()
+            .filter(|r| !r.virt && !r.last.back)
+            .map(|r| r.shown_d)
     }
 
     /// Real people only, for the riders list's counts and for choosing
@@ -267,6 +278,7 @@ impl Riders {
                 id,
                 name: r.display_name(id),
                 d: r.shown_d,
+                back: r.last.back,
                 power: r.last.power,
                 jersey: r.dress.jersey,
                 hidden: self.hidden.contains(&id),
@@ -338,7 +350,12 @@ impl Riders {
                 r.shown_d = guess;
             } else {
                 // Never backwards: a rider who slows is eased to a stop.
-                r.shown_d += (gap * k).max(0.0);
+                let step = gap * k;
+                r.shown_d += if r.last.back {
+                    step.min(0.0)
+                } else {
+                    step.max(0.0)
+                };
             }
             if !r.virt {
                 r.shown_lateral += (r.last.lateral - r.shown_lateral) * k;
@@ -367,6 +384,7 @@ impl Riders {
                 Figure {
                     key: REMOTE + id,
                     d: r.shown_d,
+                    back: r.last.back,
                     lateral: r.shown_lateral,
                     crank: r.crank,
                     speed: if r.last.paused { 0.0 } else { r.last.speed },
@@ -403,6 +421,7 @@ mod tests {
         Update {
             id,
             d,
+            back: false,
             lateral: 0.0,
             speed,
             power: 200.0,
@@ -514,6 +533,7 @@ mod tests {
         Figure {
             key: 0,
             d: 0.0,
+            back: false,
             lateral: 0.0,
             crank: 0.0,
             speed: 0.0,

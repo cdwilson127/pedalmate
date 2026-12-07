@@ -107,6 +107,9 @@ pub struct Route {
     pub ascent: f64,
     /// Point to point: the course finishes at `length` and the road goes on.
     open: bool,
+    /// For a route ridden the other way: the fingerprint and span (metres)
+    /// of the road ridden forward, which is the road a room is made for.
+    forward: Option<(u64, f64)>,
 }
 
 /// What a route fingerprint starts with: change it only with the layout.
@@ -201,6 +204,7 @@ impl Route {
             length,
             ascent,
             open: false,
+            forward: None,
         }
     }
 
@@ -240,13 +244,29 @@ impl Route {
         if !self.open {
             let mut r = Route::from_points(&id, "", self.scenery, self.seed, course);
             r.name = reversed_name(&self.name, None);
+            r.forward = Some((self.fingerprint(), self.span()));
             return r;
         }
         let beyond = crate::routegen::beyond(&course, self.scenery, self.seed);
         let mut r = Route::point_to_point(&id, "", self.scenery, self.seed, course, beyond);
         // Point to point, the climb one way is not the climb the other.
         r.name = reversed_name(&self.name, Some(r.ascent));
+        r.forward = Some((self.fingerprint(), self.span()));
         r
+    }
+
+    /// The fingerprint of the road this route is ridden on, whichever way
+    /// it is ridden: a reversed route's is its forward road's, so riders
+    /// going either way are in one room (its own `fingerprint` still tells
+    /// the two routes apart).
+    pub fn road_fingerprint(&self) -> u64 {
+        self.forward.map_or_else(|| self.fingerprint(), |f| f.0)
+    }
+
+    /// The span, in metres, of the road ridden forward (see
+    /// `road_fingerprint`): what offsets on the wire are measured on.
+    pub fn road_span(&self) -> f64 {
+        self.forward.map_or_else(|| self.span(), |f| f.1)
     }
 
     /// Whether this is a route ridden the other way (see `reversed`).

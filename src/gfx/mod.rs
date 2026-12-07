@@ -794,7 +794,10 @@ impl GpuWorld {
             .first()
             .map(|r| r.lateral)
             .unwrap_or(crate::world::LANE);
-        let ([cx, cy, cz], target) = scene.camera.rig(route, d, my_lane);
+        let ([cx, cy, cz], target) = scene.camera.rig(route, d, my_lane, scene.swing);
+        // Which way the camera looks along the route, so what is drawn
+        // reaches ahead of it whichever way that is.
+        let looks_back = scene.looks_back();
         let (dx, dy, dz) = (target[0] - cx, target[1] - cy, target[2] - cz);
         let yaw_t = dx.atan2(dz);
         let pitch_t = dy.atan2((dx * dx + dz * dz).sqrt()).clamp(-0.5, 0.5);
@@ -861,7 +864,7 @@ impl GpuWorld {
 
         // --- road ribbon -------------------------------------------------
         let mut road = Vec::with_capacity(20_000);
-        let slices = road_slices(d, |s| route.at(s).heading);
+        let slices = road_slices(d, looks_back, |s| route.at(s).heading);
         let laterals: [(f64, f64); 4] = [(-5.8, -0.25), (-4.6, 0.03), (4.6, 0.03), (5.8, -0.25)];
         let row = |s: f64| -> Vec<(V3, f32)> {
             let p = route.at(s);
@@ -1009,7 +1012,8 @@ impl GpuWorld {
             .riders
             .iter()
             .map(|f| {
-                (d - 8.0..d + 900.0)
+                let (lo, hi) = road_window(d, looks_back, 8.0, 900.0);
+                (lo..hi)
                     .contains(&f.d)
                     .then(|| (f.d - d).hypot(f.lateral - scene.riders[0].lateral))
             })
@@ -1028,14 +1032,21 @@ impl GpuWorld {
             }
             let coarse = tiers[i] == Tier::Coarse;
             let here = route.at(fig.d);
-            let grade = route.grade(fig.d) / 100.0;
-            let (h_sin, h_cos) = (here.heading.sin() as f32, here.heading.cos() as f32);
+            // Facing back up the road: the other way round, so the road
+            // climbs where it fell and a bend turns the other way.
+            let way = if fig.back { -1.0 } else { 1.0 };
+            let grade = way * route.grade(fig.d) / 100.0;
+            let (h_sin, h_cos) = (
+                way as f32 * here.heading.sin() as f32,
+                way as f32 * here.heading.cos() as f32,
+            );
             let flat_right = [h_cos, 0.0, h_sin];
             let fwd_r = norm([h_sin, grade as f32, -h_cos]);
             let flat_up = cross(flat_right, fwd_r);
             // Lean into bends, and rock a little with each pedal stroke.
-            let turn =
-                wrap_angle(route.at(fig.d + 4.0).heading - route.at(fig.d - 4.0).heading) / 8.0;
+            let turn = way
+                * wrap_angle(route.at(fig.d + 4.0).heading - route.at(fig.d - 4.0).heading)
+                / 8.0;
             let lean = ((fig.speed * fig.speed * turn / 9.81).atan() * 0.8).clamp(-0.5, 0.5) as f32
                 + 0.018 * fig.crank.sin();
             let (ls, lc) = lean.sin_cos();
@@ -1058,7 +1069,7 @@ impl GpuWorld {
                 up: up_r,
                 right,
                 crank: fig.crank,
-                wheel: ((fig.d / 0.34) % std::f64::consts::TAU) as f32,
+                wheel: ((way * fig.d / 0.34) % std::f64::consts::TAU) as f32,
                 jersey: srgb(j.r(), j.g(), j.b()),
                 stand: stance.stand,
                 tuck: stance.tuck,
@@ -1121,8 +1132,9 @@ impl GpuWorld {
         let mut reflectors = Vec::new();
         let mut planks = Vec::new();
         let mut lettering = mesh::Mesh::default();
-        let mut k = ((d - 20.0) / 50.0).ceil() as i64;
-        while (k as f64) * 50.0 < d + 700.0 {
+        let (post_lo, post_hi) = road_window(d, looks_back, 20.0, 700.0);
+        let mut k = (post_lo / 50.0).ceil() as i64;
+        while (k as f64) * 50.0 < post_hi {
             let ps = k as f64 * 50.0;
             let p = route.at(ps);
             for side in [-1.0, 1.0] {
@@ -1154,7 +1166,8 @@ impl GpuWorld {
             }
             k += 1;
         }
-        for (ks, text) in route.banners(d - 10.0, d + 500.0) {
+        let (ban_lo, ban_hi) = road_window(d, looks_back, 10.0, 500.0);
+        for (ks, text) in route.banners(ban_lo, ban_hi) {
             let p = route.at(ks);
             for side in [-1.0, 1.0] {
                 // Reaching well into the ground, wherever it lies.
@@ -1226,8 +1239,9 @@ impl GpuWorld {
         for &side in fence_sides {
             let spacing = 3.2;
             let mut prev: Option<V3> = None;
-            let mut k = ((d - 30.0) / spacing).floor() as i64;
-            while (k as f64) * spacing < d + 320.0 {
+            let (fence_lo, fence_hi) = road_window(d, looks_back, 30.0, 320.0);
+            let mut k = (fence_lo / spacing).floor() as i64;
+            while (k as f64) * spacing < fence_hi {
                 let fs = k as f64 * spacing;
                 k += 1;
                 // Fenced stretches come and go: fields, then open meadow.
@@ -1291,7 +1305,7 @@ impl GpuWorld {
         if scene.sky.time != TimeOfDay::Night
             && matches!(scene.sky.weather, Weather::Clear | Weather::Cloudy)
         {
-            let block = ((d + 150.0) / 700.0).floor();
+            let block = ((d + if looks_back { -150.0 } else { 150.0 }) / 700.0).floor();
             let centre_s = block * 700.0 + 420.0;
             let c = route.at(centre_s);
             let seed = terrain_hash(block as i64, 7, route.seed);
@@ -1339,6 +1353,7 @@ impl GpuWorld {
         let cam_vel = {
             let h = route.at(d);
             let v = scene.riders.first().map(|r| r.speed).unwrap_or(0.0) as f32;
+            let v = if looks_back { -v } else { v };
             [
                 h.heading.sin() as f32 * v,
                 0.0,
@@ -1849,6 +1864,16 @@ const WALL_BLOCK: f64 = 2.5;
 /// The most the road may turn from one of its pieces to the next.
 const ROAD_TURN_PER_PIECE: f64 = 3.0 * std::f64::consts::PI / 180.0;
 
+/// The stretch of road (distances along the route) from `behind` metres
+/// back from a rider at `d` to `ahead` metres on, the way they face.
+fn road_window(d: f64, back: bool, behind: f64, ahead: f64) -> (f64, f64) {
+    if back {
+        (d - ahead, d + behind)
+    } else {
+        (d - behind, d + ahead)
+    }
+}
+
 /// Where the road ahead of a rider at `d` is cut into pieces (distances
 /// along the route): every 2.5 m close by, 5 m from 150 m ahead and 10 m
 /// from 400 m, each at whole multiples of its step so the cuts stay where
@@ -1856,11 +1881,13 @@ const ROAD_TURN_PER_PIECE: f64 = 3.0 * std::f64::consts::PI / 180.0;
 /// more than `ROAD_TURN_PER_PIECE` between two cuts (`heading` at a
 /// distance), more cuts between them, one each time it has turned that much
 /// again, so a bend is round at any distance.
-fn road_slices(d: f64, heading: impl Fn(f64) -> f64) -> Vec<f64> {
+fn road_slices(d: f64, back: bool, heading: impl Fn(f64) -> f64) -> Vec<f64> {
+    // How far ahead of the rider `s` is, the way they face.
+    let ahead = |s: f64| if back { d - s } else { s - d };
     let step = |s: f64| {
-        if s < d + 150.0 {
+        if ahead(s) < 150.0 {
             2.5
-        } else if s < d + 400.0 {
+        } else if ahead(s) < 400.0 {
             5.0
         } else {
             10.0
@@ -1871,9 +1898,10 @@ fn road_slices(d: f64, heading: impl Fn(f64) -> f64) -> Vec<f64> {
         t.min(std::f64::consts::TAU - t)
     };
     let mut slices = Vec::new();
-    let mut s = ((d - 25.0) / 2.5).floor() * 2.5;
+    let (lo, hi) = road_window(d, back, 25.0, 1100.0);
+    let mut s = (lo / 2.5).floor() * 2.5;
     let mut h = heading(s);
-    while s < d + 1100.0 {
+    while s < hi {
         slices.push(s);
         let st = step(s);
         let next = ((s / st).floor() + 1.0) * st;
@@ -4788,7 +4816,7 @@ mod tests {
         for (name, r, km) in scenes {
             let geo = terrain::RouteGeo::new(&r);
             let d = km * 1000.0;
-            let (eye, target) = Camera::default().rig(&r, d, crate::world::LANE);
+            let (eye, target) = Camera::default().rig(&r, d, crate::world::LANE, 0.0);
             let yaw = (target[0] - eye[0]).atan2(target[2] - eye[2]);
             let ahead = look_ahead(eye[0], eye[2], yaw);
             let far = geo.build_far(ahead.0, ahead.1);
@@ -5215,10 +5243,25 @@ mod tests {
     }
 
     #[test]
+    fn facing_back_the_road_is_cut_ahead_of_the_rider_the_other_way() {
+        let straight = |_: f64| 0.3;
+        let fwd = road_slices(5000.0, false, straight);
+        let back = road_slices(5000.0, true, straight);
+        let (f0, f1) = (fwd[0], *fwd.last().unwrap());
+        let (b0, b1) = (back[0], *back.last().unwrap());
+        assert!(f0 > 4970.0 && f1 > 6050.0, "{f0} {f1}");
+        assert!(b0 < 3950.0 && b1 < 5030.0 && b1 > 5000.0, "{b0} {b1}");
+        // Fine cuts close in, in front of the rider whichever way they face.
+        let near = |v: &[f64], lo: f64, hi: f64| v.iter().filter(|&&s| s >= lo && s < hi).count();
+        assert_eq!(near(&fwd, 5000.0, 5100.0), near(&back, 4900.0, 5000.0));
+        assert!(back.windows(2).all(|w| w[1] > w[0]));
+    }
+
+    #[test]
     fn the_road_is_cut_where_it_was_as_the_rider_moves() {
         let straight = |_: f64| 0.3;
-        let a = road_slices(1000.0, straight);
-        let b = road_slices(1003.7, straight);
+        let a = road_slices(1000.0, false, straight);
+        let b = road_slices(1003.7, false, straight);
         // Every cut of the later frame that lies in the same band in both
         // (each band's cuts are whole multiples of its step) was there before.
         for s in b.iter().filter(|&&s| {
@@ -5245,7 +5288,7 @@ mod tests {
         };
         for at in [40.0, 600.0] {
             let h = hairpin(at);
-            let cuts = road_slices(0.0, h);
+            let cuts = road_slices(0.0, false, h);
             for w in cuts.windows(2) {
                 let turn = (h(w[1]) - h(w[0])).abs();
                 assert!(

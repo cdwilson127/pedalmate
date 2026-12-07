@@ -209,6 +209,7 @@ impl Bots {
                 id: b.id,
                 d: b.d,
                 lateral: b.lane,
+                back: false,
                 speed: if rolling { b.speed } else { 0.0 },
                 power: if rolling { b.watts } else { 0.0 },
                 cadence: 60.0 + 40.0 * b.watts / b.ftp,
@@ -247,6 +248,25 @@ mod tests {
             b.step(0.1, 1.0e6, none(), |_| grade);
         }
         b
+    }
+
+    #[test]
+    fn you_shelter_them_only_if_you_ride_their_way() {
+        // You 3 m ahead of a bot, going their way: it is sheltered, so it
+        // is faster than when you are not in the picture (you went back).
+        let go = |me_d: f64| {
+            let mut b = Bots::new(7);
+            b.place(5000.0);
+            for _ in 0..300 {
+                b.step(0.1, me_d, none(), |_| 0.0);
+            }
+            b.spot(0)
+        };
+        let sheltered = go(5003.0);
+        let alone = go(f64::MIN);
+        assert!(alone > 5000.0 - 3.5 + 50.0, "they ride");
+        // Both ride the same way; the shelter changes how far they get.
+        assert_ne!(sheltered, alone);
     }
 
     #[test]

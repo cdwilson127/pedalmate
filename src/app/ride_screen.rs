@@ -349,9 +349,32 @@ impl App {
                 }
             }
         }
-        // U-TURN BUTTON GOES HERE (P.10): a large, labelled button beside
-        // Pause/Finish, greyed out with a short reason where U-turns are off.
-        // No button yet.
+        // Turning round: greyed out with the reason where it is off. At the
+        // end of a point-to-point road it is the way on.
+        {
+            let rule = self.uturn_rule();
+            let end = self.ride_active() && self.ride.at_road_end(&self.routes[self.route_idx]);
+            // An icon alone keeps the toolbar on one line; at the end of the
+            // road it spells itself out.
+            let resp = ui
+                .add_enabled_ui(rule.is_ok(), |ui| {
+                    icon_button(
+                        ui,
+                        Icon::UTurn,
+                        if end { "Turn round" } else { "" },
+                        end.then_some(theme::ACCENT),
+                    )
+                })
+                .inner;
+            let resp = match rule {
+                Ok(()) if end => resp.on_hover_text("End of the road: turn round here (U)"),
+                Ok(()) => resp.on_hover_text("Turn round and ride the road the other way (U)"),
+                Err(why) => resp.on_disabled_hover_text(why),
+            };
+            if resp.clicked() {
+                self.uturn();
+            }
+        }
         match self.ride.mode {
             Mode::Workout => {
                 if self.ride_active()
@@ -495,8 +518,8 @@ impl App {
                     .show(ui, |ui| {
                         ui.set_max_width(max_w - 24.0);
                         ui.horizontal_wrapped(|ui| {
-                            ui.spacing_mut().item_spacing.x = 5.0;
-                            ui.spacing_mut().slider_width = 80.0;
+                            ui.spacing_mut().item_spacing.x = 4.0;
+                            ui.spacing_mut().slider_width = 44.0;
                             self.ride_controls(ui);
                         });
                     });
@@ -532,6 +555,7 @@ impl App {
             bike: s.aero_bike.then_some(s.bike_colour),
             bottle: s.bottle_colour,
             cap: None,
+            swing: 0.0,
         }
     }
 
@@ -594,6 +618,7 @@ impl App {
             self.log_line(format!("3D graphics: {e}"));
             self.notify("Using the simple 3D view (the detailed one is not supported here — see the log in Devices)");
         }
+        self.swing_camera(dt);
         let riders = self.scene_riders();
         let mut scene = Self::scene_of(
             &self.store.settings,
@@ -604,6 +629,7 @@ impl App {
             self.store.settings.camera,
         );
         scene.cap = self.cap_arg;
+        scene.swing = self.cam_swing;
         let quality = self.quality_arg.unwrap_or(self.store.settings.gfx_quality);
         let plan = self.hud_plan(view, controls);
         let gpu = self.store.settings.gpu_3d && self.gpu_capable && self.gpu.error().is_none();
@@ -675,7 +701,13 @@ impl App {
         let [r, g, b] = self.store.settings.jersey;
         // Whoever is behind moves into the other's line to draft: from
         // 15 m back, but never on top of them when level.
-        let (mut mine, mut theirs) = (crate::world::LANE, crate::world::COMPANION_LANE);
+        // Your lane is on your side of the road (which side is a setting);
+        // it crosses to the other side with the camera as you turn round.
+        let side = self.store.settings.side().sign() * self.cam_swing.cos();
+        let (mut mine, mut theirs) = (
+            crate::world::LANE * side,
+            crate::world::COMPANION_LANE * side,
+        );
         if let Some(gap) = self
             .ride
             .companion_gap()
@@ -695,6 +727,7 @@ impl App {
         let mut riders = vec![Figure {
             key: crate::world::YOU,
             d: self.ride.route_pos(),
+            back: self.ride.going_back,
             lateral: mine,
             crank: self.ride.crank_angle,
             speed: self.ride.speed,
@@ -725,7 +758,11 @@ impl App {
             };
             riders.push(Figure {
                 key: crate::world::COMPANION,
-                d: self.ride.route_pos() + gap,
+                d: self
+                    .ride
+                    .companion_pos()
+                    .unwrap_or(self.ride.route_pos() + gap),
+                back: self.ride.going_back,
                 lateral: theirs,
                 crank: self.ride.companion_crank,
                 speed: self.ride.companion_speed,
@@ -977,7 +1014,7 @@ impl App {
         // Row 1: the big four.
         let power = self.metrics.power3s();
         let target = self.ride.target_watts(ftp);
-        let grade = self.routes[self.route_idx].grade(self.ride.route_pos());
+        let grade = self.ride.road_grade(&self.routes[self.route_idx]);
         let tiles = row(r.top(), h1, 4);
         let pcol = power
             .map(|p| charts::zone_color(p / ftp))
@@ -1267,11 +1304,15 @@ impl App {
             }
             _ => {
                 let route = &self.routes[self.route_idx];
-                let lap = (self.ride.route_pos() / route.length).floor() as u32 + 1;
+                // Laps count the distance ridden, so turning round across the line
+                // never takes a lap away.
+                let lap = (self.ride.distance / route.length).floor() as u32 + 1;
                 let along = route.along(self.ride.route_pos()).min(route.length);
                 // Laps of a loop; point to point, the way to the finish.
                 let stage = if route.is_loop() {
                     format!("Lap {lap}")
+                } else if self.ride.going_back {
+                    "Back to the start".to_string()
                 } else if self.ride.route_pos() < route.length {
                     "To the finish".to_string()
                 } else {

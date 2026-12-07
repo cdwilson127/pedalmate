@@ -30,13 +30,18 @@ impl App {
     /// trainer follows the road. In a workout (it holds a power), a slope
     /// ride (a gradient you chose) or a heart rate ride the hills are not
     /// really climbed, so a time on them would be no record.
+    /// Segments are timed only the way they were made: not after a U-turn.
     pub(super) fn timing_segments(&self) -> bool {
-        self.ride.mode == Mode::Route
+        self.ride.mode == Mode::Route && !self.ride.going_back
     }
 
     /// Time the segments ridden since the last frame, and say how each
     /// finished one went.
     pub(super) fn track_segments(&mut self, power: f32, hr: Option<f32>) {
+        if self.ride.going_back {
+            // Riding back along the road: a segment under way is not timed.
+            self.seg_tracker.reset();
+        }
         if self.ride.state != ride::State::Running || !self.timing_segments() {
             return;
         }
@@ -146,7 +151,11 @@ impl App {
                 ),
             ];
         }
-        // The next climb, within half a kilometre.
+        // The next climb, within half a kilometre. Climbs are only timed
+        // the way they were made, so none is announced on the way back.
+        if self.ride.going_back {
+            return Vec::new();
+        }
         let route = &self.routes[self.route_idx];
         let pos = route.along(self.ride.route_pos());
         let looped = route.is_loop();

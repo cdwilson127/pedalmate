@@ -106,6 +106,22 @@ pub struct Settings {
     pub group_server: String,
     /// Name tags over the other riders in the 3D view.
     pub show_names: bool,
+    /// Which side of the road riders keep to: `Some(true)` the left,
+    /// `Some(false)` the right; unset follows the computer's region.
+    #[serde(default)]
+    pub keep_left: Option<bool>,
+}
+
+impl Settings {
+    /// Which side of the road riders keep to.
+    pub fn side(&self) -> crate::group::two_way::Side {
+        use crate::group::two_way::Side;
+        match self.keep_left {
+            Some(true) => Side::Left,
+            Some(false) => Side::Right,
+            None => crate::group::two_way::system_side(),
+        }
+    }
 }
 
 /// What heart rate zones are worked out from.
@@ -185,6 +201,7 @@ impl Default for Settings {
             rider_name: String::new(),
             group_server: String::new(),
             show_names: true,
+            keep_left: None,
         }
     }
 }

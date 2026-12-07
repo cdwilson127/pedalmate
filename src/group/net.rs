@@ -301,6 +301,8 @@ pub struct Sample {
     pub speed_cms: u16,
     pub power_w: u16,
     pub paused: bool,
+    /// Riding against the forward road (the State flag's bit 2).
+    pub reversed: bool,
 }
 
 /// Which room a ride joins.
@@ -924,7 +926,8 @@ fn send_due(ctx: &Ctx, me: &mut Conn, ws: &mut Socket, now: Instant) -> Result<(
             let up_ms = (now.duration_since(taken).as_millis() / 4).min(255) as u8;
             let state = State {
                 seq: me.seq,
-                flags: if s.paused { flag::PAUSED } else { 0 },
+                flags: if s.paused { flag::PAUSED } else { 0 }
+                    | if s.reversed { flag::REVERSED } else { 0 },
                 up_ms,
                 segment: s.segment,
                 offset_cm: s.offset_cm,

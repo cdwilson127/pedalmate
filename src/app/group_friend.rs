@@ -211,7 +211,7 @@ impl App {
                     .iter()
                     .map(|r| HaveRoute {
                         id: r.id.clone(),
-                        fingerprint: r.fingerprint(),
+                        fingerprint: r.road_fingerprint(),
                     })
                     .collect();
                 match join::plan(&info, &have).next() {
@@ -281,9 +281,24 @@ impl App {
     /// this road.
     pub(super) fn beside_spot(&self) -> Option<f64> {
         let pick = self.friend.beside.as_ref()?;
-        let d = self.others.people().iter().find(|l| l.id == pick.id)?.d;
+        let l = self.others.people().into_iter().find(|l| l.id == pick.id)?;
         let route = &self.routes[self.route_idx];
-        Some(join::start_beside(d, route.length, route.is_loop()))
+        Some(join::start_beside_way(
+            l.d,
+            route.length,
+            route.is_loop(),
+            l.back,
+        ))
+    }
+
+    /// Whether the rider picked is oncoming: you then start facing back.
+    fn beside_oncoming(&self) -> bool {
+        self.friend.beside.as_ref().is_some_and(|pick| {
+            self.others
+                .people()
+                .iter()
+                .any(|l| l.id == pick.id && l.back)
+        })
     }
 
     /// Start a ready ride: beside the rider picked, if there is one, else at
@@ -294,9 +309,17 @@ impl App {
             return;
         }
         if self.ride.state == ride::State::Ready {
-            if let Some(spot) = self.beside_spot().or(self.friend.near_spot.take()) {
-                let route = &self.routes[self.route_idx];
-                let ghost = join::begin_beside(&mut self.ride, spot, route.length, route.is_loop());
+            let oncoming = self.beside_oncoming();
+            let route = &self.routes[self.route_idx];
+            // The gap behind is applied once: `beside_spot` has it already,
+            // the bunch's spot does not.
+            let near = self
+                .friend
+                .near_spot
+                .take()
+                .map(|s| join::start_beside_way(s, route.length, route.is_loop(), false));
+            if let Some(spot) = self.beside_spot().or(near) {
+                let ghost = join::begin_beside(&mut self.ride, spot, oncoming);
                 if ghost {
                     self.notify("Your ghost was let go: it rides from the start line");
                 }

@@ -149,7 +149,7 @@ impl App {
         for r in &self.routes {
             let p = &mut self.home.prints;
             if !p.contains_key(&r.id) {
-                p.insert(r.id.clone(), r.fingerprint());
+                p.insert(r.id.clone(), r.road_fingerprint());
             }
         }
         self.routes
@@ -313,7 +313,7 @@ impl App {
         }
         self.choose_route(id);
         self.home.picked = false;
-        let print = self.routes[self.route_idx].fingerprint();
+        let print = self.routes[self.route_idx].road_fingerprint();
         self.friend.near_riders = self
             .lobby
             .counts()

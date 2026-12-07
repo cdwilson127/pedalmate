@@ -88,7 +88,8 @@ impl App {
         let route = &self.routes[self.route_idx];
         let (looped, finish) = (route.is_loop(), route.length);
         let pos = self.ride.route_pos();
-        let crossed = !looped && self.last_route_pos < finish && pos >= finish;
+        let going_back = self.ride.going_back;
+        let crossed = !going_back && !looped && self.last_route_pos < finish && pos >= finish;
         self.last_route_pos = pos;
         let workout = self.ride.mode == Mode::Workout && self.ride.workout.is_some();
         if crossed && workout && !self.ride.workout_done() {
@@ -101,7 +102,7 @@ impl App {
             None => {
                 let why = if workout && self.ride.workout_done() {
                     Some("Workout complete!")
-                } else if !workout && !looped && pos >= finish {
+                } else if !workout && finish_reached(looped, going_back, pos, finish) {
                     Some("You reached the finish!")
                 } else {
                     None
@@ -474,5 +475,24 @@ impl App {
             },
             _ => self.notify("Drop a .zwo workout or a .gpx route"),
         }
+    }
+}
+
+/// Whether a ride has reached a point-to-point road's finish: only while
+/// riding towards it, never on the way back.
+fn finish_reached(looped: bool, going_back: bool, pos: f64, finish: f64) -> bool {
+    !looped && !going_back && pos >= finish
+}
+
+#[cfg(test)]
+mod finish_tests {
+    use super::finish_reached;
+
+    #[test]
+    fn the_finish_only_counts_when_riding_towards_it() {
+        assert!(finish_reached(false, false, 5000.0, 5000.0));
+        assert!(!finish_reached(false, true, 5000.0, 5000.0));
+        assert!(!finish_reached(false, true, 0.0, 5000.0));
+        assert!(!finish_reached(true, false, 5000.0, 5000.0));
     }
 }

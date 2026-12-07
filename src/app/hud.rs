@@ -576,7 +576,7 @@ impl App {
         let grade = if self.ride.mode == Mode::Slope {
             self.ride.manual_grade as f64
         } else {
-            route.grade(self.ride.route_pos())
+            self.ride.road_grade(route)
         };
         let label = if self.ride.speed_from_trainer {
             "SPEED · TRAINER"
