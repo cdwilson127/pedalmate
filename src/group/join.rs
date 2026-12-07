@@ -245,17 +245,12 @@ pub fn pick_left(pick: Option<&Beside>, present: &[u32]) -> bool {
     pick.is_some_and(|b| !present.contains(&b.id))
 }
 
-/// Put a ride that has not started where `rider_d` is. Nothing skipped
+/// Put a ride that has not started at `start` (already the place beside a
+/// rider, from `start_beside_way`: the gap is applied once, there). Nothing skipped
 /// counts as ridden (`distance` stays 0), and a ghost, which replays the
 /// road from the start line, is let go: returns whether one was.
-pub fn begin_beside(
-    ride: &mut crate::ride::Ride,
-    rider_d: f64,
-    length: f64,
-    is_loop: bool,
-    oncoming: bool,
-) -> bool {
-    ride.start_pos = start_beside_way(rider_d, length, is_loop, oncoming);
+pub fn begin_beside(ride: &mut crate::ride::Ride, start: f64, oncoming: bool) -> bool {
+    ride.start_pos = start;
     ride.going_back = oncoming;
     ride.distance = 0.0;
     let ghost = matches!(ride.companion, Some(crate::ride::Companion::Ghost(_)));
@@ -476,7 +471,8 @@ mod tests {
         assert!((start_beside_way(4999.0, 5000.0, true, true) - 3.0).abs() < 1e-9);
         assert_eq!(start_beside_way(7999.0, 8000.0, false, true), 8000.0);
         let mut ride = Ride::new(Mode::Route, None, None);
-        begin_beside(&mut ride, 3210.0, 5000.0, true, true);
+        let spot = start_beside_way(3210.0, 5000.0, true, true);
+        begin_beside(&mut ride, spot, true);
         ride.start();
         assert!(ride.going_back);
         assert_eq!(ride.route_pos(), 3214.0);
@@ -544,11 +540,24 @@ mod tests {
     fn beside_a_friend_nothing_skipped_is_ridden() {
         use crate::ride::{Mode, Ride};
         let mut ride = Ride::new(Mode::Route, None, None);
-        assert!(!begin_beside(&mut ride, 3210.0, 5000.0, true, false));
+        let spot = start_beside_way(3210.0, 5000.0, true, false);
+        assert!(!begin_beside(&mut ride, spot, false));
         ride.start();
         assert_eq!(ride.start_pos, 3206.0);
         assert_eq!(ride.distance, 0.0);
         assert_eq!(ride.route_pos(), 3206.0);
+    }
+
+    #[test]
+    fn the_place_shown_is_the_place_the_ride_starts_at() {
+        use crate::ride::{Mode, Ride};
+        for oncoming in [false, true] {
+            let shown = start_beside_way(3210.0, 5000.0, true, oncoming);
+            let mut ride = Ride::new(Mode::Route, None, None);
+            begin_beside(&mut ride, shown, oncoming);
+            assert_eq!(ride.start_pos, shown);
+            assert_eq!((shown - 3210.0).abs(), GAP_BEHIND);
+        }
     }
 
     #[test]

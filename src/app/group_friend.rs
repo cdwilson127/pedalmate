@@ -310,15 +310,16 @@ impl App {
         }
         if self.ride.state == ride::State::Ready {
             let oncoming = self.beside_oncoming();
-            if let Some(spot) = self.beside_spot().or(self.friend.near_spot.take()) {
-                let route = &self.routes[self.route_idx];
-                let ghost = join::begin_beside(
-                    &mut self.ride,
-                    spot,
-                    route.length,
-                    route.is_loop(),
-                    oncoming,
-                );
+            let route = &self.routes[self.route_idx];
+            // The gap behind is applied once: `beside_spot` has it already,
+            // the bunch's spot does not.
+            let near = self
+                .friend
+                .near_spot
+                .take()
+                .map(|s| join::start_beside_way(s, route.length, route.is_loop(), false));
+            if let Some(spot) = self.beside_spot().or(near) {
+                let ghost = join::begin_beside(&mut self.ride, spot, oncoming);
                 if ghost {
                     self.notify("Your ghost was let go: it rides from the start line");
                 }
