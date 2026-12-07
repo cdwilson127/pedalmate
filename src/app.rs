@@ -827,7 +827,7 @@ impl App {
         match a {
             Action::Toggle => match self.ride.state {
                 ride::State::Running => self.ride.state = ride::State::Paused,
-                _ if self.can_start() => self.ride.start(),
+                _ if self.can_start() => self.start_ride(),
                 _ => {}
             },
             Action::Riders => self.riders_hidden = !self.riders_hidden,
@@ -1041,7 +1041,7 @@ impl App {
         let since = *self.pedalling_since.get_or_insert_with(Instant::now);
         if since.elapsed().as_secs_f32() >= AUTO_START {
             self.pedalling_since = None;
-            self.ride.start();
+            self.start_ride();
             self.tab = Tab::Ride;
         }
     }

@@ -310,7 +310,7 @@ impl App {
                     })
                     .inner;
                 if resp.on_hover_text("Space").clicked() {
-                    self.ride.start();
+                    self.start_ride();
                 }
             }
             ride::State::Running | ride::State::Paused => {
@@ -631,6 +631,7 @@ impl App {
         self.fork_hud_input(ui, &plan);
         self.controls_panel(ui.ctx(), plan.controls.center_top(), plan.middle);
         if self.ride.state == ride::State::Ready {
+            self.beside_panel(ui.ctx());
             self.tired_banner(ui, true);
         }
     }
