@@ -77,6 +77,8 @@ struct Row {
     /// Hidden from the road (dimmed in the list).
     hidden: bool,
     name: String,
+    /// A virtual rider.
+    virt: bool,
     /// Metres ahead of you (negative: behind); none for you.
     gap: Option<f64>,
     power: Option<f32>,
@@ -103,6 +105,7 @@ fn rows_of(me: f64, you: Row, others: Vec<Listed>) -> Vec<Row> {
                         Color32::from_rgb(r, g, b)
                     }),
                     name: o.name,
+                    virt: o.virt,
                     gap: Some(o.d - me),
                     power: Some(o.power),
                 },
@@ -228,6 +231,7 @@ impl App {
             id: None,
             hidden: false,
             name: "You".into(),
+            virt: false,
             gap: None,
             power: self.metrics.power3s(),
             colour: Color32::from_rgb(r, g, b),
@@ -1124,6 +1128,22 @@ impl App {
             );
             right = w.left() - 8.0;
         }
+        if row.virt {
+            let w = painter.text(
+                Pos2::new(right - 4.0, cy),
+                Align2::RIGHT_CENTER,
+                "virtual",
+                theme::regular(scale::LABEL - 2.0),
+                dim(theme::HUD_DIM),
+            );
+            painter.rect_stroke(
+                w.expand2(Vec2::new(4.0, 1.0)),
+                CornerRadius::same(4),
+                Stroke::new(1.0, dim(theme::HUD_DIM.gamma_multiply(0.6))),
+                StrokeKind::Inside,
+            );
+            right = w.left() - 10.0;
+        }
         fit_text(
             painter,
             Pos2::new(x0 + 16.0, cy),
@@ -1164,6 +1184,7 @@ mod tests {
             power: 200.0,
             jersey: None,
             hidden: false,
+            virt: false,
         }
     }
 
@@ -1172,6 +1193,7 @@ mod tests {
             id: None,
             hidden: false,
             name: "You".into(),
+            virt: false,
             gap: None,
             power: Some(180.0),
             colour: theme::YOU,

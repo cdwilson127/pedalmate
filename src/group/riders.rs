@@ -84,6 +84,8 @@ pub struct Listed {
     pub jersey: Option<[u8; 3]>,
     /// Hidden from the road by the rider (this ride only).
     pub hidden: bool,
+    /// A virtual rider, made on this PC.
+    pub virt: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -100,6 +102,9 @@ struct Rider {
     name: String,
     /// How far in the tag has faded (0 to 1) for being among the nearest.
     tag_fade: f32,
+    /// A virtual rider (`bots`): made here, shown where they are, never
+    /// let go for being quiet.
+    virt: bool,
 }
 
 impl Rider {
@@ -159,6 +164,53 @@ impl Riders {
         self.riders.len()
     }
 
+    /// Where each real rider is (metres along the road, as shown).
+    pub fn human_spots(&self) -> impl Iterator<Item = f64> + Clone + '_ {
+        self.riders.values().filter(|r| !r.virt).map(|r| r.shown_d)
+    }
+
+    /// Real people only, for the riders list's counts and for choosing
+    /// who to start beside.
+    pub fn people(&self) -> Vec<Listed> {
+        let mut all = self.listing();
+        all.retain(|l| !l.virt);
+        all
+    }
+
+    /// Put a virtual rider on the road, or move the one there. Virtual
+    /// riders are shown exactly where they are told.
+    pub fn apply_virtual(&mut self, u: Update, dress: Dress, name: &str) {
+        match self.riders.get_mut(&u.id) {
+            Some(r) => {
+                r.last = u;
+                r.arrived = self.now;
+                r.dress = dress;
+            }
+            None => {
+                self.riders.insert(
+                    u.id,
+                    Rider {
+                        dress,
+                        last: u,
+                        arrived: self.now,
+                        age: 0.0,
+                        shown_d: u.d,
+                        shown_lateral: u.lateral,
+                        crank: 0.0,
+                        name: name.to_string(),
+                        tag_fade: 0.0,
+                        virt: true,
+                    },
+                );
+            }
+        }
+    }
+
+    /// The virtual riders leave: this ride is over, or they were not wanted.
+    pub fn clear_virtual(&mut self) {
+        self.riders.retain(|_, r| !r.virt);
+    }
+
     /// Give a rider their name (an empty one is "Rider N" in the list).
     pub fn set_name(&mut self, id: u32, name: &str) {
         if let Some(r) = self.riders.get_mut(&id).filter(|r| r.name != name) {
@@ -199,9 +251,11 @@ impl Riders {
     }
 
     /// Everyone gone: the connection was lost, or a new one starts.
+    /// Virtual riders stay: they never came from the connection.
     pub fn clear(&mut self) {
-        self.riders.clear();
-        self.hidden.clear();
+        self.riders.retain(|_, r| r.virt);
+        let riders = &self.riders;
+        self.hidden.retain(|id| riders.contains_key(id));
     }
 
     /// Who is around, for the riders list: where each is along the road
@@ -216,6 +270,7 @@ impl Riders {
                 power: r.last.power,
                 jersey: r.dress.jersey,
                 hidden: self.hidden.contains(&id),
+                virt: r.virt,
             })
             .collect()
     }
@@ -246,6 +301,7 @@ impl Riders {
                         crank: 0.0,
                         name: String::new(),
                         tag_fade: 0.0,
+                        virt: false,
                     },
                 );
             }
@@ -257,7 +313,8 @@ impl Riders {
     pub fn step(&mut self, dt: f64) {
         self.now += dt;
         let now = self.now;
-        self.riders.retain(|_, r| now - r.arrived <= LET_GO);
+        self.riders
+            .retain(|_, r| r.virt || now - r.arrived <= LET_GO);
         self.hidden.retain(|id| self.riders.contains_key(id));
         self.near.clear();
         for (&id, r) in &self.riders {
@@ -274,13 +331,18 @@ impl Riders {
         for r in self.riders.values_mut() {
             let guess = r.guess(now);
             let gap = guess - r.shown_d;
-            if gap.abs() > SNAP {
+            if r.virt {
+                r.shown_d = r.last.d;
+                r.shown_lateral = r.last.lateral;
+            } else if gap.abs() > SNAP {
                 r.shown_d = guess;
             } else {
                 // Never backwards: a rider who slows is eased to a stop.
                 r.shown_d += (gap * k).max(0.0);
             }
-            r.shown_lateral += (r.last.lateral - r.shown_lateral) * k;
+            if !r.virt {
+                r.shown_lateral += (r.last.lateral - r.shown_lateral) * k;
+            }
             if !r.last.paused {
                 r.crank = (r.crank + r.last.cadence * std::f32::consts::TAU / 60.0 * dt as f32)
                     % std::f32::consts::TAU;
@@ -314,7 +376,13 @@ impl Riders {
                     kit: r.dress.kit.or(like.kit),
                     paint: r.dress.paint.or(like.paint),
                     bike: r.dress.bike.or(like.bike),
-                    tag: shown.then(|| r.display_name(id)),
+                    tag: shown.then(|| {
+                        if r.virt {
+                            format!("{} (virtual)", r.display_name(id))
+                        } else {
+                            r.display_name(id)
+                        }
+                    }),
                     tag_alpha: shown.then_some(alpha),
                 }
             })
@@ -592,6 +660,55 @@ mod tests {
             .figures(200.0, &like(), true)
             .iter()
             .all(|f| f.tag.is_none()));
+    }
+
+    fn virtual_one(r: &mut Riders, id: u32, d: f64) {
+        let mut u = update(id, d, 5.0);
+        u.paused = false;
+        r.apply_virtual(u, Dress::default(), "Nova");
+    }
+
+    #[test]
+    fn a_virtual_rider_is_listed_tagged_and_never_let_go() {
+        let mut r = Riders::default();
+        r.apply(update(1, 10.0, 0.0), Dress::default());
+        virtual_one(&mut r, 1_000_000, 4.0);
+        run(&mut r, 1.0);
+        let l = r.listing();
+        assert!(!l.iter().find(|x| x.id == 1).unwrap().virt);
+        assert!(l.iter().find(|x| x.id == 1_000_000).unwrap().virt);
+        assert_eq!(r.people().len(), 1);
+        assert_eq!(r.human_spots().count(), 1);
+        let f = r.figures(200.0, &like(), true);
+        let tag = f.iter().find(|f| f.key == REMOTE + 1_000_000).unwrap();
+        assert_eq!(tag.tag.as_deref(), Some("Nova (virtual)"));
+        // Shown exactly where told, and quiet for a minute is no matter.
+        assert_eq!(tag.d, 4.0);
+        run(&mut r, 60.0);
+        assert_eq!(r.len(), 1, "the real rider went quiet, the virtual not");
+        assert!(r.listing()[0].virt);
+    }
+
+    #[test]
+    fn hiding_applies_to_virtual_riders_and_a_new_connection_keeps_them() {
+        let mut r = Riders::default();
+        virtual_one(&mut r, 1_000_000, 4.0);
+        virtual_one(&mut r, 1_000_001, 6.0);
+        r.apply(update(1, 10.0, 0.0), Dress::default());
+        r.hide(1_000_000);
+        run(&mut r, 1.0);
+        let keys: Vec<u32> = r
+            .figures(200.0, &like(), true)
+            .iter()
+            .map(|f| f.key - REMOTE)
+            .collect();
+        assert_eq!(keys, [1, 1_000_001]);
+        // The connection starting again clears real riders only.
+        r.clear();
+        assert_eq!(r.len(), 2);
+        assert!(r.is_hidden(1_000_000));
+        r.clear_virtual();
+        assert_eq!(r.len(), 0);
     }
 
     #[test]

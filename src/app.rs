@@ -265,6 +265,12 @@ pub struct App {
     /// `--riders`: simulated riders, and the store they ride through.
     crowd: Option<crate::group::sim::Crowd>,
     others: crate::group::riders::Riders,
+    /// This ride's three virtual riders, if chosen (or `--bots 3`).
+    bots: Option<crate::group::bots::Bots>,
+    /// `--bots 3`: every ride has them.
+    bots_arg: bool,
+    /// "Ride on my own" was chosen for this ride.
+    bots_declined: bool,
     /// The other riders hidden from the 3D world (the phone remote's
     /// Show/Hide riders button): for this run only, never saved.
     riders_hidden: bool,
@@ -457,6 +463,9 @@ impl App {
             cap_arg: None,
             crowd: None,
             others: Default::default(),
+            bots: None,
+            bots_arg: false,
+            bots_declined: false,
             riders_hidden: false,
             group: Default::default(),
             lobby: Default::default(),
@@ -810,6 +819,7 @@ impl App {
     fn replace_ride(&mut self, mut ride: Ride) {
         self.join_group = false;
         self.friend_clear();
+        self.end_bots();
         ride.companion = self.ride.companion.as_ref().map(ride::Companion::restarted);
         ride.hr_control.target_bpm = self.ride.hr_control.target_bpm;
         self.ride = ride;
@@ -1033,6 +1043,7 @@ impl App {
             && self.ride.state == ride::State::Ready
             && self.can_start()
             && self.trainer_link().is_some()
+            && !self.near_finding()
             && self.modal.is_none();
         if !(ready && pedalling) {
             self.pedalling_since = None;

@@ -2,7 +2,15 @@
 //! and the report printed at the end.
 
 use super::*;
+use crate::group::bots::Bots;
 use crate::group::sim::{Crowd, Kits, Layout};
+
+/// A different three each ride.
+pub(super) fn bots_seed() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(1, |t| t.as_nanos() as u64)
+}
 
 /// The value after `name` on the command line, or stop with `why`.
 fn arg_value<T>(
@@ -54,6 +62,18 @@ impl App {
             },
             "use a server address like ws://127.0.0.1:9100/v1",
         );
+        // `--bots 3`: the three virtual riders, as if chosen on every ride.
+        if arg_value(
+            args,
+            "--bots",
+            |v| (v == "3").then_some(()),
+            "use 3 (the three virtual riders)",
+        )
+        .is_some()
+        {
+            self.bots_arg = true;
+            self.bots = Some(Bots::new(bots_seed()));
+        }
         let mut note = String::new();
         if let Some(n) = arg_value(args, "--riders", positive, "use a number of riders") {
             self.crowd = Some(Crowd::new(
@@ -74,6 +94,12 @@ impl App {
                     "same"
                 },
             );
+        }
+        if self.bots_arg {
+            if !note.is_empty() {
+                note += ", ";
+            }
+            note += "3 virtual riders";
         }
         if note.is_empty() {
             if let Some(url) = &self.relay_arg {
@@ -104,8 +130,29 @@ impl App {
                 self.others.set_name(u.id, &crate::group::sim::name(u.id));
             }
         }
+        if let Some(bots) = &mut self.bots {
+            let me = self.ride.route_pos();
+            if !bots.placed() {
+                bots.place(me);
+            }
+            let rolling = self.ride.state == ride::State::Running;
+            if rolling {
+                bots.step(dt, me, self.others.human_spots(), |d| route.grade(d));
+            }
+            for r in bots.riders(rolling) {
+                self.others.apply_virtual(r.update, r.dress, r.name);
+            }
+        }
         self.others.set_me(self.ride.route_pos());
         self.others.step(dt);
+    }
+
+    /// The virtual riders go with the ride (`--bots 3` gives the next ride
+    /// three more).
+    pub(super) fn end_bots(&mut self) {
+        self.bots = self.bots_arg.then(|| Bots::new(bots_seed()));
+        self.bots_declined = false;
+        self.others.clear_virtual();
     }
 
     /// How long to wait before drawing the next frame while riding: what is

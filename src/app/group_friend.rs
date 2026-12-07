@@ -7,6 +7,7 @@
 //! A ride that is under way is never ended by joining: the rider is asked.
 
 use super::*;
+use crate::group::bots::Bots;
 use crate::group::join::{self, HaveRoute, Next, Road};
 use crate::group::lobby::Reply;
 use crate::group::{net, RoomAsk, Status as LinkStatus};
@@ -240,7 +241,7 @@ impl App {
             self.friend.beside = None;
             return;
         }
-        let present: Vec<u32> = self.others.listing().iter().map(|l| l.id).collect();
+        let present: Vec<u32> = self.others.people().iter().map(|l| l.id).collect();
         if join::pick_left(Some(&pick), &present) {
             self.friend.beside = None;
             self.notify(format!(
@@ -261,7 +262,7 @@ impl App {
             return;
         }
         let route = &self.routes[self.route_idx];
-        let spots: Vec<f64> = self.others.listing().iter().map(|l| l.d).collect();
+        let spots: Vec<f64> = self.others.people().iter().map(|l| l.d).collect();
         let spot = join::bunch_spot(&spots, route.length, route.is_loop());
         if spot.is_none() && since.elapsed() < NEAR_BUFFER {
             self.egui_ctx
@@ -280,7 +281,7 @@ impl App {
     /// this road.
     pub(super) fn beside_spot(&self) -> Option<f64> {
         let pick = self.friend.beside.as_ref()?;
-        let d = self.others.listing().iter().find(|l| l.id == pick.id)?.d;
+        let d = self.others.people().iter().find(|l| l.id == pick.id)?.d;
         let route = &self.routes[self.route_idx];
         Some(join::start_beside(d, route.length, route.is_loop()))
     }
@@ -313,7 +314,7 @@ impl App {
         {
             return;
         }
-        let mut others = self.others.listing();
+        let mut others = self.others.people();
         let finding = self.near_finding();
         let offer = !finding
             && others.is_empty()
@@ -404,6 +405,89 @@ impl App {
             self.friend.beside = None;
         } else if choose.is_some() {
             self.friend.beside = choose;
+        }
+    }
+
+    // ------------------------------------------------- virtual riders
+
+    /// The road has no other people on it: the ride is solo, or an open
+    /// road Home counted nobody on, or a private ride nobody else is in yet.
+    fn road_is_empty(&self) -> bool {
+        self.others.human_spots().next().is_none()
+            && !self.near_finding()
+            && !(self.join_group && self.friend.near_riders > 0)
+            && !matches!(self.group.status(), LinkStatus::Connected { others } if others > 0)
+    }
+
+    /// Whether the Empty road card is to be offered now.
+    fn bots_offer_applies(&self) -> bool {
+        self.ride.state == ride::State::Ready
+            && self.ride.mode == Mode::Route
+            && self.tab == Tab::Ride
+            && self.bots.is_none()
+            && !self.bots_declined
+            && self.road_is_empty()
+    }
+
+    /// Whether the Start beside panel has riders to pick or the Start near
+    /// the riders buffer is running.
+    fn beside_applies(&self) -> bool {
+        self.ride.mode == Mode::Route
+            && (!self.others.people().is_empty()
+                || (self.join_group && self.friend.ask.is_none() && self.friend.near_riders > 0))
+    }
+
+    /// A ready ride that could start at once waits for a choice first.
+    pub(super) fn hold_for_choice(&self) -> bool {
+        hold_in_ready(
+            self.trainer_link().is_some(),
+            self.bots_offer_applies(),
+            self.beside_applies(),
+            self.near_finding(),
+        )
+    }
+
+    /// While getting ready on an empty road: offer three virtual riders.
+    /// The choice is for this ride only and is not saved.
+    pub(super) fn bots_card(&mut self, ctx: &egui::Context) {
+        if !self.bots_offer_applies() {
+            return;
+        }
+        let mut choice = None;
+        egui::Window::new("Empty road")
+            .title_bar(false)
+            .collapsible(false)
+            .resizable(false)
+            .anchor(Align2::LEFT_BOTTOM, [14.0, -130.0])
+            .show(ctx, |ui| {
+                ui.label(
+                    RichText::new("EMPTY ROAD")
+                        .font(theme::semibold(12.0))
+                        .color(theme::TEXT_DIM),
+                );
+                ui.label(RichText::new("No one else is on this road.").color(theme::TEXT_DIM));
+                if ui
+                    .add(
+                        egui::Button::new("Ride with 3 virtual riders")
+                            .fill(CARD)
+                            .stroke(egui::Stroke::new(1.0, theme::TEXT_DIM)),
+                    )
+                    .on_hover_text("Three riders made on this computer: only you see them")
+                    .clicked()
+                {
+                    choice = Some(true);
+                }
+                if ui
+                    .add(egui::Button::new("Ride on my own").fill(ACCENT))
+                    .clicked()
+                {
+                    choice = Some(false);
+                }
+            });
+        match choice {
+            Some(true) => self.bots = Some(Bots::new(bench::bots_seed())),
+            Some(false) => self.bots_declined = true,
+            None => {}
         }
     }
 
@@ -689,9 +773,42 @@ impl App {
     }
 }
 
+/// Whether a ride that a ready trainer would start at once stays in Ready:
+/// when there is a choice to make first (the virtual riders offer, riders to
+/// start beside) or the Start near the riders buffer is running. It then
+/// starts the usual way: Start, Space, the phone remote, or pedalling.
+pub(super) fn hold_in_ready(
+    trainer_ready: bool,
+    offer: bool,
+    beside: bool,
+    buffering: bool,
+) -> bool {
+    trainer_ready && (offer || beside || buffering)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_ready_trainer_starts_at_once_unless_there_is_a_choice() {
+        assert!(!hold_in_ready(true, false, false, false));
+        assert!(hold_in_ready(true, true, false, false));
+        assert!(hold_in_ready(true, false, true, false));
+        assert!(hold_in_ready(true, false, false, true));
+        assert!(hold_in_ready(true, true, true, true));
+    }
+
+    #[test]
+    fn no_trainer_means_nothing_to_hold() {
+        for (o, b, f) in [
+            (false, false, false),
+            (true, false, false),
+            (true, true, true),
+        ] {
+            assert!(!hold_in_ready(false, o, b, f));
+        }
+    }
 
     #[test]
     fn refusals_have_plain_words() {

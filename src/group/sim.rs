@@ -64,10 +64,10 @@ pub struct Crowd {
 }
 
 /// Small deterministic random numbers (0..1), so a run is the same each time.
-struct Dice(u64);
+pub(super) struct Dice(pub(super) u64);
 
 impl Dice {
-    fn next(&mut self) -> f64 {
+    pub(super) fn next(&mut self) -> f64 {
         self.0 = self
             .0
             .wrapping_mul(6364136223846793005)
@@ -75,11 +75,11 @@ impl Dice {
         (self.0 >> 40) as f64 / (1u64 << 24) as f64
     }
 
-    fn between(&mut self, a: f64, b: f64) -> f64 {
+    pub(super) fn between(&mut self, a: f64, b: f64) -> f64 {
         a + (b - a) * self.next()
     }
 
-    fn pick<T: Copy>(&mut self, from: &[T]) -> T {
+    pub(super) fn pick<T: Copy>(&mut self, from: &[T]) -> T {
         from[(self.next() * from.len() as f64) as usize % from.len()]
     }
 }
@@ -110,7 +110,7 @@ pub fn name(id: u32) -> String {
     }
 }
 
-const COLOURS: [[u8; 3]; 10] = [
+pub(super) const COLOURS: [[u8; 3]; 10] = [
     [200, 40, 40],
     [30, 90, 200],
     [240, 200, 30],

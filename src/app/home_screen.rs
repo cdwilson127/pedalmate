@@ -209,12 +209,14 @@ impl App {
     }
 
     /// Open the ride, starting it straight away when a trainer is ready to
-    /// ride (otherwise the Ride tab says what is missing).
+    /// ride and there is no choice to make first (see `hold_in_ready`);
+    /// otherwise the Ride tab says what is missing or offers the choice.
     pub(super) fn go_ride(&mut self) {
         self.tab = Tab::Ride;
         if self.ride.state == ride::State::Ready
             && self.can_start()
             && self.trainer_link().is_some()
+            && !self.hold_for_choice()
         {
             self.start_ride();
         }
