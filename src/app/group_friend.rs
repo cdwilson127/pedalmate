@@ -445,7 +445,11 @@ impl App {
                 );
                 ui.label(RichText::new("No one else is on this road.").color(theme::TEXT_DIM));
                 if ui
-                    .add(egui::Button::new("Ride with 3 virtual riders").fill(CARD))
+                    .add(
+                        egui::Button::new("Ride with 3 virtual riders")
+                            .fill(CARD)
+                            .stroke(egui::Stroke::new(1.0, theme::TEXT_DIM)),
+                    )
                     .on_hover_text("Three riders made on this computer: only you see them")
                     .clicked()
                 {
