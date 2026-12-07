@@ -151,7 +151,11 @@ impl App {
                 ),
             ];
         }
-        // The next climb, within half a kilometre.
+        // The next climb, within half a kilometre. Climbs are only timed
+        // the way they were made, so none is announced on the way back.
+        if self.ride.going_back {
+            return Vec::new();
+        }
         let route = &self.routes[self.route_idx];
         let pos = route.along(self.ride.route_pos());
         let looped = route.is_loop();

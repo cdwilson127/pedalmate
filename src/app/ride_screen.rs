@@ -512,7 +512,7 @@ impl App {
                         ui.set_max_width(max_w - 24.0);
                         ui.horizontal_wrapped(|ui| {
                             ui.spacing_mut().item_spacing.x = 5.0;
-                            ui.spacing_mut().slider_width = 80.0;
+                            ui.spacing_mut().slider_width = 50.0;
                             self.ride_controls(ui);
                         });
                     });
@@ -1297,11 +1297,15 @@ impl App {
             }
             _ => {
                 let route = &self.routes[self.route_idx];
-                let lap = (self.ride.route_pos() / route.length).floor() as u32 + 1;
+                // Laps count the distance ridden, so turning round across the line
+                // never takes a lap away.
+                let lap = (self.ride.distance / route.length).floor() as u32 + 1;
                 let along = route.along(self.ride.route_pos()).min(route.length);
                 // Laps of a loop; point to point, the way to the finish.
                 let stage = if route.is_loop() {
                     format!("Lap {lap}")
+                } else if self.ride.going_back {
+                    "Back to the start".to_string()
                 } else if self.ride.route_pos() < route.length {
                     "To the finish".to_string()
                 } else {

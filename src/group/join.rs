@@ -190,11 +190,19 @@ pub struct Beside {
 
 /// Where on the road to start to be just behind a rider (`GAP_BEHIND`):
 /// wrapped into the lap on a loop, kept on the road (and short of the finish
-/// line) on a point-to-point route.
-pub fn start_beside(rider_d: f64, length: f64, is_loop: bool) -> f64 {
-    let d = rider_d - GAP_BEHIND;
+/// line) on a point-to-point route. For an oncoming rider, behind them in
+/// their own direction of travel, which is further up the road (you then
+/// ride facing back, with them).
+pub fn start_beside_way(rider_d: f64, length: f64, is_loop: bool, oncoming: bool) -> f64 {
+    let d = if oncoming {
+        rider_d + GAP_BEHIND
+    } else {
+        rider_d - GAP_BEHIND
+    };
     if is_loop {
         d.rem_euclid(length)
+    } else if oncoming {
+        d.clamp(FINISH_MARGIN.min(length), length)
     } else {
         d.clamp(0.0, (length - FINISH_MARGIN).max(0.0))
     }
@@ -245,8 +253,10 @@ pub fn begin_beside(
     rider_d: f64,
     length: f64,
     is_loop: bool,
+    oncoming: bool,
 ) -> bool {
-    ride.start_pos = start_beside(rider_d, length, is_loop);
+    ride.start_pos = start_beside_way(rider_d, length, is_loop, oncoming);
+    ride.going_back = oncoming;
     ride.distance = 0.0;
     let ghost = matches!(ride.companion, Some(crate::ride::Companion::Ghost(_)));
     if ghost {
@@ -453,19 +463,40 @@ mod tests {
 
     #[test]
     fn start_beside_wraps_on_a_loop() {
-        assert_eq!(start_beside(1234.5, 5000.0, true), 1230.5);
-        assert!((start_beside(5007.0, 5000.0, true) - 3.0).abs() < 1e-9);
-        assert!((start_beside(2.0, 5000.0, true) - 4998.0).abs() < 1e-9);
-        assert!((start_beside(12_349.0, 5000.0, true) - 2345.0).abs() < 1e-9);
+        assert_eq!(start_beside_way(1234.5, 5000.0, true, false), 1230.5);
+        assert!((start_beside_way(5007.0, 5000.0, true, false) - 3.0).abs() < 1e-9);
+        assert!((start_beside_way(2.0, 5000.0, true, false) - 4998.0).abs() < 1e-9);
+        assert!((start_beside_way(12_349.0, 5000.0, true, false) - 2345.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn starting_beside_an_oncoming_rider_puts_you_behind_them_facing_their_way() {
+        use crate::ride::{Mode, Ride};
+        assert_eq!(start_beside_way(1234.0, 5000.0, true, true), 1238.0);
+        assert!((start_beside_way(4999.0, 5000.0, true, true) - 3.0).abs() < 1e-9);
+        assert_eq!(start_beside_way(7999.0, 8000.0, false, true), 8000.0);
+        let mut ride = Ride::new(Mode::Route, None, None);
+        begin_beside(&mut ride, 3210.0, 5000.0, true, true);
+        ride.start();
+        assert!(ride.going_back);
+        assert_eq!(ride.route_pos(), 3214.0);
+        ride.distance = 10.0;
+        assert_eq!(ride.route_pos(), 3204.0);
     }
 
     #[test]
     fn start_beside_clamps_on_point_to_point() {
-        assert_eq!(start_beside(2500.0, 8000.0, false), 2496.0);
-        assert_eq!(start_beside(9000.0, 8000.0, false), 8000.0 - FINISH_MARGIN);
-        assert_eq!(start_beside(8000.0, 8000.0, false), 8000.0 - FINISH_MARGIN);
-        assert_eq!(start_beside(-30.0, 8000.0, false), 0.0);
-        assert_eq!(start_beside(2.0, 8000.0, false), 0.0);
+        assert_eq!(start_beside_way(2500.0, 8000.0, false, false), 2496.0);
+        assert_eq!(
+            start_beside_way(9000.0, 8000.0, false, false),
+            8000.0 - FINISH_MARGIN
+        );
+        assert_eq!(
+            start_beside_way(8000.0, 8000.0, false, false),
+            8000.0 - FINISH_MARGIN
+        );
+        assert_eq!(start_beside_way(-30.0, 8000.0, false, false), 0.0);
+        assert_eq!(start_beside_way(2.0, 8000.0, false, false), 0.0);
     }
 
     #[test]
@@ -501,16 +532,19 @@ mod tests {
     #[test]
     fn the_start_behind_the_bunch_is_clamped_on_point_to_point() {
         let spot = bunch_spot(&[1.0, 2.0], 8000.0, false).unwrap();
-        assert_eq!(start_beside(spot, 8000.0, false), 0.0);
+        assert_eq!(start_beside_way(spot, 8000.0, false, false), 0.0);
         let spot = bunch_spot(&[7999.0], 8000.0, false).unwrap();
-        assert_eq!(start_beside(spot, 8000.0, false), 8000.0 - FINISH_MARGIN);
+        assert_eq!(
+            start_beside_way(spot, 8000.0, false, false),
+            8000.0 - FINISH_MARGIN
+        );
     }
 
     #[test]
     fn beside_a_friend_nothing_skipped_is_ridden() {
         use crate::ride::{Mode, Ride};
         let mut ride = Ride::new(Mode::Route, None, None);
-        assert!(!begin_beside(&mut ride, 3210.0, 5000.0, true));
+        assert!(!begin_beside(&mut ride, 3210.0, 5000.0, true, false));
         ride.start();
         assert_eq!(ride.start_pos, 3206.0);
         assert_eq!(ride.distance, 0.0);

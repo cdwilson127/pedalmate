@@ -862,6 +862,8 @@ impl App {
             return;
         }
         let dropped_ghost = self.ride.uturn();
+        // Turning round cancels a finish countdown: the ride goes on.
+        self.auto_finish = None;
         self.cam_goal += std::f64::consts::PI;
         // A segment under way is not finished the other way.
         self.seg_tracker.reset();

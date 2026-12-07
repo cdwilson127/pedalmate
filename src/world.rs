@@ -760,7 +760,9 @@ impl World {
             .chain([mid - 1])
             .collect();
 
-        for i in (0..slices.len() - 1).rev() {
+        // Far to near: from the high end of the slices when looking forward,
+        // from the low end when looking back.
+        for i in far_to_near(slices.len() - 1, back) {
             let (s_near, s_far) = (slices[i], slices[i + 1]);
             let (near, far) = (&rows[i], &rows[i + 1]);
             if near.iter().chain(far.iter()).all(|c| c[2] < NEAR) {
@@ -796,7 +798,7 @@ impl World {
 
             // Road markings within the slice (clipped to it so nearer road
             // slices never paint over them).
-            if s_near < d + 220.0 {
+            if (if back { d - s_far } else { s_near - d }) < 220.0 {
                 let ele = |s: f64| route.at(s).ele + 0.04;
                 let mut mark = |s0: f64, s1: f64, l0: f64, l1: f64, col: Color32| {
                     let (a, b) = (s0.max(s_near), s1.min(s_far));
@@ -842,7 +844,12 @@ impl World {
                 }
             }
             objs.sort_by(|a, b| {
-                b.0.partial_cmp(&a.0)
+                let along = if back {
+                    a.0.partial_cmp(&b.0)
+                } else {
+                    b.0.partial_cmp(&a.0)
+                };
+                along
                     .unwrap()
                     .then(b.1.abs().partial_cmp(&a.1.abs()).unwrap())
             });
@@ -863,7 +870,13 @@ impl World {
                 .iter()
                 .filter(|r| r.d >= s_near && r.d < s_far)
                 .collect();
-            here.sort_by(|a, b| b.d.partial_cmp(&a.d).unwrap());
+            here.sort_by(|a, b| {
+                if back {
+                    a.d.partial_cmp(&b.d).unwrap()
+                } else {
+                    b.d.partial_cmp(&a.d).unwrap()
+                }
+            });
             for r in here {
                 let c = point(r.d, r.lateral, route.at(r.d).ele + 0.02);
                 if c[2] > NEAR {
@@ -1169,9 +1182,25 @@ fn draw_rider(cv: &mut Canvas, g: Pos2, s: f32, crank: f32, jersey: Color32) {
     );
 }
 
+/// The order to paint `n` slices (ascending along the road) far to near:
+/// from the high end when the camera looks forward, the low end when back.
+fn far_to_near(n: usize, back: bool) -> Vec<usize> {
+    if back {
+        (0..n).collect()
+    } else {
+        (0..n).rev().collect()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn slices_are_painted_far_to_near_in_either_view() {
+        assert_eq!(far_to_near(3, false), vec![2, 1, 0]);
+        assert_eq!(far_to_near(3, true), vec![0, 1, 2]);
+    }
 
     #[test]
     fn the_camera_swings_from_behind_to_ahead_of_a_rider_who_turns_round() {
