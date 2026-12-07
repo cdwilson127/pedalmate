@@ -401,6 +401,11 @@ pub const BOTTLE: V3 = [0.86, 0.86, 0.84];
 /// coloured `bottle_colour`.
 fn still(b: &mut Builder, paint: V3, bottle_colour: V3) {
     frame(b, paint);
+    fittings(b, bottle_colour);
+}
+
+/// What stays still on the bike besides its painted frame.
+fn fittings(b: &mut Builder, bottle_colour: V3) {
     seat(b);
     cockpit(b);
     drivetrain(b);
@@ -412,8 +417,10 @@ fn still(b: &mut Builder, paint: V3, bottle_colour: V3) {
 /// still, each wheel about its hub and the cranks about the bottom
 /// bracket, all at angle 0. Each frame `place` turns the wheels and cranks
 /// to their angles and carries it all to where the bike is: much quicker
-/// than building it (about 0.7 ms).
+/// than building it (about 0.7 ms). The painted frame is kept apart, so
+/// each rider's bike can be painted its own colour from the same pieces.
 pub struct Pieces {
+    paint: Mesh,
     still: Mesh,
     wheels: [Mesh; 2],
     cranks: Mesh,
@@ -422,9 +429,9 @@ pub struct Pieces {
 }
 
 impl Pieces {
-    /// The bike with its frame painted `paint` and its bottle coloured
-    /// `bottle`; `far` for the lighter one riders further off ride.
-    pub fn new(paint: V3, bottle: V3, far: bool) -> Pieces {
+    /// The bike with its bottle coloured `bottle`; `far` for the lighter
+    /// one riders further off ride.
+    pub fn new(bottle: V3, far: bool) -> Pieces {
         let mut b = Builder {
             m: Mesh::default(),
             f: Frame {
@@ -439,7 +446,9 @@ impl Pieces {
             b.m.mat = MAT_MATT;
             std::mem::take(&mut b.m)
         };
-        still(&mut b, paint, bottle);
+        frame(&mut b, [1.0; 3]);
+        let paint = take(&mut b);
+        fittings(&mut b, bottle);
         let still = take(&mut b);
         wheel(&mut b, REAR_X, 0.0);
         let rear = take(&mut b);
@@ -450,6 +459,7 @@ impl Pieces {
         bottle_cap(&mut b, [1.0; 3]);
         let cap = take(&mut b);
         Pieces {
+            paint,
             still,
             wheels: [rear, front],
             cranks,
@@ -458,11 +468,12 @@ impl Pieces {
         }
     }
 
-    /// The bike for the pose `j` (its wheels and cranks turned to `p`'s,
-    /// the bottle's cap in the jersey's colour), its vertices added to
-    /// `out`.
-    pub fn place(&self, p: &RiderPose, j: &Joints, out: &mut Vec<f32>) {
+    /// The bike for the pose `j`, its frame painted `paint` (its wheels and
+    /// cranks turned to `p`'s, the bottle's cap in the jersey's colour), its
+    /// vertices added to `out`.
+    pub fn place(&self, p: &RiderPose, j: &Joints, paint: V3, out: &mut Vec<f32>) {
         let f = &j.bike;
+        put(&self.paint, f, None, Some(paint), out);
         put(&self.still, f, None, None, out);
         for (m, x) in self.wheels.iter().zip([REAR_X, FRONT_X]) {
             put(m, f, Some(([x, HUB_Y], p.wheel)), None, out);
@@ -1628,7 +1639,7 @@ mod tests {
     fn the_placed_bike_is_the_bike_built_from_scratch() {
         let paint = [0.7, 0.1, 0.05];
         for far in [false, true] {
-            let pieces = Pieces::new(paint, BOTTLE, far);
+            let pieces = Pieces::new(BOTTLE, far);
             for (crank, wheel, stand, grade, lean) in [
                 (0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32),
                 (1.3, 4.1, 0.0, 6.0, 0.2),
@@ -1655,7 +1666,7 @@ mod tests {
                 let j = joints(&p);
                 let built = aero_bike(&p, &j, paint, far).v;
                 let mut placed = Vec::new();
-                pieces.place(&p, &j, &mut placed);
+                pieces.place(&p, &j, paint, &mut placed);
                 assert_eq!(built.len(), placed.len(), "far {far}, crank {crank}");
                 let worst = built
                     .iter()
@@ -1677,7 +1688,7 @@ mod tests {
     fn placing_the_bike_is_quick() {
         let p = pose(1.0, 0.0);
         let j = joints(&p);
-        let pieces = Pieces::new([0.85, 0.86, 0.88], BOTTLE, false);
+        let pieces = Pieces::new(BOTTLE, false);
         let time = |f: &mut dyn FnMut()| {
             let t = std::time::Instant::now();
             for _ in 0..50 {
@@ -1688,7 +1699,7 @@ mod tests {
         let mut out = Vec::new();
         let place = time(&mut || {
             out.clear();
-            pieces.place(&p, &j, &mut out);
+            pieces.place(&p, &j, [0.85, 0.86, 0.88], &mut out);
         });
         let build = time(&mut || {
             std::hint::black_box(aero_bike(&p, &j, [0.85, 0.86, 0.88], false));

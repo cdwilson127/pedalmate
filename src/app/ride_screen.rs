@@ -524,12 +524,6 @@ impl App {
             camera,
             dt,
             bike: s.aero_bike.then_some(s.bike_colour),
-            kit: [
-                s.helmet_colour,
-                s.glove_colour,
-                s.sock_colour,
-                s.shoe_colour,
-            ],
             bottle: s.bottle_colour,
         }
     }
@@ -699,6 +693,13 @@ impl App {
             effort: self.ride.effort,
             pedalling: self.ride.pedalling,
             jersey: Color32::from_rgb(r, g, b),
+            kit: Some([
+                self.store.settings.helmet_colour,
+                self.store.settings.glove_colour,
+                self.store.settings.sock_colour,
+                self.store.settings.shoe_colour,
+            ]),
+            paint: None,
             tag: None,
         }];
         if let Some(gap) = self.ride.companion_gap() {
@@ -721,6 +722,8 @@ impl App {
                 effort: self.ride.companion_effort,
                 pedalling: self.ride.companion_pedalling,
                 jersey,
+                kit: None,
+                paint: Some([jersey.r(), jersey.g(), jersey.b()]),
                 tag: Some(tag),
             });
         }

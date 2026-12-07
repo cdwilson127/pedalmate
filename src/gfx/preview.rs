@@ -234,8 +234,8 @@ impl GpuWorld {
         let mut bike = Vec::new();
         match look.bike {
             Some(colour) => {
-                let pieces = self.aero_pieces(colour, look.bottle);
-                pieces[0].place(&pose, &joints, &mut bike);
+                let pieces = self.aero_pieces(look.bottle);
+                pieces[0].place(&pose, &joints, s(colour), &mut bike);
             }
             None => bike = mesh::bike_with(&pose, &joints, s(look.bottle)).v,
         }
@@ -272,22 +272,17 @@ impl GpuWorld {
         });
     }
 
-    /// The aero bike's pieces for this frame and bottle colour (built once
-    /// for each): the full bike, and the lighter one other riders ride.
-    pub(super) fn aero_pieces(
-        &mut self,
-        colour: [u8; 3],
-        bottle: [u8; 3],
-    ) -> &[aero_bike::Pieces; 2] {
-        let key = [colour, bottle];
-        if self.aero.as_ref().is_none_or(|a| a.0 != key) {
-            let paint = srgb(colour[0], colour[1], colour[2]);
-            let bottle = srgb(bottle[0], bottle[1], bottle[2]);
+    /// The aero bike's pieces for this bottle colour (built once for each;
+    /// the frame is painted as it is placed): the full bike, and the lighter
+    /// one other riders ride.
+    pub(super) fn aero_pieces(&mut self, bottle: [u8; 3]) -> &[aero_bike::Pieces; 2] {
+        if self.aero.as_ref().is_none_or(|a| a.0 != bottle) {
+            let bottle_linear = srgb(bottle[0], bottle[1], bottle[2]);
             self.aero = Some((
-                key,
+                bottle,
                 [
-                    aero_bike::Pieces::new(paint, bottle, false),
-                    aero_bike::Pieces::new(paint, bottle, true),
+                    aero_bike::Pieces::new(bottle_linear, false),
+                    aero_bike::Pieces::new(bottle_linear, true),
                 ],
             ));
         }

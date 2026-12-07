@@ -442,9 +442,10 @@ pub struct GpuWorld {
     water_side: f64,
     /// Each rider's standing and tucking, easing between poses.
     stances: Stances,
-    /// The aero bike's pieces, built once for its frame and bottle
-    /// colours: the full bike (yours) and the lighter one (other riders').
-    aero: Option<([[u8; 3]; 2], [aero_bike::Pieces; 2])>,
+    /// The aero bike's pieces, built once for its bottle colour: the full
+    /// bike (yours) and the lighter one (other riders'). Each rider's frame
+    /// is painted as it is placed.
+    aero: Option<([u8; 3], [aero_bike::Pieces; 2])>,
     /// The body's bones at rest, inverted.
     rest_inverse: [M4; body::BONES],
     /// Milliseconds the last frame took to prepare (for `--bench`).
@@ -976,8 +977,14 @@ impl GpuWorld {
             let joints = mesh::joints(&pose);
             match scene.bike {
                 Some(colour) => {
-                    let pieces = self.aero_pieces(colour, scene.bottle);
-                    pieces[usize::from(i > 0)].place(&pose, &joints, &mut rider);
+                    let c = fig.paint.unwrap_or(colour);
+                    let pieces = self.aero_pieces(scene.bottle);
+                    pieces[usize::from(i > 0)].place(
+                        &pose,
+                        &joints,
+                        srgb(c[0], c[1], c[2]),
+                        &mut rider,
+                    );
                 }
                 None => {
                     let b = scene.bottle;
@@ -985,10 +992,10 @@ impl GpuWorld {
                     rider.extend(mesh::bike_with(&pose, &joints, bottle).v);
                 }
             }
-            // Your kit as you chose it; other riders in the usual kit.
+            // Each rider's own kit, or the usual one.
             let mut kit = body::DEFAULT_KIT;
-            if i == 0 {
-                for (slot, c) in scene.kit.iter().enumerate() {
+            if let Some(worn) = &fig.kit {
+                for (slot, c) in worn.iter().enumerate() {
                     kit[slot + 1] = srgb(c[0], c[1], c[2]);
                 }
             }
