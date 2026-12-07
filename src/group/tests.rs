@@ -362,11 +362,11 @@ fn the_words_never_say_riders_when_nothing_is_connected() {
 
 #[test]
 fn off_means_off_for_every_way_of_asking() {
-    // Not turned on: nothing, whatever the server and the ride.
+    // Not joined (a solo ride): nothing, whatever the server and the ride.
     assert_eq!(target(false, "wss://a.example", None, true), Target::Off);
-    // Turned on but no ride on a road.
+    // Joined but no ride on a road.
     assert_eq!(target(true, "wss://a.example", None, false), Target::Off);
-    // Turned on, riding, but no server: no connection, and Settings says so.
+    // Joined, riding, but no server: no connection, and Home says so.
     assert_eq!(target(true, "", None, true), Target::NoServer);
     assert_eq!(target(true, "   ", None, true), Target::NoServer);
     assert!(matches!(
@@ -377,7 +377,7 @@ fn off_means_off_for_every_way_of_asking() {
         target(true, "relay.example.com", None, true),
         Target::Ride(_)
     ));
-    // The benchmark's flag stands in for the settings for one run.
+    // The benchmark's flag stands in for joining for one run.
     assert!(matches!(
         target(false, "", Some("ws://127.0.0.1:9100/v1"), true),
         Target::Ride(_)
@@ -385,14 +385,13 @@ fn off_means_off_for_every_way_of_asking() {
 }
 
 #[test]
-fn with_group_riding_off_nothing_is_ever_started_or_dialled() {
+fn a_solo_ride_never_starts_or_dials_anything() {
     // A server that would notice anyone knocking.
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
     let url = format!("ws://{}/v1", listener.local_addr().unwrap());
     let routes = route::builtin();
     let settings = Settings {
-        group_enabled: false,
         group_server: url,
         ..Settings::default()
     };
@@ -400,7 +399,7 @@ fn with_group_riding_off_nothing_is_ever_started_or_dialled() {
     let mut link = Link::default();
     // A ride, many frames, the server set and written down: still off.
     for _ in 0..300 {
-        let t = target(settings.group_enabled, &settings.group_server, None, true);
+        let t = target(false, &settings.group_server, None, true);
         link.sync(&t, &routes[0], || true, &settings, &dir, None, noop_wake);
         std::thread::sleep(Duration::from_millis(1));
     }
@@ -411,13 +410,10 @@ fn with_group_riding_off_nothing_is_ever_started_or_dialled() {
         matches!(listener.accept(), Err(e) if e.kind() == std::io::ErrorKind::WouldBlock),
         "something connected"
     );
-    // The same with it on but no server set.
-    let on = Settings {
-        group_enabled: true,
-        ..Settings::default()
-    };
+    // The same joined but with no server set.
+    let on = Settings::default();
     for _ in 0..50 {
-        let t = target(on.group_enabled, &on.group_server, None, true);
+        let t = target(true, &on.group_server, None, true);
         link.sync(&t, &routes[0], || true, &on, &dir, None, noop_wake);
     }
     assert_eq!(link.threads_started, 0);
@@ -582,7 +578,6 @@ impl App {
             riders: Riders::default(),
             settings: Settings {
                 rider_name: name.into(),
-                group_enabled: true,
                 ..Settings::default()
             },
             dir: scratch(name),
@@ -593,7 +588,7 @@ impl App {
 
     /// One frame: tell the link where we are, take in what arrived.
     fn frame(&mut self, server: &str) {
-        let t = target(self.settings.group_enabled, server, None, true);
+        let t = target(true, server, None, true);
         let sample = sample_for(
             self.pos,
             8.0,
@@ -818,7 +813,7 @@ fn a_busy_app_does_not_let_the_queue_grow_without_end() {
         Params {
             url: server,
             me,
-            place: place_of(&route, true),
+            place: Some(place_of(&route, true)),
         },
         noop_wake(),
     )
@@ -884,4 +879,110 @@ fn a_socket_that_goes_silent_is_found_out_and_replaced() {
         "a second connection was made"
     );
     let _ = (&mut a_ref, &mut b_ref);
+}
+
+// ------------------------------------------------- Home's look at the roads
+
+use super::discovery::{self, Featured, Loadable};
+use super::lobby::Lobby;
+
+/// Frames of a lobby until `done` or the time is up.
+fn look_until(lobby: &mut Lobby, server: &str, secs: u64, done: impl Fn(&Lobby) -> bool) -> bool {
+    let url = net::parse_server(server).unwrap();
+    let dir = scratch("lobby");
+    let end = Instant::now() + Duration::from_secs(secs);
+    while Instant::now() < end {
+        lobby.sync(Some(&url), &Settings::default(), &dir, noop_wake);
+        lobby.pump();
+        if done(lobby) {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    false
+}
+
+#[test]
+fn home_sees_how_many_ride_where_without_joining_anything() {
+    let relay = start_relay();
+    let server = format!("ws://{}/v1", relay.addr);
+    let routes = route::builtin();
+    let mut a = App::new("Alex", 1000.0);
+    let mut b = App::new("Blake", 1020.0);
+    let mut c = App::new("Casey", 500.0);
+    c.route = routes.iter().find(|r| r.id == "lakeside").unwrap().clone();
+    assert!(run_until(&mut [&mut a, &mut b, &mut c], &server, 15, |x| x
+        [0]
+    .names()
+        == ["Blake"]));
+
+    let mut lobby = Lobby::default();
+    let got = look_until(&mut lobby, &server, 15, |l| {
+        l.counts().is_some_and(|c| discovery::total_riding(c) == 3)
+    });
+    assert!(got, "counts: {:?}", lobby.counts());
+    let counts = lobby.counts().unwrap().to_vec();
+    let loadable: Vec<Loadable> = routes
+        .iter()
+        .enumerate()
+        .map(|(index, r)| Loadable {
+            fingerprint: r.fingerprint(),
+            index,
+        })
+        .collect();
+    let valley = routes.iter().position(|r| r.id == "valley-loop").unwrap();
+    let lakeside = routes.iter().position(|r| r.id == "lakeside").unwrap();
+    assert_eq!(
+        discovery::busy_roads(&counts, &loadable),
+        vec![(valley, 2), (lakeside, 1)]
+    );
+    assert_eq!(
+        discovery::featured(Some(&counts), &loadable, 0),
+        Featured::Busy {
+            index: valley,
+            riders: 2
+        }
+    );
+    // Looking is not riding: the lobby is no one in a room, so the three
+    // riders are still three, and it has said so.
+    assert_eq!(lobby.status(), Status::Connected { others: 0 });
+    assert_eq!(lobby.operator(), "test relay");
+    // Leaving Home lets go.
+    lobby.sync(None, &Settings::default(), &scratch("lobby"), noop_wake);
+    assert!(!lobby.active());
+    assert!(lobby.counts().is_none());
+}
+
+#[test]
+fn home_with_no_one_looking_connects_to_nothing() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let dir = scratch("lobby-off");
+    let mut lobby = Lobby::default();
+    for _ in 0..200 {
+        lobby.sync(None, &Settings::default(), &dir, noop_wake);
+        lobby.pump();
+    }
+    assert_eq!(lobby.threads_started, 0);
+    assert!(!lobby.active());
+    assert_eq!(lobby.status(), Status::Off);
+    assert!(
+        matches!(listener.accept(), Err(e) if e.kind() == std::io::ErrorKind::WouldBlock),
+        "something connected"
+    );
+    assert!(!dir.join("install_id").exists());
+}
+
+#[test]
+fn a_server_that_cannot_be_reached_is_never_zero_riding() {
+    let port = {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        l.local_addr().unwrap().port()
+    };
+    let server = format!("ws://127.0.0.1:{port}/v1");
+    let mut lobby = Lobby::default();
+    assert!(look_until(&mut lobby, &server, 8, |l| l.status()
+        == Status::Unreachable));
+    assert!(lobby.counts().is_none());
+    assert_eq!(lobby.status().text(), "Can't reach the server");
 }

@@ -30,6 +30,7 @@ mod devices_screen;
 mod fork_hud;
 mod group_settings;
 mod history_screen;
+mod home_group;
 mod home_screen;
 mod hud;
 mod postcard;
@@ -262,8 +263,13 @@ pub struct App {
     /// `--riders`: simulated riders, and the store they ride through.
     crowd: Option<crate::group::sim::Crowd>,
     others: crate::group::riders::Riders,
-    /// Riding with others over a relay (off until turned on in Settings).
+    /// Riding with others over a relay: only a ride the rider joined.
     group: crate::group::Link,
+    /// Home's look at who is riding where (never joins a room).
+    lobby: crate::group::lobby::Lobby,
+    /// This ride was begun with Join on Home, so it connects.
+    join_group: bool,
+    home: home_group::HomeGroup,
     group_status: crate::group::Status,
     group_edit: group_settings::Edit,
     /// `--relay ws://host:port/v1`: ride with this server for this run, not
@@ -443,6 +449,9 @@ impl App {
             crowd: None,
             others: Default::default(),
             group: Default::default(),
+            lobby: Default::default(),
+            join_group: false,
+            home: Default::default(),
             group_status: crate::group::Status::Off,
             group_edit: Default::default(),
             relay_arg: None,
@@ -654,6 +663,7 @@ impl App {
             return;
         }
         let swap_way = self.routes[self.route_idx].is_reversed() || id.ends_with(route::REVERSED);
+        self.join_group = false;
         self.store.settings.route_id = id;
         if swap_way {
             // The routes are made again, this one the way chosen.
@@ -785,6 +795,7 @@ impl App {
 
     /// Swap in a new ride, keeping whoever you were riding with.
     fn replace_ride(&mut self, mut ride: Ride) {
+        self.join_group = false;
         ride.companion = self.ride.companion.as_ref().map(ride::Companion::restarted);
         ride.hr_control.target_bpm = self.ride.hr_control.target_bpm;
         self.ride = ride;
@@ -1038,6 +1049,7 @@ impl App {
         let mut dt = self.last_frame.elapsed().as_secs_f64().min(5.0);
         self.last_frame = Instant::now();
         self.pump_group();
+        self.pump_lobby();
         self.step_crowd(dt);
         let s = &self.store.settings;
         let live = Live {
@@ -1278,6 +1290,7 @@ impl eframe::App for App {
         }
         // After the ride is saved: tell the relay, so the slot goes now.
         self.group.close();
+        self.lobby.close();
         self.awake.stop();
     }
 }

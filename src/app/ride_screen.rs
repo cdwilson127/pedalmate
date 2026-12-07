@@ -243,10 +243,12 @@ impl App {
                     .clicked();
             });
         if random {
+            self.home.picked = true;
             self.new_random_route();
             ri = self.route_idx;
         }
         if ri != self.route_idx {
+            self.home.picked = true;
             // Another route is ridden the way it is made.
             self.choose_route(self.routes[ri].base_id().to_string());
         }
@@ -260,6 +262,7 @@ impl App {
             },
         );
         if turn.changed() {
+            self.home.picked = true;
             let base = current.base_id().to_string();
             self.choose_route(if reversed {
                 format!("{base}{}", route::REVERSED)

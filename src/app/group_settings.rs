@@ -1,9 +1,10 @@
 //! Riding with others: Settings › Connections › Group riding, and what the
 //! app does each frame to keep the connection what the settings say.
 //!
-//! Group riding is off until turned on, and there is no server built in:
-//! the address is empty until the rider types one. With it off, or empty,
-//! nothing connects (`group::Link` never starts its thread).
+//! A ride connects only when the rider pressed Join on Home, and there is no
+//! server built in: the address is empty until the rider types one. A solo
+//! ride, or no address, and nothing connects (`group::Link` never starts its
+//! thread).
 
 use super::settings_ui::{card, row};
 use super::*;
@@ -17,11 +18,11 @@ use std::sync::Arc;
 pub(super) struct Edit {
     name: String,
     server: String,
-    loaded: bool,
+    pub(super) loaded: bool,
 }
 
 /// Why a name was turned down, in words.
-fn name_problem(e: NameError) -> String {
+pub(super) fn name_problem(e: NameError) -> String {
     match e {
         NameError::Empty => "Type a name, or leave it empty to be \"Rider N\"".into(),
         NameError::TooLong => "24 characters at most".into(),
@@ -40,13 +41,13 @@ impl App {
         self.ride.mode == Mode::Route && self.ride.state != ride::State::Ready
     }
 
-    /// Once a frame: connect, stay connected or disconnect as the settings
-    /// and the ride ask, and take in what the relay has said. With group
-    /// riding off this does nothing at all.
+    /// Once a frame: connect, stay connected or disconnect as the ride asks
+    /// (joined on Home or not), and take in what the relay has said. On a
+    /// solo ride this does nothing at all.
     pub(super) fn pump_group(&mut self) {
         let s = &self.store.settings;
         let target = group::target(
-            s.group_enabled,
+            self.join_group,
             &s.group_server,
             self.relay_arg.as_deref(),
             self.riding_route(),
@@ -116,22 +117,16 @@ impl App {
                 loaded: true,
             };
         }
-        let mut on = self.store.settings.group_enabled;
-        let mut toggled = false;
         card(ui, "", |ui| {
-            ui.horizontal(|ui| {
-                toggled = ui
-                    .checkbox(
-                        &mut on,
-                        RichText::new("Ride with others on the same road").size(15.0),
-                    )
-                    .changed();
-                help_tip(
-                    ui,
-                    "See other riders on the road you are riding, with their names and \
-                     kit, and let them see you. Off, the app never connects to anyone.",
-                );
-            });
+            ui.label(
+                RichText::new("You ride with others only when you press Join on Home.").size(15.0),
+            );
+            ui.label(
+                RichText::new(
+                    "Until then, and on every solo ride, the app makes no connection to                      anyone. Home asks the server how many are riding while it is showing.",
+                )
+                .color(theme::TEXT_DIM),
+            );
             if self.relay_arg.is_some() {
                 ui.colored_label(
                     theme::WARN,
@@ -139,20 +134,6 @@ impl App {
                 );
             }
         });
-        if toggled {
-            self.store.settings.group_enabled = on;
-            self.mark_dirty();
-        }
-        if !on {
-            ui.label(
-                RichText::new(
-                    "Off. Nothing connects, and nothing about you leaves this computer \
-                     for this.",
-                )
-                .color(theme::TEXT_DIM),
-            );
-            return;
-        }
         let mut commit_name = false;
         let mut commit_server = false;
         card(ui, "Server", |ui| {

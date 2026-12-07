@@ -20,8 +20,8 @@
 
 use super::me::Me;
 use relay_wire::{
-    feature, flag, leave, reject, room, Client, Hello, Join, Kit, Place, RosterEntry, Server,
-    SnapshotEntry, State, VERSION,
+    feature, flag, leave, reject, room, Client, Hello, Join, Kit, Place, RoomCount, RosterEntry,
+    Server, SnapshotEntry, State, VERSION,
 };
 use std::io;
 use std::net::{IpAddr, TcpStream, ToSocketAddrs};
@@ -46,6 +46,8 @@ pub const DEAD_AFTER: Duration = Duration::from_secs(10);
 pub const SLEEP_GAP: Duration = Duration::from_secs(15);
 /// The relay takes one SetKit in ten seconds.
 const KIT_EVERY: Duration = Duration::from_secs(10);
+/// A relay sends counts for 5 minutes after ListRooms: ask again before then.
+const LIST_EVERY: Duration = Duration::from_secs(240);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 /// Events waiting for the app: if the app stops listening for this many,
@@ -283,6 +285,8 @@ pub enum Event {
     },
     /// The round trip to the relay, milliseconds.
     Rtt(f32),
+    /// Riders on each busy open road (browsing only).
+    Counts(Vec<RoomCount>),
 }
 
 /// Where you are and how hard you are riding: the latest, not a queue.
@@ -300,8 +304,9 @@ pub struct Sample {
 pub struct Params {
     pub url: ServerUrl,
     pub me: Me,
-    /// The road to ride on (an open-road room).
-    pub place: Place,
+    /// The road to ride on (an open-road room). `None`: only look, and ask
+    /// for the room counts (Home's "riding now"); no room is joined.
+    pub place: Option<Place>,
 }
 
 /// What the app can do to wake itself when something arrives.
@@ -647,6 +652,7 @@ fn session(ctx: &Ctx, tls: &mut Option<Arc<rustls::ClientConfig>>) -> Outcome {
         kit_sent: (p.me.kit, Instant::now()),
         asked_join: false,
         hello_at: Instant::now(),
+        next_list: None,
     };
     loop {
         ctx.note_cpu();
@@ -716,6 +722,8 @@ struct Conn {
     kit_sent: (Kit, Instant),
     asked_join: bool,
     hello_at: Instant,
+    /// When to ask for counts again (browsing only).
+    next_list: Option<Instant>,
 }
 
 /// A message from the server. `Some` ends the session.
@@ -733,12 +741,20 @@ fn on_server(ctx: &Ctx, me: &mut Conn, ws: &mut Socket, msg: Server) -> Option<O
             }
             if !me.asked_join {
                 me.asked_join = true;
-                let join = Client::Join(Join {
-                    room_kind: room::OPEN_ROAD,
-                    key: String::new(),
-                    place: ctx.params.place.clone(),
-                });
-                if let Err(e) = send(ws, &join) {
+                let first = match &ctx.params.place {
+                    Some(place) => Client::Join(Join {
+                        room_kind: room::OPEN_ROAD,
+                        key: String::new(),
+                        place: place.clone(),
+                    }),
+                    None => {
+                        // Looking only: connected now, counts on the way.
+                        me.joined = true;
+                        me.next_list = Some(Instant::now() + LIST_EVERY);
+                        Client::ListRooms
+                    }
+                };
+                if let Err(e) = send(ws, &first) {
                     return Some(lost(false, e));
                 }
             }
@@ -778,6 +794,7 @@ fn on_server(ctx: &Ctx, me: &mut Conn, ws: &mut Socket, msg: Server) -> Option<O
             in_room: riders_in_room,
             riders,
         },
+        Server::RoomCounts { open, .. } => Event::Counts(open),
         Server::Pong { echo } => {
             let now_ms = ctx.started.elapsed().as_millis() as u32;
             Event::Rtt(now_ms.wrapping_sub(echo) as f32)
@@ -804,6 +821,10 @@ fn send_due(ctx: &Ctx, me: &mut Conn, ws: &mut Socket, now: Instant) -> Result<(
         me.next_ping = now + PING_EVERY;
         let echo = ctx.started.elapsed().as_millis() as u32;
         send(ws, &Client::Ping { echo })?;
+    }
+    if me.next_list.is_some_and(|t| now >= t) {
+        me.next_list = Some(now + LIST_EVERY);
+        send(ws, &Client::ListRooms)?;
     }
     let sample = ctx.shared.sample.lock().ok().and_then(|s| *s);
     if let Some((s, taken)) = sample {
