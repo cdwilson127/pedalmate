@@ -562,7 +562,7 @@ def setup_render():
     except TypeError:
         pass
     sc.render.image_settings.file_format = 'PNG'
-    if not REAL:
+    if not REAL and WHAT == 'assets':  # the scene uses ink_shell
         sc.render.use_freestyle = True
         sc.render.line_thickness_mode = 'ABSOLUTE'
         sc.render.line_thickness = 1.4
@@ -577,9 +577,6 @@ def setup_render():
         ls.linestyle.alpha = 0.75
         if hasattr(vl.freestyle_settings, 'crease_angle'):
             vl.freestyle_settings.crease_angle = math.radians(120)
-        vl.freestyle_settings.use_culling = True
-        ls.select_by_collection = WHAT == 'scene'  # the asset sheet outlines everything
-        ls.collection = outlined()
 
 
 def sun_angles():
@@ -781,19 +778,34 @@ def place_instances(src, where):
         # cast them (a low sun over everything was too much for one frame)
         o.visible_shadow = math.hypot(loc.x - road_x(0.0), loc.y - 60.0) < 320
         bpy.context.scene.collection.objects.link(o)
-        if o.visible_shadow:
-            outlined().objects.link(o)
 
 
-def outlined():
-    """The things the stylised look outlines: trees and walls near the road.
-    Outlining the land, its grass and every far tree ran Freestyle out of
-    memory (40 GB) on SimRig."""
-    col = bpy.data.collections.get('outlined')
-    if col is None:
-        col = bpy.data.collections.new('outlined')
-        bpy.context.scene.collection.children.link(col)
-    return col
+def ink_shell(o, width):
+    """Outline the way a game does: a slightly bigger copy of the mesh, turned
+    inside out and drawn dark on its back faces only, so it shows just round
+    the edges. Baked into the mesh, so every copy placed shares it. (Blender's
+    own outline pass, Freestyle, ran out of memory on the whole scene.)"""
+    ink = bpy.data.materials.get('ink')
+    if ink is None:
+        ink = bpy.data.materials.new('ink')
+        ink.use_nodes = True
+        nt = ink.node_tree
+        nt.nodes.remove(nt.nodes['Principled BSDF'])
+        em = nt.nodes.new('ShaderNodeEmission')
+        em.inputs['Color'].default_value = (0.03, 0.04, 0.06, 1)
+        nt.links.new(em.outputs[0], nt.nodes['Material Output'].inputs['Surface'])
+        ink.use_backface_culling = True
+    n = len(o.data.materials)
+    for _ in range(n):
+        o.data.materials.append(ink)
+    m = o.modifiers.new('ink', 'SOLIDIFY')
+    m.thickness, m.offset = width, 1.0
+    m.use_flip_normals = True
+    m.material_offset = n
+    dg = bpy.context.evaluated_depsgraph_get()
+    me = bpy.data.meshes.new_from_object(o.evaluated_get(dg))
+    o.modifiers.remove(m)
+    o.data = me
 
 
 def build_scene():
@@ -808,6 +820,8 @@ def build_scene():
     trees = [tree(s, 0, pal['bark'], pal['leaves']) for s in (1, 2, 3)]
     for t in trees:
         t.hide_render = True
+        if not REAL:
+            ink_shell(t, 0.09)
     spots = {0: [], 1: [], 2: []}
     for _ in range(4500):
         x, y = rnd.uniform(-440, 440), rnd.uniform(-150, 1080)
@@ -822,6 +836,8 @@ def build_scene():
         place_instances(t, spots[k])
     w = wall(5, 4.0, 0, pal['rock'])
     w.hide_render = True
+    if not REAL:
+        ink_shell(w, 0.03)
     runs = []
     for side in (-1, 1):
         y = -40.0
