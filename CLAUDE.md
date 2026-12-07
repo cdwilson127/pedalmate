@@ -52,6 +52,12 @@ counting slows the frames, so take times from a run without it).
 or random; e.g. `--bench 60 --route alpe --km 5`), with `--demo` or
 `--bench`; a name matching none or several routes stops with the list.
 `--reverse` rides it the other way (`--km` then counts from its new start).
+For crowds, with `--demo` or `--bench`: `--riders N` (simulated riders, no
+network), `--layout bunch|spread`, `--kit same|mixed`, `--cap N` (most
+riders drawn, you included; the quality's own if left out: Low 6, Medium
+and High 20) and `--quality low|medium|high` (this run only, not saved).
+`--bench 60 --repeat 3` makes three runs in one go and ends with the mean
+of their averages and 99th percentiles and the worst frame of all.
 `PEDALMATE_DATA=<dir>` points the app at another data folder (a
 `state.json` there selects the route, e.g. `settings.route_id`).
 
@@ -158,5 +164,10 @@ the Release workflow run and look again a few minutes later.
   own, under a studio light (`GpuWorld::draw_preview`)
 - `src/brand.rs`: the app's name, ids, data-folder variable and update
   addresses; `src/migrate.rs`: the first-start offer to copy VeloForge's data
+- `src/group/`: riders around you, no network and no GL: `riders.rs` (the
+  store: updates in, a smooth position per rider out) and `sim.rs`
+  (simulated riders for `--riders`)
+- `src/gfx/tiers.rs`: which riders are drawn in full, with the coarse body
+  (no shadow of their own, one more `body::build` at 3 cm) or not at all
 - `src/store.rs`: saved settings and data
 - `packaging/`: installers and the release notes' Download section

@@ -443,8 +443,17 @@ pub struct Figure {
     pub kit: Option<[[u8; 3]; 4]>,
     /// The aero bike's frame colour (sRGB); the scene's if none.
     pub paint: Option<[u8; 3]>,
+    /// Which bike this rider rides; the scene's if none.
+    pub bike: Option<Bike>,
     /// Name tag shown above the rider (companions only).
     pub tag: Option<String>,
+}
+
+/// A rider's own kind of bike (`Figure::bike`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Bike {
+    Aero,
+    Classic,
 }
 
 /// What to draw: the route and the riders on it. The camera follows the
@@ -460,11 +469,16 @@ pub struct Scene<'a> {
     pub bike: Option<[u8; 3]>,
     /// The bottle's colour (sRGB).
     pub bottle: [u8; 3],
+    /// Most riders drawn in the detailed 3D view, you included; the
+    /// quality's own if none (`--cap`).
+    pub cap: Option<usize>,
 }
 
-/// `Figure::key` of you and of your companion (the pacer or ghost).
+/// `Figure::key` of you and of your companion (the pacer or ghost), and
+/// where the keys of riders from the group begin (their id added).
 pub const YOU: u32 = 0;
 pub const COMPANION: u32 = 1;
+pub const REMOTE: u32 = 100;
 
 /// Your lane, and the one a companion rides in (to your left).
 pub const LANE: f64 = 1.4;
