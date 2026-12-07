@@ -34,6 +34,10 @@ const FOLDED_FREE: usize = 4;
 const FOLDED_WORKOUT: usize = 2;
 /// The list's header: "RIDERS · 14" and the fold control.
 const HEAD_H: f32 = 30.0;
+/// The least room a row's name keeps when its club chip is drawn.
+const NAME_MIN_W: f32 = 20.0;
+/// A club chip's room besides its text: the dot and the padding.
+const CHIP_PAD: f32 = 9.0;
 /// Room kept for the fold control ("Fewer ▴") at the header's right.
 const FOLD_W: f32 = 56.0;
 
@@ -85,6 +89,9 @@ struct Row {
     gap: Option<f64>,
     power: Option<f32>,
     colour: Color32,
+    /// Their club, if it is one this app knows: its short name and jersey
+    /// colour, for a small chip.
+    club: Option<(&'static str, Color32)>,
     /// What they just said (their reaction's label), for a few seconds.
     reaction: Option<&'static str>,
 }
@@ -93,6 +100,14 @@ impl Row {
     fn you(&self) -> bool {
         self.gap.is_none()
     }
+}
+
+/// The chip for a rider's club id: its short name and jersey colour. None
+/// for no club and for one this app does not know.
+fn club_chip(id: u16) -> Option<(&'static str, Color32)> {
+    let c = relay_wire::club_of(id)?;
+    let [r, g, b] = c.jersey;
+    Some((c.short, Color32::from_rgb(r, g, b)))
 }
 
 /// Everyone, you included, front of the bunch first (the front is the way
@@ -117,6 +132,7 @@ fn rows_of(me: f64, back: bool, you: Row, others: Vec<Listed>) -> Vec<Row> {
                     oncoming: o.back != back,
                     gap: Some(way * (o.d - me)),
                     power: Some(o.power),
+                    club: club_chip(o.club),
                     reaction: o.reaction,
                 },
             )
@@ -236,7 +252,8 @@ impl App {
         if others.is_empty() && self.group_status_text().is_none() {
             return Vec::new();
         }
-        let [r, g, b] = self.store.settings.jersey;
+        let worn = crate::group::me::kit_from(&self.store.settings);
+        let [r, g, b] = worn.jersey;
         let you = Row {
             id: None,
             hidden: false,
@@ -246,6 +263,7 @@ impl App {
             gap: None,
             power: self.metrics.power3s(),
             colour: Color32::from_rgb(r, g, b),
+            club: club_chip(worn.club),
             reaction: None,
         };
         rows_of(self.ride.route_pos(), self.ride.going_back, you, others)
@@ -1170,18 +1188,48 @@ impl App {
             );
             right = w.left() - 10.0;
         }
-        fit_text(
+        // A small chip after the name: the club's jersey colour as a dot,
+        // then its short name. The name gives up room for it, and the chip
+        // is left off if the name would be left with too little.
+        let font = if row.you() {
+            theme::bold(scale::BODY)
+        } else {
+            theme::medium(scale::BODY)
+        };
+        let room = right - (x0 + 16.0);
+        let chip_font = theme::semibold(scale::LABEL - 2.0);
+        let chip = row.club.and_then(|(short, jersey)| {
+            let w = painter
+                .layout_no_wrap(short.to_string(), chip_font.clone(), Color32::WHITE)
+                .size()
+                .x
+                + CHIP_PAD;
+            (room - w - 5.0 >= NAME_MIN_W).then_some((short, jersey, w))
+        });
+        let name = fit_text(
             painter,
             Pos2::new(x0 + 16.0, cy),
             &row.name,
-            if row.you() {
-                theme::bold(scale::BODY)
-            } else {
-                theme::medium(scale::BODY)
-            },
+            font,
             dim(if row.you() { theme::YOU } else { theme::TEXT }),
-            right - (x0 + 16.0),
+            room - chip.map_or(0.0, |c| c.2 + 5.0),
         );
+        if let Some((short, jersey, _)) = chip {
+            let dot = Pos2::new(name.right() + 8.0, cy);
+            painter.circle_filled(dot, 3.0, dim(jersey));
+            painter.circle_stroke(
+                dot,
+                3.0,
+                Stroke::new(1.0, dim(Color32::from_white_alpha(90))),
+            );
+            painter.text(
+                Pos2::new(dot.x + 5.0, cy),
+                Align2::LEFT_CENTER,
+                short,
+                chip_font,
+                dim(theme::HUD_DIM),
+            );
+        }
         if buttons && row.id.is_some() {
             let r = Rect::from_center_size(
                 Pos2::new(full_x1 - HIDE_W / 2.0, cy),
@@ -1209,6 +1257,7 @@ mod tests {
             d,
             power: 200.0,
             jersey: None,
+            club: 0,
             hidden: false,
             virt: false,
             back: false,
@@ -1226,6 +1275,7 @@ mod tests {
             gap: None,
             power: Some(180.0),
             colour: theme::YOU,
+            club: None,
             reaction: None,
         }
     }
@@ -1280,6 +1330,37 @@ mod tests {
         assert!(gaps.windows(2).all(|w| w[0] >= w[1]));
         assert_eq!(folded(&rows, 2).len(), 3);
         assert_eq!(folded(&rows_of(0.0, false, you(), vec![]), 4).len(), 1);
+    }
+
+    #[test]
+    fn a_known_club_gets_a_chip_and_no_club_or_an_unknown_one_does_not() {
+        let with = |club| {
+            let mut l = listed(7, 90.0);
+            l.club = club;
+            rows_of(100.0, false, you(), vec![l])
+                .into_iter()
+                .find(|r| !r.you())
+                .unwrap()
+        };
+        let chip = with(1).club.expect("Harbour Road Club has a chip");
+        let club = relay_wire::club_of(1).unwrap();
+        assert_eq!(chip.0, club.short);
+        assert_eq!(
+            chip.1,
+            Color32::from_rgb(club.jersey[0], club.jersey[1], club.jersey[2])
+        );
+        assert!(with(0).club.is_none());
+        assert!(with(999).club.is_none());
+    }
+
+    #[test]
+    fn a_chip_is_never_longer_than_its_short_name_however_long_the_club() {
+        for c in &relay_wire::CLUBS {
+            let (text, _) = club_chip(c.id).unwrap();
+            assert_eq!(text, c.short);
+            assert!(text.chars().count() <= relay_wire::SHORT_MAX, "{}", c.name);
+            assert!(text.len() < c.name.len());
+        }
     }
 
     #[test]

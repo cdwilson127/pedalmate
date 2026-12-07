@@ -42,6 +42,16 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); ou
 button.on { background: var(--accent-soft); border-color: var(--accent); color: #fff; }
 .tabs button { border: 0; background: transparent; }
 .tabs button.on { background: var(--panel); }
+.clubgrid { position: absolute; inset: 0; overflow-y: auto; background: var(--bg); padding: 56px 16px 16px; display: grid; grid-template-columns: repeat(auto-fill, minmax(468px, 1fr)); gap: 12px; align-content: start; }
+.club { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px; }
+.club h3 { margin: 0 0 2px; font: 600 15px var(--display); }
+.club .short { font: 12px var(--mono); color: var(--dim); margin-left: 6px; }
+.club .views { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
+.club canvas { width: 100%; aspect-ratio: 11 / 14; border-radius: 8px; display: block; }
+.club .views figure { margin: 0; }
+.club figcaption { font-size: 11px; color: var(--dim); margin-top: 3px; text-align: center; }
+.club .chips { display: flex; gap: 4px; margin-top: 6px; }
+.club .chips i { width: 18px; height: 18px; border-radius: 4px; border: 1px solid #ffffff44; display: block; }
 .presets { display: flex; flex-wrap: wrap; gap: 6px; }
 .row { display: grid; grid-template-columns: 74px minmax(0, 1fr) 54px; align-items: center; gap: 8px; font-size: 13px; }
 .row output { font: 12px var(--mono); color: var(--dim); text-align: right; font-variant-numeric: tabular-nums; }
@@ -62,6 +72,7 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
   <div class="view">
     <canvas id="gl"></canvas>
     <canvas id="mgl" hidden></canvas>
+    <div id="clubgrid" class="clubgrid" hidden></div>
     <div class="badge">VeloForge model lab <small id="build">__BUILD__</small></div>
     <div id="status">Building the rider…</div>
     <div class="cams" id="cams">
@@ -78,6 +89,15 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
       <button id="tab-scenery" role="tab">Scenery</button>
       <button id="tab-ride" role="tab">Ride</button>
       <button id="tab-mountains" role="tab">Mountains</button>
+      <button id="tab-clubs" role="tab">Club kits</button>
+    </div>
+
+    <div id="clubs" hidden>
+      <section>
+        <h2>Club kits</h2>
+        <p class="note">A small list of made-up clubs, from the app's own list (<code>relay-wire/src/clubs.rs</code>): each kit on the app's aero bike, seen from behind (how you meet them on the road) and from the side. Pick one in Settings, Profile and you ride in it; riders who join in a club kit are drawn in it too. The bike's bottle is not shown here.</p>
+        <p class="note" id="clubs-note"></p>
+      </section>
     </div>
 
     <div id="mountains" hidden>
@@ -229,7 +249,7 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
       </section>
     </div>
 
-    <section>
+    <section id="wind-section">
       <h2>Wind (trees and grass)</h2>
       <div class="tabs" role="tablist" style="margin-bottom:6px">
         <button id="wind-old" role="tab">Before</button>
@@ -291,9 +311,11 @@ const pulled = (color, roughness, k) => new THREE.MeshStandardMaterial({
 });
 const road = new THREE.Mesh(new THREE.PlaneGeometry(2400, 6.4), pulled(0x3a3c41, 0.95, 2));
 road.rotation.x = -Math.PI / 2; road.position.x = 850; road.receiveShadow = true; scene.add(road);
+const roadDashes = [];
 for (let x = -150; x < 2000; x += 6) {
   const d = new THREE.Mesh(new THREE.PlaneGeometry(3, 0.12), pulled(0xe8e8e8, 0.8, 4));
   d.rotation.x = -Math.PI / 2; d.position.set(x, 0.002, -1.4); d.receiveShadow = true; scene.add(d);
+  roadDashes.push(d);
 }
 
 // The app draws both sides of every triangle, so its models do not keep
@@ -757,7 +779,12 @@ for (const b of document.querySelectorAll(".models button")) {
 }
 $("scale-rider").addEventListener("change", (e) => { rig.visible = e.target.checked; });
 function setMode(m) {
+  if (mode === "clubs" && m !== "clubs") clubsLeave();
   mode = m;
+  $("tab-clubs").classList.toggle("on", m === "clubs");
+  $("clubs").hidden = m !== "clubs";
+  $("wind-section").hidden = m === "clubs";
+  $("clubgrid").hidden = m !== "clubs";
   $("tab-rider").classList.toggle("on", m === "rider");
   $("tab-scenery").classList.toggle("on", m === "scenery");
   $("tab-ride").classList.toggle("on", m === "ride");
@@ -769,6 +796,12 @@ function setMode(m) {
   if (m === "mountains") {
     for (const id of ["ride", "rider", "scenery"]) $(id).hidden = true;
     mtnOpen();
+    return;
+  }
+  if (m === "clubs") {
+    for (const id of ["ride", "rider", "scenery", "mountains"]) $(id).hidden = true;
+    $("mgl").hidden = true; $("cams").hidden = true; $("gl").style.visibility = "hidden";
+    clubsOpen();
     return;
   }
   $("ride").hidden = m !== "ride";
@@ -797,6 +830,75 @@ $("tab-rider").addEventListener("click", () => setMode("rider"));
 $("tab-ride").addEventListener("click", () => setMode("ride"));
 $("tab-scenery").addEventListener("click", () => setMode("scenery"));
 $("tab-mountains").addEventListener("click", () => setMode("mountains"));
+$("tab-clubs").addEventListener("click", () => setMode("clubs"));
+
+// ---- club kits: each club on a rider from behind and from the side ------
+let clubList = null, clubSaved = null;
+const clubFloor = new THREE.Mesh(new THREE.CircleGeometry(2.6, 48), new THREE.MeshStandardMaterial({ color: 0x4a505c, roughness: 1 }));
+clubFloor.rotation.x = -Math.PI / 2; clubFloor.position.set(0.1, 0, 0); clubFloor.receiveShadow = true; clubFloor.visible = false; scene.add(clubFloor);
+const srgbByte = (c) => c.map((v) => srgbToLinear(v / 255));
+const hex = (c) => "#" + c.map((v) => v.toString(16).padStart(2, "0")).join("");
+function clubsOpen() {
+  if (!clubList) {
+    const n = wasm.clubs_json ? wasm.clubs_json() : 0;
+    clubList = n ? JSON.parse(new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.clubs_json_ptr(), n))) : [];
+    const grid = $("clubgrid");
+    if (!clubList.length) { grid.textContent = "This build of the app has no club kits yet."; }
+    for (const c of clubList) {
+      const card = document.createElement("div"); card.className = "club";
+      const chips = ["jersey", "helmet", "gloves", "socks", "shoes", "bottle", "frame"].map((k) => `<i title="${k}" style="background:${hex(c[k])}"></i>`).join("");
+      card.innerHTML = `<h3>${c.name}<span class="short">${c.short} &middot; id ${c.id}</span></h3>
+        <div class="views"><figure><canvas width="440" height="560"></canvas><figcaption>From behind</figcaption></figure>
+        <figure><canvas width="440" height="560"></canvas><figcaption>From the side</figcaption></figure></div>
+        <div class="chips">${chips}</div>`;
+      c.cv = [...card.querySelectorAll("canvas")].map((e) => e.getContext("2d"));
+      grid.appendChild(card);
+    }
+    $("clubs-note").textContent = `${clubList.length} clubs. Ids never change.`;
+  }
+  clubSaved = {
+    bg: scene.background.clone(), fog: scene.fog, ratio: renderer.getPixelRatio(), cad: P.cad, crank: P.crank,
+    jersey: jersey.slice(), paint: paint.slice(), bikeKind, tuck: P.tuck, stand: P.stand, effort: P.effort, lean: P.lean, grade: P.grade,
+  };
+  scene.background = new THREE.Color(0x2b303b); scene.fog = null;
+  grass.visible = road.visible = false; for (const d of roadDashes) d.visible = false;
+  if (meadow) meadow.visible = false;
+  clubFloor.visible = true;
+  rig.position.set(0, 0, 0); controls.enabled = false;
+  sun.position.set(-5, 10, 4); sun.target.position.set(0, 0, 0); sun.target.updateMatrixWorld();
+  camera.fov = 30; camera.updateProjectionMatrix();
+  clubsRender();
+}
+function clubsRender() {
+  renderer.setPixelRatio(1); renderer.setSize(440, 560, false);
+  camera.aspect = 440 / 560; camera.updateProjectionMatrix();
+  Object.assign(P, { cad: 0, crank: 90, tuck: 0, stand: 0, effort: 1, lean: 0, grade: 0 });
+  bikeKind = 1;
+  const views = [[[-3.9, 1.35, 0.0], [0.0, 0.92, 0]], [[0.15, 1.05, 4.3], [0.15, 0.88, 0]]];
+  for (const c of clubList) {
+    jersey = srgbByte(c.jersey); paint = srgbByte(c.frame);
+    [c.helmet, c.gloves, c.socks, c.shoes].forEach((col, i) => wasm.set_kit(i + 1, ...srgbByte(col)));
+    updateMeshes();
+    views.forEach(([p, t], i) => {
+      camera.position.set(...p); camera.lookAt(...t);
+      renderer.render(scene, camera);
+      c.cv[i].drawImage(renderer.domElement, 0, 0, 440, 560);
+    });
+  }
+  // Back to the lab's own kit colours.
+  [[0.86, 0.86, 0.88], [0.022, 0.022, 0.026], [0.82, 0.82, 0.82], [0.86, 0.86, 0.87]].forEach((col, i) => wasm.set_kit(i + 1, ...col));
+}
+function clubsLeave() {
+  if (!clubSaved) return;
+  const s = clubSaved; clubSaved = null;
+  scene.background = s.bg; scene.fog = s.fog; renderer.setPixelRatio(s.ratio);
+  Object.assign(P, { cad: s.cad, crank: s.crank, tuck: s.tuck, stand: s.stand, effort: s.effort, lean: s.lean, grade: s.grade });
+  jersey = s.jersey; paint = s.paint; bikeKind = s.bikeKind;
+  grass.visible = road.visible = true; for (const d of roadDashes) d.visible = true;
+  clubFloor.visible = false; controls.enabled = true;
+  $("gl").style.visibility = "";
+  camera.fov = 40; camera.updateProjectionMatrix();
+}
 
 // ---- loop -------------------------------------------------------------
 function resize() {
@@ -815,6 +917,7 @@ function loop() {
   const dt = Math.min(0.05, (now - last) / 1000); last = now;
   time += dt;
   windU.uT.value = time;
+  if (mode === "clubs") return;
   if (mode === "ride") rideTick(dt);
   if (P.cad > 0) { P.crank = (P.crank + P.cad / 60 * 360 * dt) % 360; $("crank").value = P.crank; $("crank-o").textContent = fmt.crank(P.crank); }
   resize();

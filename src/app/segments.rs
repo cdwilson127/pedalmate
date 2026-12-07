@@ -242,7 +242,7 @@ impl App {
 
     /// The pacer's jersey: a colour that stands out from yours.
     pub(super) fn pacer_jersey(&self) -> Color32 {
-        let [r, g, b] = self.store.settings.jersey;
+        let [r, g, b] = crate::group::me::kit_from(&self.store.settings).jersey;
         if b as u16 > (r as u16 + g as u16) / 2 + 20 {
             Color32::from_rgb(242, 196, 40)
         } else {

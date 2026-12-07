@@ -244,6 +244,95 @@ fn riders_who_leave_are_gone_and_kit_changes_show() {
     assert!(r.listing().iter().any(|x| x.name == "Lee"));
 }
 
+/// A rider whose kit names `club`, with colours (1, 2, 3...) that are not the
+/// club's.
+fn clubbed(slot: u16, club: u16) -> RosterEntry {
+    let mut e = roster(slot, "Cy", [10, 20, 30], 1);
+    if let Some(k) = e.kit.as_mut() {
+        k.club = club;
+    }
+    e
+}
+
+#[test]
+fn a_club_this_app_knows_is_drawn_in_the_clubs_colours_and_unknown_ones_as_sent() {
+    let (mut l, mut r) = linked();
+    let known = relay_wire::CLUBS[2];
+    l.apply(
+        joined(
+            4,
+            vec![
+                clubbed(1, known.id),
+                clubbed(2, 4000),
+                roster(3, "Plain", [7, 8, 9], 0),
+            ],
+        ),
+        &mut r,
+        frame(),
+    );
+    l.apply(
+        Event::Snapshot {
+            in_room: 4,
+            riders: vec![entry(1, 100_100), entry(2, 100_200), entry(3, 100_300)],
+        },
+        &mut r,
+        frame(),
+    );
+    let list = r.listing();
+    let by = |slot: u32| list.iter().find(|x| x.id == slot).unwrap();
+    // Known: the list's colours win over the ones sent; the chip's club too.
+    assert_eq!(by(1).jersey, Some(known.jersey));
+    assert_eq!(by(1).club, known.id);
+    // Unknown: the colours sent, and no panic; the id is kept as sent but
+    // the list has no chip for it.
+    assert_eq!(by(2).jersey, Some([10, 20, 30]));
+    assert!(relay_wire::club_of(by(2).club).is_none());
+    // No club.
+    assert_eq!(by(3).jersey, Some([7, 8, 9]));
+    assert_eq!(by(3).club, 0);
+}
+
+#[test]
+fn changing_club_mid_ride_changes_the_look() {
+    let (mut l, mut r) = linked();
+    l.apply(
+        joined(2, vec![roster(1, "Sam", [200, 0, 0], 1)]),
+        &mut r,
+        frame(),
+    );
+    l.apply(
+        Event::Snapshot {
+            in_room: 2,
+            riders: vec![entry(1, 100_100)],
+        },
+        &mut r,
+        frame(),
+    );
+    assert_eq!(r.listing()[0].jersey, Some([200, 0, 0]));
+    let club = relay_wire::CLUBS[7];
+    l.apply(
+        Event::KitChanged {
+            slot: 1,
+            kit: clubbed(1, club.id).kit,
+        },
+        &mut r,
+        frame(),
+    );
+    let row = &r.listing()[0];
+    assert_eq!((row.jersey, row.club), (Some(club.jersey), club.id));
+    // And back to their own colours.
+    l.apply(
+        Event::KitChanged {
+            slot: 1,
+            kit: roster(1, "", [200, 0, 0], 1).kit,
+        },
+        &mut r,
+        frame(),
+    );
+    let row = &r.listing()[0];
+    assert_eq!((row.jersey, row.club), (Some([200, 0, 0]), 0));
+}
+
 #[test]
 fn a_rider_not_yet_in_the_roster_is_rider_n() {
     let (mut l, mut r) = linked();

@@ -58,7 +58,8 @@ or random; e.g. `--bench 60 --route alpe --km 5`), with `--demo` or
 `--reverse` rides it the other way (`--km` then counts from its new start);
 with others, both ways of a road are one room (see `group/two_way.rs`).
 For crowds, with `--demo` or `--bench`: `--riders N` (simulated riders, no
-network), `--layout bunch|spread`, `--kit same|mixed`, `--cap N` (most
+network), `--layout bunch|spread`, `--kit same|mixed` (mixed also hands about
+a third of the riders a club kit), `--cap N` (most
 riders drawn, you included; the quality's own if left out: Low 6, Medium
 and High 20) and `--quality low|medium|high` (this run only, not saved).
 `--bots 3` rides with the three virtual riders (what the card offers on an
@@ -214,6 +215,9 @@ the Release workflow run and look again a few minutes later.
 - `src/gfx/tiers.rs`: which riders are drawn in full, with the coarse body
   (no shadow of their own, one more `body::build` at 3 cm) or not at all
 - `relay-wire/`: protocol v1 (messages, name checks, private codes), no
-  dependencies; `src/route.rs` has the route fingerprint
+  dependencies; `src/route.rs` has the route fingerprint. `clubs.rs` is the
+  club kits (ids never change, made-up names only): `Settings::club` picks
+  one, `group/me.rs::kit_from` is what you wear and send, `group::dress_of`
+  draws a rider whose club the list knows in its colours
 - `src/store.rs`: saved settings and data
 - `packaging/`: installers and the release notes' Download section

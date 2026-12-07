@@ -35,6 +35,25 @@ mod mesh;
 #[path = "../../../src/gfx/mountains.rs"]
 mod mountains;
 
+// The club kits (build.sh sets lab_clubs when the relay's protocol crate has
+// them). Its `Kit` is this stand-in, as the file only needs the fields.
+#[cfg(lab_clubs)]
+#[path = "../../../relay-wire/src/clubs.rs"]
+mod clubs;
+#[cfg(lab_clubs)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Kit {
+    pub jersey: [u8; 3],
+    pub helmet: [u8; 3],
+    pub gloves: [u8; 3],
+    pub socks: [u8; 3],
+    pub shoes: [u8; 3],
+    pub bottle: [u8; 3],
+    pub frame: [u8; 3],
+    pub bike: u8,
+    pub club: u16,
+}
+
 use math::*;
 use std::cell::RefCell;
 
@@ -99,6 +118,62 @@ thread_local! {
     /// Which bike `pose` builds (0 the classic, 1 the aero bike, 2 the
     /// aero bike as seen far off), and the aero bike's paint.
     static BIKE: std::cell::Cell<(u32, V3)> = const { std::cell::Cell::new((0, [0.85, 0.86, 0.88])) };
+}
+
+thread_local! {
+    /// The helmet, gloves, socks and shoes `pose` dresses the rider in
+    /// (linear), as the app's own kit if they are not set.
+    static KIT: std::cell::Cell<[V3; 4]> = const { std::cell::Cell::new([
+        [0.86, 0.86, 0.88],
+        [0.022, 0.022, 0.026],
+        [0.82, 0.82, 0.82],
+        [0.86, 0.86, 0.87],
+    ]) };
+    /// The club list as JSON, for the page.
+    static CLUBS_JSON: RefCell<String> = const { RefCell::new(String::new()) };
+}
+
+/// Colour slot 1 helmet, 2 gloves, 3 socks, 4 shoes (linear) for the
+/// rider `pose` builds. Releases before kit colours ignore it.
+#[no_mangle]
+pub extern "C" fn set_kit(slot: u32, r: f32, g: f32, b: f32) {
+    if (1..=4).contains(&slot) {
+        KIT.with(|k| {
+            let mut v = k.get();
+            v[slot as usize - 1] = [r, g, b];
+            k.set(v);
+        });
+    }
+}
+
+/// Build the club kits as JSON (sRGB bytes) for the page: returns the byte
+/// count, 0 if this build has no club kits; the text is at `clubs_json_ptr`.
+#[no_mangle]
+pub extern "C" fn clubs_json() -> u32 {
+    #[cfg(lab_clubs)]
+    {
+        let rgb = |c: [u8; 3]| format!("[{},{},{}]", c[0], c[1], c[2]);
+        let items: Vec<String> = clubs::CLUBS
+            .iter()
+            .map(|c| {
+                format!(
+                    "{{\"id\":{},\"name\":\"{}\",\"short\":\"{}\",\"jersey\":{},\"helmet\":{},\"gloves\":{},\"socks\":{},\"shoes\":{},\"bottle\":{},\"frame\":{}}}",
+                    c.id, c.name, c.short, rgb(c.jersey), rgb(c.helmet), rgb(c.gloves),
+                    rgb(c.socks), rgb(c.shoes), rgb(c.bottle), rgb(c.frame)
+                )
+            })
+            .collect();
+        let json = format!("[{}]", items.join(","));
+        CLUBS_JSON.with(|j| *j.borrow_mut() = json.clone());
+        return json.len() as u32;
+    }
+    #[allow(unreachable_code)]
+    0
+}
+
+#[no_mangle]
+pub extern "C" fn clubs_json_ptr() -> *const u8 {
+    CLUBS_JSON.with(|j| j.borrow().as_ptr())
 }
 
 /// Choose the bike `pose` builds: 0 the classic bike, 1 the aero bike, 2
@@ -195,6 +270,7 @@ pub extern "C" fn pose(
             let c = {
                 let mut kit = body::DEFAULT_KIT;
                 kit[0] = [r, g, b];
+                kit[1..].copy_from_slice(&KIT.with(|k| k.get()));
                 body::kit_colour([s[6], s[7], s[8]], &kit)
             };
             // Releases before kit colours: negative colours are shares of

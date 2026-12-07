@@ -86,6 +86,9 @@ pub struct Dress {
     pub kit: Option<[[u8; 3]; 4]>,
     pub paint: Option<[u8; 3]>,
     pub bike: Option<Bike>,
+    /// The club on their kit, as sent (0 none; may be one this app does not
+    /// know: the colours are then as sent).
+    pub club: u16,
 }
 
 /// One rider as the riders list shows them.
@@ -98,6 +101,8 @@ pub struct Listed {
     pub back: bool,
     pub power: f32,
     pub jersey: Option<[u8; 3]>,
+    /// The club on their kit, as sent (0 none).
+    pub club: u16,
     /// Hidden from the road by the rider (this ride only).
     pub hidden: bool,
     /// A virtual rider, made on this PC.
@@ -344,6 +349,7 @@ impl Riders {
                 back: r.last.back,
                 power: r.last.power,
                 jersey: r.dress.jersey,
+                club: r.dress.club,
                 hidden: self.hidden.contains(&id),
                 virt: r.virt,
                 reaction: self.listed_reaction(id, r),

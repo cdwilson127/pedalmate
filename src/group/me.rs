@@ -7,7 +7,7 @@
 //! see a slot, a name and a kit.
 
 use crate::store::Settings;
-use relay_wire::{check_name, fallback_name, Kit};
+use relay_wire::{check_name, club_of, fallback_name, Kit};
 use std::path::{Path, PathBuf};
 
 /// What the app tells a relay about the rider.
@@ -83,8 +83,12 @@ pub fn name_for(typed: &str, install_id: u64) -> String {
     }
 }
 
+/// The kit the rider wears: their club's colours when they chose a club the
+/// list knows (with its id, so apps that know no clubs still see the right
+/// colours), else their own colours and club 0. The ride, the preview and
+/// the wire all take it from here.
 pub fn kit_from(s: &Settings) -> Kit {
-    Kit {
+    let own = Kit {
         jersey: s.jersey,
         helmet: s.helmet_colour,
         gloves: s.glove_colour,
@@ -94,7 +98,8 @@ pub fn kit_from(s: &Settings) -> Kit {
         frame: s.bike_colour,
         bike: s.aero_bike as u8,
         club: 0,
-    }
+    };
+    club_of(s.club).map_or(own, |c| c.kit(own.bike))
 }
 
 #[cfg(test)]
@@ -167,6 +172,41 @@ mod tests {
         assert_eq!(me.kit.club, 0);
         assert_eq!(me.install_id, install_id(&dir));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_club_kit_replaces_the_colours_and_names_its_club() {
+        let own = Settings {
+            jersey: [1, 2, 3],
+            aero_bike: false,
+            club: 0,
+            ..Settings::default()
+        };
+        let k = kit_from(&own);
+        assert_eq!((k.jersey, k.club), ([1, 2, 3], 0));
+
+        let club = relay_wire::CLUBS[3];
+        let s = Settings {
+            club: club.id,
+            ..own.clone()
+        };
+        let k = kit_from(&s);
+        assert_eq!(k, club.kit(0), "the club's colours, the rider's bike");
+        assert_eq!(k.club, club.id);
+        // The rider's own colours are still there underneath.
+        assert_eq!(s.jersey, [1, 2, 3]);
+        assert_eq!(kit_from(&Settings { club: 0, ..s }).jersey, [1, 2, 3]);
+    }
+
+    #[test]
+    fn a_club_this_app_does_not_know_is_not_worn() {
+        let s = Settings {
+            club: 4000,
+            jersey: [9, 9, 9],
+            ..Settings::default()
+        };
+        let k = kit_from(&s);
+        assert_eq!((k.jersey, k.club), ([9, 9, 9], 0));
     }
 
     #[test]

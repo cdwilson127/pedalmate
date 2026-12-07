@@ -32,6 +32,9 @@ pub struct Settings {
     pub shoe_colour: [u8; 3],
     /// The water bottle on the bike (its cap is the jersey's colour).
     pub bottle_colour: [u8; 3],
+    /// A club kit (`relay_wire::CLUBS`) worn instead of the colours above,
+    /// which stay as they are underneath. 0: none.
+    pub club: u16,
     pub cda: f32,
     pub crr: f32,
     pub route_id: String,
@@ -165,6 +168,7 @@ impl Default for Settings {
             sock_colour: [233, 233, 233],
             shoe_colour: [238, 238, 239],
             bottle_colour: [238, 238, 235],
+            club: 0,
             cda: 0.32,
             crr: 0.004,
             route_id: "valley-loop".into(),
@@ -434,6 +438,28 @@ mod tests {
         assert_eq!(back.random_routes[0].scenery, Scenery::Hills);
         assert_eq!(back.settings.random_route.scenery, Scenery::Hills);
         assert_eq!(back.gpx_routes[0].scenery, Some(Scenery::Hills));
+    }
+
+    /// The club kit is saved with the settings; a state.json from before
+    /// club kits has no `club` and reads as none, the rider's own colours
+    /// untouched.
+    #[test]
+    fn the_club_is_saved_and_an_old_file_reads_as_none() {
+        let mut store = Store::default();
+        store.settings.club = 7;
+        store.settings.jersey = [1, 2, 3];
+        let text = serde_json::to_string(&store).unwrap();
+        let back: Store = serde_json::from_str(&text).unwrap();
+        assert_eq!(back.settings.club, 7);
+        assert_eq!(back.settings.jersey, [1, 2, 3]);
+
+        let mut v = serde_json::to_value(&store).unwrap();
+        v["settings"].as_object_mut().unwrap().remove("club");
+        assert!(v["settings"].get("club").is_none());
+        let old: Store = serde_json::from_value(v).expect("an old file reads");
+        assert_eq!(old.settings.club, 0);
+        assert_eq!(old.settings.jersey, [1, 2, 3]);
+        assert_eq!(Settings::default().club, 0);
     }
 
     /// Anything else that cannot be read loses only itself: one setting,
