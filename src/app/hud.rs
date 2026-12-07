@@ -1,32 +1,41 @@
 //! The heads-up display over the 3D ride view: glass panels with your
 //! effort on the left, the ride on the right, the interval in the middle
 //! and the route along the bottom.
+//!
+//! This is VeloForge's HUD. PedalMate paints its own (`fork_hud.rs`), and
+//! this one is kept, reachable with `PEDALMATE_OLD_HUD=1`, because its
+//! banner, map and profile pieces are shared and removing the rest would
+//! make the change large.
 
 use super::*;
 use crate::gfx::Glass;
 use crate::theme;
 
-const MARGIN: f32 = 14.0;
+pub(super) const MARGIN: f32 = 14.0;
 const PANEL_W: f32 = 226.0;
 const PAD: f32 = 14.0;
-const RADIUS: f32 = 14.0;
+pub(super) const RADIUS: f32 = 14.0;
 /// Height of the strip with the map and the profile.
-const STRIP_H: f32 = 98.0;
+pub(super) const STRIP_H: f32 = 98.0;
 
 /// One line of the banner in the middle: text, size, colour, emphasised.
-type Line = (String, f32, Color32, bool);
+pub(super) type Line = (String, f32, Color32, bool);
 
 /// Where each panel goes, worked out before anything is painted so the 3D
 /// view can frost the glass behind them.
 pub(super) struct HudPlan {
     /// The ride's controls, at the top in the middle.
     pub(super) controls: Rect,
-    left: Rect,
-    right: Rect,
-    map: Rect,
-    profile: Rect,
-    banner: Option<Rect>,
-    warning: Option<Rect>,
+    pub(super) left: Rect,
+    pub(super) right: Rect,
+    pub(super) map: Rect,
+    pub(super) profile: Rect,
+    pub(super) banner: Option<Rect>,
+    pub(super) warning: Option<Rect>,
+    /// How wide the middle is, between the side panels.
+    pub(super) middle: f32,
+    /// Set by PedalMate's own HUD.
+    pub(super) fork: Option<super::fork_hud::Extra>,
 }
 
 impl HudPlan {
@@ -45,12 +54,12 @@ impl HudPlan {
 }
 
 impl App {
-    fn hud_target(&self) -> Option<f32> {
+    pub(super) fn hud_target(&self) -> Option<f32> {
         self.ride.target_watts(self.store.settings.ftp)
     }
 
     /// The trainer cannot be controlled: say so, and offer the way out.
-    fn trainer_message(&self) -> Option<String> {
+    pub(super) fn trainer_message(&self) -> Option<String> {
         if self.trainer_link().is_some() {
             return None;
         }
@@ -105,7 +114,7 @@ impl App {
 
     /// What the banner at the top says right now, if anything.
     /// The ride's banner, with segment news below it.
-    fn banner_lines(&self) -> Vec<Line> {
+    pub(super) fn banner_lines(&self) -> Vec<Line> {
         let mut lines = self.ride_banner_lines();
         let seg = self.segment_lines();
         if !seg.is_empty() && !lines.is_empty() {
@@ -241,6 +250,9 @@ impl App {
     /// Where everything goes; `controls` is the size of the ride's controls
     /// (as they were last drawn), at the top in the middle.
     pub(super) fn hud_plan(&self, view: Rect, controls: Vec2) -> HudPlan {
+        if !super::fork_hud::old_hud() {
+            return self.fork_plan(view, controls);
+        }
         let top = view.top() + MARGIN;
         let controls =
             Rect::from_min_size(Pos2::new(view.center().x - controls.x / 2.0, top), controls);
@@ -271,33 +283,7 @@ impl App {
             Pos2::new(map.right() + 10.0, strip_top),
             Pos2::new(view.right() - MARGIN, strip_top + STRIP_H),
         );
-        let lines = self.banner_lines();
-        let banner = (!lines.is_empty()).then(|| {
-            let h: f32 = lines.iter().map(|l| l.1 + 7.0).sum::<f32>() + 15.0;
-            // As wide as its widest line (a long route name, say), within
-            // the room between the side panels; a line wider still ends in
-            // "…".
-            let measure = egui::Painter::new(
-                self.egui_ctx.clone(),
-                egui::LayerId::background(),
-                Rect::EVERYTHING,
-            );
-            let widest = lines
-                .iter()
-                .map(|(text, size, _, strong)| {
-                    measure
-                        .layout_no_wrap(text.clone(), banner_font(*size, *strong), Color32::WHITE)
-                        .size()
-                        .x
-                })
-                .fold(0.0, f32::max);
-            let room = (view.width() - 2.0 * (PANEL_W + MARGIN + 12.0)).max(260.0);
-            let w = (widest + 2.0 * BANNER_PAD).clamp(260.0, room);
-            Rect::from_min_size(
-                Pos2::new(view.center().x - w / 2.0, controls.bottom() + 8.0),
-                Vec2::new(w, h),
-            )
-        });
+        let banner = self.banner_rect_for(&self.banner_lines(), view, controls, PANEL_W);
         HudPlan {
             controls,
             left,
@@ -308,12 +294,66 @@ impl App {
             warning: self
                 .trainer_message()
                 .map(|_| Self::banner_rect(view, true)),
+            middle: Self::hud_middle_width(view),
+            fork: None,
+        }
+    }
+
+    /// The banner's box under the controls: as wide as its widest line (a
+    /// long route name, say), within the room between side panels of
+    /// `side` width; a line wider still ends in "…".
+    pub(super) fn banner_rect_for(
+        &self,
+        lines: &[Line],
+        view: Rect,
+        controls: Rect,
+        side: f32,
+    ) -> Option<Rect> {
+        if lines.is_empty() {
+            return None;
+        }
+        let h: f32 = lines.iter().map(|l| l.1 + 7.0).sum::<f32>() + 15.0;
+        let measure = egui::Painter::new(
+            self.egui_ctx.clone(),
+            egui::LayerId::background(),
+            Rect::EVERYTHING,
+        );
+        let widest = lines
+            .iter()
+            .map(|(text, size, _, strong)| {
+                measure
+                    .layout_no_wrap(text.clone(), banner_font(*size, *strong), Color32::WHITE)
+                    .size()
+                    .x
+            })
+            .fold(0.0, f32::max);
+        let room = (view.width() - 2.0 * (side + MARGIN + 12.0)).max(260.0);
+        let w = (widest + 2.0 * BANNER_PAD).clamp(260.0, room);
+        Some(Rect::from_min_size(
+            Pos2::new(view.center().x - w / 2.0, controls.bottom() + 8.0),
+            Vec2::new(w, h),
+        ))
+    }
+
+    /// Paint the banner's `lines` in its box.
+    pub(super) fn paint_banner(painter: &egui::Painter, b: Rect, lines: Vec<Line>) {
+        let mut y = b.top() + 10.0;
+        for (text, size, color, strong) in lines {
+            let mut job =
+                egui::text::LayoutJob::simple_singleline(text, banner_font(size, strong), color);
+            job.wrap = egui::text::TextWrapping::truncate_at_width(b.width() - 2.0 * BANNER_PAD);
+            let g = painter.layout_job(job);
+            painter.galley(Pos2::new(b.center().x - g.size().x / 2.0, y), g, color);
+            y += size + 7.0;
         }
     }
 
     /// Paint the HUD. `frosted`: the 3D view blurs what is behind the panels.
     pub(super) fn hud(&self, painter: &egui::Painter, view: Rect, plan: &HudPlan, frosted: bool) {
         let painter = painter.with_clip_rect(view);
+        if plan.fork.is_some() {
+            return self.fork_hud(&painter, view, plan, frosted);
+        }
         for (r, radius) in plan.glass() {
             theme::glass(&painter, r, radius, frosted);
         }
@@ -322,20 +362,13 @@ impl App {
         self.hud_map(&painter, plan.map);
         self.hud_profile(&painter, plan.profile);
         if let Some(b) = plan.banner {
-            let mut y = b.top() + 10.0;
-            for (text, size, color, strong) in self.banner_lines() {
-                let mut job = egui::text::LayoutJob::simple_singleline(
-                    text,
-                    banner_font(size, strong),
-                    color,
-                );
-                job.wrap =
-                    egui::text::TextWrapping::truncate_at_width(b.width() - 2.0 * BANNER_PAD);
-                let g = painter.layout_job(job);
-                painter.galley(Pos2::new(b.center().x - g.size().x / 2.0, y), g, color);
-                y += size + 7.0;
-            }
+            Self::paint_banner(&painter, b, self.banner_lines());
         }
+        self.paint_overlays(&painter, view, plan);
+    }
+
+    /// The pause notice and the "no trainer" notice, over everything.
+    pub(super) fn paint_overlays(&self, painter: &egui::Painter, view: Rect, plan: &HudPlan) {
         if self.ride.state == ride::State::Paused {
             let r = Rect::from_center_size(view.center(), Vec2::new(250.0, 84.0));
             painter.rect_filled(r, CornerRadius::same(16), Color32::from_black_alpha(150));
@@ -355,7 +388,7 @@ impl App {
             );
         }
         if let Some(r) = plan.warning {
-            self.trainer_warning(&painter, r);
+            self.trainer_warning(painter, r);
         }
     }
 
@@ -676,7 +709,7 @@ impl App {
     }
 
     /// The route seen from above, with what you have ridden and where you are.
-    fn hud_map(&self, painter: &egui::Painter, r: Rect) {
+    pub(super) fn hud_map(&self, painter: &egui::Painter, r: Rect) {
         let route = &self.routes[self.route_idx];
         // The course only, not the road beyond a point-to-point finish.
         let pts = route.course_points();
@@ -738,16 +771,16 @@ impl App {
     }
 
     /// The elevation (or the workout) along the bottom.
-    fn hud_profile(&self, painter: &egui::Painter, r: Rect) {
+    pub(super) fn hud_profile(&self, painter: &egui::Painter, r: Rect) {
         self.ride_profile(painter, r, None);
     }
 }
 
 /// Room either side of the banner's text.
-const BANNER_PAD: f32 = 22.0;
+pub(super) const BANNER_PAD: f32 = 22.0;
 
 /// A banner line's typeface.
-fn banner_font(size: f32, strong: bool) -> FontId {
+pub(super) fn banner_font(size: f32, strong: bool) -> FontId {
     if strong {
         theme::semibold(size)
     } else {

@@ -36,6 +36,71 @@ pub mod measure {
     pub const CLIMB: Color32 = Color32::from_rgb(111, 208, 140);
 }
 
+/// The HUD's type scale in points: every number and label on the glass is
+/// one of these, so the screens agree. `HERO` to `VALUE` are read from the
+/// bike (the workout's power, target, cadence and interval time).
+pub mod scale {
+    /// The workout's current power.
+    pub const HERO: f32 = 84.0;
+    /// The interval clock, and free ride's power.
+    pub const DISPLAY: f32 = 60.0;
+    /// The workout's target power and cadence; free ride's speed.
+    pub const BIG: f32 = 44.0;
+    /// The smaller numbers: distance, time, heart rate.
+    pub const VALUE: f32 = 26.0;
+    /// Names, rows and sentences.
+    pub const BODY: f32 = 14.0;
+    /// Captions over numbers, and the small print.
+    pub const LABEL: f32 = 11.5;
+}
+
+/// Colours that tell riders apart in the riders list. Each is at least 3:1
+/// against the glass (a test checks), and none is a zone or measure colour.
+pub const RIDER_PALETTE: [Color32; 8] = [
+    Color32::from_rgb(255, 120, 110),
+    Color32::from_rgb(120, 170, 255),
+    Color32::from_rgb(250, 215, 90),
+    Color32::from_rgb(110, 215, 150),
+    Color32::from_rgb(200, 150, 255),
+    Color32::from_rgb(90, 215, 225),
+    Color32::from_rgb(255, 160, 205),
+    Color32::from_rgb(225, 225, 230),
+];
+
+/// A rider's colour in the list when their jersey is not known.
+pub fn rider_colour(id: u32) -> Color32 {
+    RIDER_PALETTE[id as usize % RIDER_PALETTE.len()]
+}
+
+/// Captions and small print on the HUD: lighter than `TEXT_DIM`, which was
+/// made for opaque screens.
+pub const HUD_DIM: Color32 = Color32::from_rgb(208, 213, 224);
+
+/// How dark the HUD's frosted glass is (0-255): enough to read over a
+/// bright sky. Unfrosted (simple view) it is filled more.
+pub const HUD_GLASS_ALPHA: u8 = 170;
+
+/// You, in the riders list: the accent, lightened to read on the glass.
+pub const YOU: Color32 = Color32::from_rgb(255, 150, 85);
+
+/// Contrast ratio (WCAG) between two opaque colours.
+#[cfg(test)]
+pub fn contrast(a: Color32, b: Color32) -> f32 {
+    fn lum(c: Color32) -> f32 {
+        let f = |v: u8| {
+            let v = v as f32 / 255.0;
+            if v <= 0.03928 {
+                v / 12.92
+            } else {
+                ((v + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * f(c.r()) + 0.7152 * f(c.g()) + 0.0722 * f(c.b())
+    }
+    let (x, y) = (lum(a), lum(b));
+    (x.max(y) + 0.05) / (x.min(y) + 0.05)
+}
+
 /// Hairline around cards and panels.
 pub const HAIRLINE: Color32 = Color32::from_rgba_premultiplied(18, 19, 22, 18);
 
@@ -209,6 +274,20 @@ pub fn glass(painter: &Painter, rect: Rect, radius: f32, frosted: bool) {
     );
 }
 
+/// The fork HUD's glass: like `glass` but dark enough for text over a
+/// bright sky.
+pub fn hud_glass(painter: &Painter, rect: Rect, radius: f32, frosted: bool) {
+    let r = CornerRadius::same(radius as u8);
+    let alpha = if frosted { HUD_GLASS_ALPHA } else { 215 };
+    painter.rect_filled(rect, r, Color32::from_rgba_unmultiplied(10, 12, 17, alpha));
+    painter.rect_stroke(
+        rect,
+        r,
+        Stroke::new(1.0, Color32::from_white_alpha(30)),
+        StrokeKind::Inside,
+    );
+}
+
 /// A rounded card on an ordinary (opaque) screen.
 pub fn card(painter: &Painter, rect: Rect, radius: f32) {
     let r = CornerRadius::same(radius as u8);
@@ -285,6 +364,20 @@ mod tests {
         assert_eq!(mix(a, b, 1.0), b);
         assert_eq!(mix(a, b, 0.5), Color32::from_rgb(50, 150, 100));
         assert_eq!(mix(a, b, 7.0), b);
+    }
+
+    #[test]
+    fn hud_text_and_rider_colours_read_on_the_glass() {
+        // Worst usual case: bright sky behind the frosted glass.
+        let sky = (200.0, 215.0, 235.0);
+        let k = HUD_GLASS_ALPHA as f32 / 255.0;
+        let mix = |g: u8, s: f32| (g as f32 * k + s * (1.0 - k)) as u8;
+        let glass = Color32::from_rgb(mix(12, sky.0), mix(14, sky.1), mix(20, sky.2));
+        assert!(contrast(TEXT, glass) >= 4.5, "text");
+        assert!(contrast(HUD_DIM, glass) >= 4.5, "dim text");
+        for c in RIDER_PALETTE.iter().chain([&YOU]) {
+            assert!(contrast(*c, glass) >= 3.0, "{c:?}");
+        }
     }
 
     #[test]

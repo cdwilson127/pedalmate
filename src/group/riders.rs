@@ -43,6 +43,16 @@ pub struct Dress {
     pub bike: Option<Bike>,
 }
 
+/// One rider as the riders list shows them.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Listed {
+    pub id: u32,
+    pub name: String,
+    pub d: f64,
+    pub power: f32,
+    pub jersey: Option<[u8; 3]>,
+}
+
 #[derive(Debug, Clone)]
 struct Rider {
     dress: Dress,
@@ -54,6 +64,7 @@ struct Rider {
     shown_d: f64,
     shown_lateral: f64,
     crank: f32,
+    name: String,
 }
 
 impl Rider {
@@ -93,6 +104,32 @@ impl Riders {
         self.riders.len()
     }
 
+    /// Give a rider their name (an empty one is "Rider N" in the list).
+    pub fn set_name(&mut self, id: u32, name: &str) {
+        if let Some(r) = self.riders.get_mut(&id).filter(|r| r.name != name) {
+            r.name = name.to_string();
+        }
+    }
+
+    /// Who is around, for the riders list: where each is along the road
+    /// (metres, as shown in 3D), power and jersey, in no set order.
+    pub fn listing(&self) -> Vec<Listed> {
+        self.riders
+            .iter()
+            .map(|(&id, r)| Listed {
+                id,
+                name: if r.name.is_empty() {
+                    format!("Rider {}", id + 1)
+                } else {
+                    r.name.clone()
+                },
+                d: r.shown_d,
+                power: r.last.power,
+                jersey: r.dress.jersey,
+            })
+            .collect()
+    }
+
     /// Take a message about a rider: the first one puts them on the road.
     pub fn apply(&mut self, mut u: Update, dress: Dress) {
         let age = u.age_ms as f64 / 1000.0 + self.half_rtt;
@@ -117,6 +154,7 @@ impl Riders {
                         shown_d: u.d,
                         shown_lateral: u.lateral,
                         crank: 0.0,
+                        name: String::new(),
                     },
                 );
             }
@@ -202,6 +240,21 @@ mod tests {
         for _ in 0..(secs * 60.0) as usize {
             r.step(1.0 / 60.0);
         }
+    }
+
+    #[test]
+    fn the_listing_names_riders_and_falls_back_to_a_number() {
+        let mut r = Riders::default();
+        r.apply(update(4, 10.0, 0.0), Dress::default());
+        r.apply(update(5, 20.0, 0.0), Dress::default());
+        r.set_name(5, "Sam");
+        let l = r.listing();
+        assert_eq!(l.len(), 2);
+        assert_eq!(l[0].name, "Rider 5");
+        assert_eq!(
+            (l[1].name.as_str(), l[1].d, l[1].power),
+            ("Sam", 20.0, 200.0)
+        );
     }
 
     #[test]

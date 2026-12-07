@@ -84,6 +84,32 @@ impl Dice {
     }
 }
 
+/// Names for the simulated riders, a few long on purpose so the HUD's
+/// truncation is always exercised.
+const NAMES: [&str; 12] = [
+    "Anna",
+    "Ben",
+    "Carla",
+    "Dev",
+    "Wilhelmina Featherstonehaugh-Marlborough",
+    "Eli",
+    "Fatima",
+    "Guillermo Rodriguez de la Fuente",
+    "Hana",
+    "Ivo",
+    "Jo",
+    "The Fastest Rider In The Whole Wide Valley",
+];
+
+/// The name of simulated rider `id`.
+pub fn name(id: u32) -> String {
+    let base = NAMES[id as usize % NAMES.len()];
+    match id as usize / NAMES.len() {
+        0 => base.to_string(),
+        n => format!("{base} {}", n + 1),
+    }
+}
+
 const COLOURS: [[u8; 3]; 10] = [
     [200, 40, 40],
     [30, 90, 200],
