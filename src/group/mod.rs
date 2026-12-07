@@ -9,6 +9,7 @@
 //! is opened, no name is resolved, nothing is sent. (Home's own look at the
 //! room counts is `lobby`, which never joins a room.)
 
+pub mod bots;
 pub mod discovery;
 pub mod join;
 pub mod lobby;

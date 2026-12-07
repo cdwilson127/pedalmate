@@ -632,6 +632,7 @@ impl App {
         self.controls_panel(ui.ctx(), plan.controls.center_top(), plan.middle);
         if self.ride.state == ride::State::Ready {
             self.beside_panel(ui.ctx());
+            self.bots_card(ui.ctx());
             self.tired_banner(ui, true);
         }
     }

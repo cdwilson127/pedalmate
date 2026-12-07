@@ -1014,7 +1014,12 @@ impl GpuWorld {
                     .then(|| (f.d - d).hypot(f.lateral - scene.riders[0].lateral))
             })
             .collect();
-        let tiers = tiers::assign(&near, quality.crowd(scene.cap));
+        let virt: Vec<bool> = scene
+            .riders
+            .iter()
+            .map(|f| crate::group::bots::is_virtual_key(f.key))
+            .collect();
+        let tiers = tiers::assign(&near, &virt, quality.crowd(scene.cap));
         let count = |t| tiers.iter().filter(|&&x| x == t).count().min(255) as u8;
         self.drawn = (count(Tier::Full), count(Tier::Coarse));
         for (i, fig) in scene.riders.iter().enumerate() {

@@ -665,6 +665,42 @@ fn two_apps_on_the_same_road_see_each_other() {
 }
 
 #[test]
+fn virtual_riders_are_never_sent_and_never_counted() {
+    // `Client` has no message that carries a list of riders, and what you
+    // send is `sample_for`'s scalars, so nothing in a store can be sent.
+    // This is the end to end proof: one app has three virtual riders on
+    // its road, the relay and the other app never hear of them.
+    let relay = start_relay();
+    let server = format!("ws://{}/v1", relay.addr);
+    let mut a = App::new("Alex", 1000.0);
+    let mut b = App::new("Blake", 1030.0);
+    let mut bots = crate::group::bots::Bots::new(4);
+    bots.place(1000.0);
+    for r in bots.riders(true) {
+        a.riders.apply_virtual(r.update, r.dress, r.name);
+    }
+    assert_eq!(a.riders.len(), 3);
+    let met = run_until(&mut [&mut a, &mut b], &server, 15, |apps| {
+        apps[1].names() == ["Alex"] && apps[0].riders.people().len() == 1
+    });
+    assert!(met, "B sees {:?}", b.names());
+    // Joining the room cleared the real riders but kept the virtual ones.
+    assert_eq!(a.riders.len(), 4);
+    assert_eq!(b.riders.len(), 1, "B was never told of them");
+    // The room counts people only.
+    assert_eq!(a.link.status(), Status::Connected { others: 1 });
+    assert_eq!(b.link.status(), Status::Connected { others: 1 });
+    // And they stayed long enough to be sent, had they been going to be.
+    for _ in 0..40 {
+        a.frame(&server);
+        b.frame(&server);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(b.names(), ["Alex"]);
+    assert_eq!(b.link.status(), Status::Connected { others: 1 });
+}
+
+#[test]
 fn a_rider_on_another_road_is_not_met() {
     let relay = start_relay();
     let server = format!("ws://{}/v1", relay.addr);
