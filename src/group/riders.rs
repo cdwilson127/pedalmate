@@ -145,6 +145,12 @@ impl Rider {
         }
     }
 
+    /// Whether the guess is still running ahead of the last update (it
+    /// stops `LOOK_AHEAD` seconds after it).
+    fn running(&self, now: f64) -> bool {
+        !self.last.paused && self.age + now - self.arrived < LOOK_AHEAD
+    }
+
     /// Where the rider is guessed to be now.
     fn guess(&self, now: f64) -> f64 {
         if self.last.paused {
@@ -460,8 +466,17 @@ impl Riders {
             } else if gap.abs() > SNAP {
                 r.shown_d = guess;
             } else {
+                // Move at the rider's own speed and ease only what is left
+                // of the gap: easing alone trails a moving rider by their
+                // speed times `EASE`, metres behind where they are.
+                let way = if r.last.back { -1.0 } else { 1.0 };
+                let carry = if r.running(now) {
+                    way * r.last.speed * dt
+                } else {
+                    0.0
+                };
                 // Never backwards: a rider who slows is eased to a stop.
-                let step = gap * k;
+                let step = gap * k + carry;
                 r.shown_d += if r.last.back {
                     step.min(0.0)
                 } else {
@@ -559,6 +574,25 @@ mod tests {
         for _ in 0..(secs * 60.0) as usize {
             r.step(1.0 / 60.0);
         }
+    }
+
+    #[test]
+    fn a_rider_going_steadily_is_shown_where_they_are() {
+        // 10 m/s, an update every half second, no delay: the shown place
+        // keeps up with the real one instead of trailing it by metres.
+        let mut r = Riders::default();
+        let (mut worst, mut t) = (0.0f64, 0.0f64);
+        for frame in 0..(20 * 60) {
+            if frame % 30 == 0 {
+                r.apply(update(1, 100.0 + 10.0 * t, 10.0), Dress::default());
+            }
+            r.step(1.0 / 60.0);
+            t += 1.0 / 60.0;
+            if t > 5.0 {
+                worst = worst.max((r.shown(1) - (100.0 + 10.0 * t)).abs());
+            }
+        }
+        assert!(worst < 0.5, "{worst} m behind");
     }
 
     #[test]
