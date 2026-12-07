@@ -672,8 +672,18 @@ def haze():
         em = nt.nodes.new('ShaderNodeEmission')
         em.inputs['Color'].default_value = (*colour, 1)
         em.inputs['Strength'].default_value = strength
+        fac = f.outputs[0]
+        cut = next((n.inputs['Alpha'].links[0].from_socket for n in nt.nodes
+                    if n.type == 'BSDF_PRINCIPLED' and n.inputs['Alpha'].links), None)
+        if cut is not None:
+            # leaf cards: no haze where the card is see-through
+            ma = nt.nodes.new('ShaderNodeMath')
+            ma.operation = 'MULTIPLY'
+            nt.links.new(fac, ma.inputs[0])
+            nt.links.new(cut, ma.inputs[1])
+            fac = ma.outputs[0]
         mix = nt.nodes.new('ShaderNodeMixShader')
-        nt.links.new(f.outputs[0], mix.inputs['Fac'])
+        nt.links.new(fac, mix.inputs['Fac'])
         nt.links.new(src, mix.inputs[1])
         nt.links.new(em.outputs['Emission'], mix.inputs[2])
         nt.links.new(mix.outputs['Shader'], out.inputs['Surface'])
