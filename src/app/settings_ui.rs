@@ -715,6 +715,32 @@ impl App {
                     .inner
                 },
             );
+            #[cfg(target_os = "linux")]
+            {
+                use crate::window::{AUTOMATIC, WAYLAND, X11};
+                let now = crate::window::CHOSEN.get().map_or("", |s| s.as_str());
+                let tip = format!(
+                    "How the window reaches the screen, from the next start. Automatic opens it \
+                     through XWayland on a laptop whose NVIDIA card draws for a screen on its \
+                     other graphics chip, where a Wayland window's frames are shown a refresh \
+                     late (often holding it to 30 frames a second), and as a Wayland window \
+                     elsewhere.\n\nNow: {now}."
+                );
+                changed |= row(ui, "Window", &tip, |ui| {
+                    ui.horizontal(|ui| {
+                        let mut c = false;
+                        for (v, label) in [
+                            (AUTOMATIC, "Automatic"),
+                            (WAYLAND, "Wayland"),
+                            (X11, "X11 (XWayland)"),
+                        ] {
+                            c |= ui.radio_value(&mut s.window_system, v, label).changed();
+                        }
+                        c
+                    })
+                    .inner
+                });
+            }
             changed |= row(
                 ui,
                 "Frame rate",

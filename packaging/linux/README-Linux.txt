@@ -30,6 +30,11 @@ Needs
 - A graphics card with OpenGL 3.3 (almost any from the last ten years).
 - For workout sounds: pw-play, paplay or aplay (usually already installed).
 
+On a laptop with an NVIDIA card, VeloForge opens its window through
+XWayland when the desktop is Wayland: the card's frames reach the screen
+a refresh sooner that way (up to twice the frames a second). To choose
+yourself: Settings, 3D graphics, Window (from the next start).
+
 If it does not start and the terminal names a missing library (such as
 libXcursor or libxkbcommon-x11), install it; on Fedora:
 sudo dnf install libXcursor libXrandr libXi libxkbcommon-x11

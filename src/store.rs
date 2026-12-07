@@ -66,6 +66,9 @@ pub struct Settings {
     /// Most frames per second on the ride screen; 0 = as often as the
     /// screen refreshes.
     pub fps_limit: u32,
+    /// On Linux, how the window reaches the screen (`window::AUTOMATIC`,
+    /// `WAYLAND` or `X11`), from the next start.
+    pub window_system: u8,
     /// The first-run welcome has been completed.
     pub onboarded: bool,
     /// Download planned workouts from intervals.icu into the calendar.
@@ -154,6 +157,7 @@ impl Default for Settings {
             gfx_quality: Default::default(),
             resolution: 0,
             fps_limit: 60,
+            window_system: crate::window::AUTOMATIC,
             onboarded: false,
             icu_sync_plan: true,
             icu_upload: true,

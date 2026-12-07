@@ -468,6 +468,9 @@ impl App {
             // Which graphics chip draws the app (two on many laptops).
             app.graphics = format!("{renderer} (OpenGL {version})");
             app.log_line(format!("Graphics: {}", app.graphics));
+            if let Some(how) = crate::window::CHOSEN.get() {
+                app.log_line(format!("Window: {how}"));
+            }
         }
         app.strava_creds = crate::strava::Credentials::load(&app.paths.strava_file());
         app.strava_edit = app.strava_creds.clone();

@@ -151,5 +151,9 @@ the Release workflow run and look again a few minutes later.
   (`Settings::aero_bike`, `bike_colour`; the classic bike is `mesh::bike`)
 - `src/gfx/preview.rs`: Settings' preview of your rider and bike on their
   own, under a studio light (`GpuWorld::draw_preview`)
+- `src/window.rs`: on Linux, a Wayland window or an X11 one through
+  XWayland (Automatic picks XWayland under NVIDIA render offload, where a
+  Wayland window's frames are shown a refresh late: on the MX250, Low ran
+  at 30.6 frames a second as a Wayland window, 58.5 through XWayland)
 - `src/store.rs`: saved settings and data
 - `packaging/`: installers and the release notes' Download section

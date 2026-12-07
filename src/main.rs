@@ -29,6 +29,7 @@ mod strava;
 mod theme;
 mod units;
 mod update;
+mod window;
 mod workout;
 mod world;
 mod zwift;
@@ -45,6 +46,13 @@ const ATTEMPTS: [(u16, u8); 2] = [(0, 24), (0, 0)];
 
 fn run(attempt: usize) -> eframe::Result {
     let (msaa, depth) = ATTEMPTS[attempt];
+    // On Linux, a Wayland window or an X11 one through XWayland (`window`).
+    #[cfg(target_os = "linux")]
+    let x11 = {
+        let (x11, how) = window::decide(window::saved_choice(), window::session());
+        let _ = window::CHOSEN.set(how.to_string());
+        x11
+    };
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_title("VeloForge")
@@ -63,6 +71,13 @@ fn run(attempt: usize) -> eframe::Result {
         },
         multisampling: msaa,
         depth_buffer: depth,
+        #[cfg(target_os = "linux")]
+        event_loop_builder: x11.then(|| -> eframe::EventLoopBuilderHook {
+            Box::new(|builder| {
+                use winit::platform::x11::EventLoopBuilderExtX11;
+                builder.with_x11();
+            })
+        }),
         ..Default::default()
     };
     eframe::run_native(
