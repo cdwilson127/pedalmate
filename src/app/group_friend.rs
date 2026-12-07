@@ -419,16 +419,38 @@ impl App {
             && !matches!(self.group.status(), LinkStatus::Connected { others } if others > 0)
     }
 
+    /// Whether the Empty road card is to be offered now.
+    fn bots_offer_applies(&self) -> bool {
+        self.ride.state == ride::State::Ready
+            && self.ride.mode == Mode::Route
+            && self.tab == Tab::Ride
+            && self.bots.is_none()
+            && !self.bots_declined
+            && self.road_is_empty()
+    }
+
+    /// Whether the Start beside panel has riders to pick or the Start near
+    /// the riders buffer is running.
+    fn beside_applies(&self) -> bool {
+        self.ride.mode == Mode::Route
+            && (!self.others.people().is_empty()
+                || (self.join_group && self.friend.ask.is_none() && self.friend.near_riders > 0))
+    }
+
+    /// A ready ride that could start at once waits for a choice first.
+    pub(super) fn hold_for_choice(&self) -> bool {
+        hold_in_ready(
+            self.trainer_link().is_some(),
+            self.bots_offer_applies(),
+            self.beside_applies(),
+            self.near_finding(),
+        )
+    }
+
     /// While getting ready on an empty road: offer three virtual riders.
     /// The choice is for this ride only and is not saved.
     pub(super) fn bots_card(&mut self, ctx: &egui::Context) {
-        if self.ride.state != ride::State::Ready
-            || self.ride.mode != Mode::Route
-            || self.tab != Tab::Ride
-            || self.bots.is_some()
-            || self.bots_declined
-            || !self.road_is_empty()
-        {
+        if !self.bots_offer_applies() {
             return;
         }
         let mut choice = None;
@@ -751,9 +773,42 @@ impl App {
     }
 }
 
+/// Whether a ride that a ready trainer would start at once stays in Ready:
+/// when there is a choice to make first (the virtual riders offer, riders to
+/// start beside) or the Start near the riders buffer is running. It then
+/// starts the usual way: Start, Space, the phone remote, or pedalling.
+pub(super) fn hold_in_ready(
+    trainer_ready: bool,
+    offer: bool,
+    beside: bool,
+    buffering: bool,
+) -> bool {
+    trainer_ready && (offer || beside || buffering)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_ready_trainer_starts_at_once_unless_there_is_a_choice() {
+        assert!(!hold_in_ready(true, false, false, false));
+        assert!(hold_in_ready(true, true, false, false));
+        assert!(hold_in_ready(true, false, true, false));
+        assert!(hold_in_ready(true, false, false, true));
+        assert!(hold_in_ready(true, true, true, true));
+    }
+
+    #[test]
+    fn no_trainer_means_nothing_to_hold() {
+        for (o, b, f) in [
+            (false, false, false),
+            (true, false, false),
+            (true, true, true),
+        ] {
+            assert!(!hold_in_ready(false, o, b, f));
+        }
+    }
 
     #[test]
     fn refusals_have_plain_words() {

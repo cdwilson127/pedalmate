@@ -1043,6 +1043,7 @@ impl App {
             && self.ride.state == ride::State::Ready
             && self.can_start()
             && self.trainer_link().is_some()
+            && !self.near_finding()
             && self.modal.is_none();
         if !(ready && pedalling) {
             self.pedalling_since = None;
