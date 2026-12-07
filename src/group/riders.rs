@@ -23,6 +23,11 @@ pub const TAG_NEAREST: usize = 6;
 const TAG_FULL: f64 = 15.0;
 const TAG_GONE: f64 = 45.0;
 const TAG_FADE: f64 = 0.4;
+/// A rider ahead of you gives shelter within this many metres.
+pub const PACK_RANGE: f64 = 15.0;
+/// A real rider not heard from for this long (seconds) is not one to
+/// draft: their place is a guess by then (`LOOK_AHEAD` is 2 s).
+const PACK_STALE: f64 = 3.0;
 /// A reaction's bubble is full strength within `BUBBLE_FULL` metres of you
 /// and gone by `BUBBLE_GONE`: further out than a name tag, as a wave is
 /// worth seeing from a little way off.
@@ -57,6 +62,16 @@ fn fade_step(now: f32, on: bool, dt: f64) -> f32 {
     }
 }
 
+/// The rider you are drafting: the nearest ahead going your way.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Pack {
+    pub id: u32,
+    /// Metres ahead of you along the road.
+    pub gap: f64,
+    /// Their line across the road, for tucking in behind them.
+    pub lateral: f64,
+}
+
 /// What one message says about a rider.
 #[derive(Debug, Clone, Copy)]
 pub struct Update {
@@ -74,6 +89,9 @@ pub struct Update {
     pub power: f32,
     pub cadence: f32,
     pub paused: bool,
+    /// Held together with the group (stay-together rides): not a wheel to
+    /// sit on.
+    pub held: bool,
     /// How old it was when it arrived, milliseconds (held by the sender's
     /// relay and half the round trip).
     pub age_ms: f32,
@@ -344,6 +362,37 @@ impl Riders {
         )
     }
 
+    /// The rider to draft behind: the nearest ahead of you (the way you
+    /// ride) within `PACK_RANGE`, going your way. Virtual riders count
+    /// (they are here, so their place is exact); real ones only while
+    /// fresh, not paused or held together; hidden ones never. One pass over
+    /// the riders, no allocation.
+    pub fn pack_ahead(&self, me_d: f64, me_back: bool) -> Option<Pack> {
+        let way = if me_back { -1.0 } else { 1.0 };
+        let mut best: Option<Pack> = None;
+        for (&id, r) in &self.riders {
+            if r.last.back != me_back || r.last.paused {
+                continue;
+            }
+            let gap = way * (r.shown_d - me_d);
+            if gap <= 0.0 || gap > PACK_RANGE || best.is_some_and(|b| gap >= b.gap) {
+                continue;
+            }
+            if !r.virt && (r.last.held || self.now - r.arrived > PACK_STALE) {
+                continue;
+            }
+            if self.hidden.contains(&id) {
+                continue;
+            }
+            best = Some(Pack {
+                id,
+                gap,
+                lateral: r.shown_lateral,
+            });
+        }
+        best
+    }
+
     /// For the dev gap log: each rider's id, metres ahead of you (negative
     /// behind) as shown, and milliseconds since their last update.
     pub fn gaps(&self) -> impl Iterator<Item = (u32, f64, f64)> + '_ {
@@ -566,6 +615,7 @@ mod tests {
             power: 200.0,
             cadence: 90.0,
             paused: false,
+            held: false,
             age_ms: 0.0,
         }
     }
@@ -593,6 +643,90 @@ mod tests {
             }
         }
         assert!(worst < 0.5, "{worst} m behind");
+    }
+
+    fn pack_of(r: &Riders, me: f64) -> Option<(u32, f64)> {
+        r.pack_ahead(me, false).map(|p| (p.id, p.gap))
+    }
+
+    #[test]
+    fn the_pack_is_the_nearest_rider_ahead_going_your_way() {
+        let mut r = Riders::default();
+        assert_eq!(pack_of(&r, 100.0), None);
+        r.apply(update(1, 112.0, 0.0), Dress::default());
+        r.apply(update(2, 104.0, 0.0), Dress::default());
+        r.apply(update(3, 90.0, 0.0), Dress::default());
+        assert_eq!(pack_of(&r, 100.0), Some((2, 4.0)));
+        // Level with you or behind is nobody; 15 m is the edge.
+        assert_eq!(pack_of(&r, 104.0), Some((1, 8.0)));
+        assert_eq!(pack_of(&r, 112.0), None);
+        let mut edge = Riders::default();
+        edge.apply(update(1, 115.0, 0.0), Dress::default());
+        assert_eq!(pack_of(&edge, 100.0), Some((1, 15.0)));
+        let mut past = Riders::default();
+        past.apply(update(1, 115.5, 0.0), Dress::default());
+        assert_eq!(pack_of(&past, 100.0), None);
+    }
+
+    #[test]
+    fn the_pack_is_never_oncoming_hidden_stale_paused_or_held() {
+        let mut r = Riders::default();
+        let mut oncoming = update(1, 105.0, 5.0);
+        oncoming.back = true;
+        let mut held = update(3, 106.0, 0.0);
+        held.held = true;
+        let mut paused = update(4, 107.0, 0.0);
+        paused.paused = true;
+        for u in [oncoming, update(2, 108.0, 0.0), held, paused] {
+            r.apply(u, Dress::default());
+        }
+        // Only the plain rider; the others are skipped.
+        assert_eq!(pack_of(&r, 100.0), Some((2, 8.0)));
+        r.hide(2);
+        assert_eq!(pack_of(&r, 100.0), None);
+        r.show(2);
+        assert_eq!(pack_of(&r, 100.0), Some((2, 8.0)));
+        // Not heard from for a while: their place is a guess.
+        run(&mut r, 2.5);
+        assert!(pack_of(&r, 100.0).is_some());
+        run(&mut r, 1.0);
+        assert_eq!(pack_of(&r, 100.0), None);
+        // Riding back, you shelter behind riders going back, lower down.
+        let mut back = Riders::default();
+        let mut u = update(7, 95.0, 0.0);
+        u.back = true;
+        back.apply(u, Dress::default());
+        assert_eq!(back.pack_ahead(100.0, true).map(|p| p.gap), Some(5.0));
+        assert_eq!(back.pack_ahead(100.0, false), None);
+    }
+
+    #[test]
+    fn a_virtual_rider_ahead_is_the_pack_and_is_never_stale() {
+        let mut r = Riders::default();
+        r.apply_virtual(update(900, 103.0, 0.0), Dress::default(), "Bot");
+        assert_eq!(pack_of(&r, 100.0), Some((900, 3.0)));
+        run(&mut r, 6.0);
+        assert_eq!(pack_of(&r, 100.0), Some((900, 3.0)));
+        r.hide(900);
+        assert_eq!(pack_of(&r, 100.0), None);
+    }
+
+    #[test]
+    fn finding_the_pack_among_100_riders_is_cheap() {
+        let mut r = Riders::default();
+        for i in 0..100u32 {
+            r.apply(update(i, 50.0 + i as f64 * 1.3, 8.0), Dress::default());
+        }
+        run(&mut r, 1.0);
+        let t = std::time::Instant::now();
+        let mut found = 0;
+        for i in 0..20_000 {
+            found += r.pack_ahead(60.0 + (i % 50) as f64, false).is_some() as u32;
+        }
+        let each = t.elapsed().as_secs_f64() / 20_000.0 * 1000.0;
+        println!("pack scan, 100 riders: {each:.5} ms");
+        assert!(found > 0);
+        assert!(each < 0.02, "{each} ms");
     }
 
     #[test]

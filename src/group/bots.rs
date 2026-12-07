@@ -615,6 +615,7 @@ impl Bots {
                 power: if rolling { b.watts } else { 0.0 },
                 cadence: 60.0 + 40.0 * b.watts / b.ftp,
                 paused: !rolling,
+                held: false,
                 age_ms: 0.0,
             },
             dress: b.dress,

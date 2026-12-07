@@ -405,6 +405,9 @@ pub struct Ride {
     pub companion_pedalling: bool,
     /// The share of your air drag saved by drafting just now.
     pub draft: f64,
+    /// Metres to the rider ahead you are drafting behind, if "Draft behind
+    /// other riders" is on and there is one: set by the app each frame.
+    pub pack: Option<f64>,
     next_sample: f64,
     idle_for: f64,
     last_ele: Option<f64>,
@@ -470,6 +473,7 @@ impl Ride {
             companion_effort: 0.0,
             companion_pedalling: false,
             draft: 0.0,
+            pack: None,
             next_sample: 0.0,
             idle_for: 0.0,
             last_ele: None,
@@ -683,11 +687,13 @@ impl Ride {
             }
             // Drafting: behind your companion you push less air.
             let gap = self.companion_gap().unwrap_or(f64::INFINITY);
-            self.draft = if phys.drafting {
+            let companion = if phys.drafting {
                 draft_saving(gap)
             } else {
                 0.0
             };
+            // The better of the two shelters, never both.
+            self.draft = companion.max(self.pack.map_or(0.0, draft_saving));
             if trainer.is_none() {
                 let mine = Physics {
                     cda: phys.cda * (1.0 - self.draft) as f32,
@@ -1756,6 +1762,70 @@ mod tests {
         assert_eq!(none, 0.0);
         assert!(fast > slow, "{fast} > {slow}");
         assert!(easy < hard - 0.3, "{easy} < {hard}");
+    }
+
+    /// The draft taken by a ride after a few steps with a pacer `gap` m
+    /// ahead (`None`: alone) and/or a rider `pack` m ahead.
+    fn drafted(gap: Option<f64>, pack: Option<f64>, drafting: bool) -> f64 {
+        let r = &route::builtin()[1];
+        let live = Live {
+            power: 200.0,
+            cadence: Some(90.0),
+            hr: None,
+            speed_kmh: None,
+        };
+        let mut ride = Ride::new(Mode::Route, None, None);
+        ride.start();
+        ride.speed = 9.0;
+        ride.companion = gap.map(|g| {
+            Companion::Pacer(Pacer {
+                watts: 200.0,
+                distance: g,
+                speed: 9.0,
+            })
+        });
+        ride.pack = pack;
+        let virt = Physics {
+            trainer_speed: false,
+            drafting,
+            ..phys()
+        };
+        ride.update(0.05, live, r, virt, 250.0, 1.0, false);
+        ride.draft
+    }
+
+    #[test]
+    fn a_rider_ahead_saves_what_the_pacer_does_at_the_same_gap() {
+        for gap in [1.0, 2.5, 5.0, 12.0] {
+            let behind_pacer = drafted(Some(gap), None, true);
+            let behind_rider = drafted(None, Some(gap), true);
+            assert!(behind_pacer > 0.0);
+            assert!((behind_pacer - behind_rider).abs() < 1e-9, "{gap}");
+            // The pacer setting has nothing to do with it.
+            assert_eq!(drafted(None, Some(gap), false), behind_rider);
+        }
+        // The same 35 % ceiling.
+        assert!((drafted(None, Some(0.5), true) - 0.35).abs() < 1e-9);
+    }
+
+    #[test]
+    fn the_better_shelter_counts_not_both() {
+        let near = draft_saving(1.0);
+        let far = draft_saving(10.0);
+        assert!(near > far);
+        assert_eq!(drafted(Some(1.0), Some(10.0), true), near);
+        assert_eq!(drafted(Some(10.0), Some(1.0), true), near);
+        // Pacer drafting off: the rider still shelters you; and the pacer
+        // is not counted.
+        assert_eq!(drafted(Some(1.0), Some(10.0), false), far);
+    }
+
+    #[test]
+    fn no_rider_in_front_no_pack_saving() {
+        assert_eq!(drafted(None, None, true), 0.0);
+        // Past 15 m, or level with someone, saves nothing.
+        assert_eq!(drafted(None, Some(16.0), true), 0.0);
+        assert_eq!(drafted(None, Some(0.0), true), 0.0);
     }
 
     #[test]

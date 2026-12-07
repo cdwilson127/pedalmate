@@ -118,6 +118,9 @@ pub struct Settings {
     pub keep_left: Option<bool>,
     /// Virtual riders on an empty road: ask, never, or fill it to a number.
     pub virtual_riders: VirtualRiders,
+    /// Riding close behind another rider on the road saves effort, as it
+    /// does behind the pacer. Off unless you turn it on.
+    pub draft_others: bool,
 }
 
 impl Settings {
@@ -262,6 +265,7 @@ impl Default for Settings {
             show_reactions: true,
             keep_left: None,
             virtual_riders: VirtualRiders::Ask,
+            draft_others: false,
         }
     }
 }
@@ -533,6 +537,25 @@ mod tests {
         let old: Store = serde_json::from_value(v).expect("an old file reads");
         assert_eq!(old.settings.virtual_riders, VirtualRiders::Ask);
         assert_eq!(Settings::default().virtual_riders, VirtualRiders::Ask);
+    }
+
+    /// Drafting behind other riders is saved, off by default, and a
+    /// state.json from before it reads as off.
+    #[test]
+    fn draft_others_is_saved_and_an_old_file_reads_as_off() {
+        let mut store = Store::default();
+        assert!(!store.settings.draft_others);
+        store.settings.draft_others = true;
+        let text = serde_json::to_string(&store).unwrap();
+        let back: Store = serde_json::from_str(&text).unwrap();
+        assert!(back.settings.draft_others);
+        let mut v = serde_json::to_value(&store).unwrap();
+        v["settings"]
+            .as_object_mut()
+            .unwrap()
+            .remove("draft_others");
+        let old: Store = serde_json::from_value(v).expect("an old file reads");
+        assert!(!old.settings.draft_others);
     }
 
     /// Only Ask me shows the card; the Fill choices have a target and Never

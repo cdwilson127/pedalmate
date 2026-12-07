@@ -221,6 +221,11 @@ the Release workflow run and look again a few minutes later.
   fans a Reaction out to the sender's 50 nearest, limited to a burst of 3
   then 1 per 3 s (`relay/src/rooms.rs`, `conn.rs`); `relay-bots --reactions
   [--react-to NAME]` makes bots speak.
+- Drafting: `ride.rs` `draft_saving` and `Ride::draft`; behind a pacer or
+  ghost (`Settings::drafting`) and, with `Settings::draft_others` (off by
+  default), behind the nearest rider ahead going your way within 15 m
+  (`Riders::pack_ahead`, fed to `Ride::pack` each frame in `tick_ride`); the
+  larger saving counts, never both.
 - `src/gfx/tiers.rs`: which riders are drawn in full, with the coarse body
   (no shadow of their own, one more `body::build` at 3 cm) or not at all
 - `relay-wire/`: protocol v1 (messages, name checks, private codes), no
