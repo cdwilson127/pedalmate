@@ -205,6 +205,22 @@ impl Riders {
             .map(|r| r.shown_d)
     }
 
+    /// Where, how fast and which way (towards the start of the route or
+    /// not) each real rider is: what a virtual rider that sits on a wheel
+    /// needs.
+    pub fn human_motion(&self) -> impl Iterator<Item = (f64, f64, bool)> + Clone + '_ {
+        self.riders
+            .values()
+            .filter(|r| !r.virt)
+            .map(|r| (r.shown_d, r.last.speed, r.last.back))
+    }
+
+    /// Where every real rider is, either way they ride (hidden ones too):
+    /// who the virtual riders make room for.
+    pub fn real_spots(&self) -> impl Iterator<Item = f64> + Clone + '_ {
+        self.riders.values().filter(|r| !r.virt).map(|r| r.shown_d)
+    }
+
     /// Real people only, for the riders list's counts and for choosing
     /// who to start beside.
     pub fn people(&self) -> Vec<Listed> {

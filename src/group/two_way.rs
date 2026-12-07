@@ -128,9 +128,37 @@ pub fn uturn_rule(kind: RideKind) -> Result<(), &'static str> {
     }
 }
 
+/// Whether virtual riders may fill the road in this kind of ride, or the
+/// short reason they may not. Only the rides that exist today (alone, the
+/// open road and private rides) have them: an event, a race or a group
+/// workout is for real riders.
+pub fn bots_rule(kind: RideKind) -> Result<(), &'static str> {
+    match kind {
+        RideKind::Solo | RideKind::Open => Ok(()),
+        RideKind::Event { .. } => Err("No virtual riders in an event"),
+        RideKind::Race => Err("No virtual riders in a race"),
+        RideKind::GroupWorkout => Err("No virtual riders in a group workout"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn virtual_riders_fill_only_solo_and_open_rides() {
+        assert!(bots_rule(RideKind::Solo).is_ok());
+        assert!(bots_rule(RideKind::Open).is_ok());
+        for kind in [
+            RideKind::Event {
+                set_direction: false,
+            },
+            RideKind::Race,
+            RideKind::GroupWorkout,
+        ] {
+            assert!(bots_rule(kind).is_err());
+        }
+    }
 
     #[test]
     fn a_position_maps_to_the_forward_road_and_back() {

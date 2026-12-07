@@ -36,6 +36,20 @@ const FOLDED_WORKOUT: usize = 2;
 const HEAD_H: f32 = 30.0;
 /// The least room a row's name keeps when its club chip is drawn.
 const NAME_MIN_W: f32 = 20.0;
+/// A name keeps at least this much room (about five letters): the words
+/// "virtual" and "oncoming" shrink to "V" and "O" before it gets less.
+const NAME_KEEP_W: f32 = 48.0;
+
+/// What a pill takes beyond its text: 4 before it, 4 each side of the
+/// outline's room, and 10 after.
+const PILL_W_EXTRA: f32 = 14.0;
+
+/// Whether the pills' words in full (`pills_w` wide in all) leave the name
+/// its room (`room` is what the pills and the name share).
+fn pills_fit(room: f32, pills_w: f32) -> bool {
+    room - pills_w >= NAME_KEEP_W
+}
+
 /// A club chip's room besides its text: the dot and the padding.
 const CHIP_PAD: f32 = 9.0;
 /// Room kept for the fold control ("Fewer ▴") at the header's right.
@@ -1169,15 +1183,29 @@ impl App {
             );
             right = w.left() - 8.0;
         }
-        for (on, word) in [(row.virt, "virtual"), (row.oncoming, "oncoming")] {
+        let pill_font = theme::regular(scale::LABEL - 2.0);
+        let words = [(row.virt, "virtual", "V"), (row.oncoming, "oncoming", "O")];
+        let full_w: f32 = words
+            .iter()
+            .filter(|w| w.0)
+            .map(|w| {
+                painter
+                    .layout_no_wrap(w.1.to_string(), pill_font.clone(), Color32::WHITE)
+                    .size()
+                    .x
+                    + PILL_W_EXTRA
+            })
+            .sum();
+        let spelt_out = pills_fit(right - (x0 + 16.0), full_w);
+        for (on, word, letter) in words {
             if !on {
                 continue;
             }
             let w = painter.text(
                 Pos2::new(right - 4.0, cy),
                 Align2::RIGHT_CENTER,
-                word,
-                theme::regular(scale::LABEL - 2.0),
+                if spelt_out { word } else { letter },
+                pill_font.clone(),
                 dim(theme::HUD_DIM),
             );
             painter.rect_stroke(
@@ -1263,6 +1291,20 @@ mod tests {
             back: false,
             reaction: None,
         }
+    }
+
+    #[test]
+    fn the_pills_give_way_to_letters_before_the_name_gets_less_than_five_letters() {
+        // Room for the name and the pills together.
+        assert!(pills_fit(160.0, 60.0), "100 px left for the name");
+        assert!(pills_fit(108.0, 60.0), "exactly 48 px");
+        assert!(!pills_fit(107.0, 60.0), "a pixel short: letters instead");
+        // The narrow list with the Hide column on: about 100 px in all.
+        assert!(!pills_fit(100.0, 56.0));
+        // Letters ("V" and "O") are far narrower and leave the name 48 px.
+        assert!(pills_fit(100.0, 2.0 * (6.0 + PILL_W_EXTRA)));
+        // No pills, nothing to give way.
+        assert!(pills_fit(NAME_KEEP_W, 0.0));
     }
 
     fn you() -> Row {

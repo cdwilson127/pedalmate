@@ -2,10 +2,20 @@
 //! and the report printed at the end.
 
 use super::*;
-use crate::group::bots::Bots;
+use crate::group::bots::{Bots, Me};
 use crate::group::sim::{Crowd, Kits, Layout};
 
-/// A different three each ride.
+/// The virtual riders `--bots N` gives: the card's three for 3, else N of
+/// the mixed-ability ones whatever real riders are about.
+fn bots_for(n: usize) -> Bots {
+    if n == 3 {
+        Bots::new(bots_seed())
+    } else {
+        Bots::filling(bots_seed(), n, false)
+    }
+}
+
+/// A different set each ride.
 pub(super) fn bots_seed() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -62,17 +72,15 @@ impl App {
             },
             "use a server address like ws://127.0.0.1:9100/v1",
         );
-        // `--bots 3`: the three virtual riders, as if chosen on every ride.
-        if arg_value(
+        // `--bots N`: N virtual riders on every ride (3 is the card's three).
+        if let Some(n) = arg_value(
             args,
             "--bots",
-            |v| (v == "3").then_some(()),
-            "use 3 (the three virtual riders)",
-        )
-        .is_some()
-        {
-            self.bots_arg = true;
-            self.bots = Some(Bots::new(bots_seed()));
+            |v| v.parse::<usize>().ok().filter(|n| (1..=10).contains(n)),
+            "use a number of virtual riders, 1 to 10",
+        ) {
+            self.bots_arg = Some(n);
+            self.bots = Some(bots_for(n));
         }
         let mut note = String::new();
         if let Some(n) = arg_value(args, "--riders", positive, "use a number of riders") {
@@ -111,11 +119,11 @@ impl App {
             self.react.sim = true;
             note += ", reactions";
         }
-        if self.bots_arg {
+        if let Some(n) = self.bots_arg {
             if !note.is_empty() {
                 note += ", ";
             }
-            note += "3 virtual riders";
+            note += &format!("{n} virtual riders");
         }
         if note.is_empty() {
             if let Some(url) = &self.relay_arg {
@@ -135,6 +143,7 @@ impl App {
     /// Move the simulated riders on `dt` seconds: they send updates, the
     /// store eases them to a position each frame.
     pub(super) fn step_crowd(&mut self, dt: f64) {
+        self.keep_virtual_riders();
         let route = &self.routes[self.route_idx];
         self.others
             .set_lap((route.shape() == route::Shape::Loop).then_some(route.length));
@@ -147,28 +156,41 @@ impl App {
             }
         }
         if let Some(bots) = &mut self.bots {
-            let me = self.ride.route_pos();
+            let you = Me {
+                d: self.ride.route_pos(),
+                speed: self.ride.speed,
+                forward: !self.ride.going_back,
+                length: route.length,
+                lap: route.shape() == route::Shape::Loop,
+            };
             if !bots.placed() {
-                bots.place(me);
+                bots.place(you, self.others.real_spots());
             }
             let rolling = self.ride.state == ride::State::Running;
             if rolling {
-                // They ride forward: you shelter them only if you do too.
-                let shelter = if self.ride.going_back { f64::MIN } else { me };
-                bots.step(dt, shelter, self.others.human_spots(), |d| route.grade(d));
+                bots.step(
+                    dt,
+                    you,
+                    self.others.human_motion(),
+                    self.others.real_spots(),
+                    |d| route.grade(d),
+                );
             }
             for r in bots.riders(rolling) {
                 self.others.apply_virtual(r.update, r.dress, r.name);
+            }
+            for id in bots.drain_gone() {
+                self.others.remove(id);
             }
         }
         self.others.set_me(self.ride.route_pos());
         self.others.step(dt);
     }
 
-    /// The virtual riders go with the ride (`--bots 3` gives the next ride
-    /// three more).
+    /// The virtual riders go with the ride (`--bots N` gives the next ride
+    /// N more, the Fill setting its own once the ride is up).
     pub(super) fn end_bots(&mut self) {
-        self.bots = self.bots_arg.then(|| Bots::new(bots_seed()));
+        self.bots = self.bots_arg.map(bots_for);
         self.bots_declined = false;
         self.others.clear_virtual();
     }

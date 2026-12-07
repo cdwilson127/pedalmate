@@ -255,6 +255,29 @@ impl App {
             );
             row(
                 ui,
+                "Virtual riders on an empty road",
+                "Riders made on this computer, never sent to anyone: only you see them. \
+                 Ask me offers three when the road is empty. Fill keeps the road at 3, 5 \
+                 or 10 riders: real riders come first, and a virtual rider sits up and \
+                 drops back for each who arrives.",
+                |ui| {
+                    let now = self.store.settings.virtual_riders;
+                    let mut pick = now;
+                    egui::ComboBox::from_id_salt("virtual-riders")
+                        .selected_text(now.label())
+                        .show_ui(ui, |ui| {
+                            for c in crate::store::VirtualRiders::ALL {
+                                ui.selectable_value(&mut pick, c, c.label());
+                            }
+                        });
+                    if pick != now {
+                        self.store.settings.virtual_riders = pick;
+                        self.mark_dirty();
+                    }
+                },
+            );
+            row(
+                ui,
                 "Keep to the",
                 "Which side of the road you ride on, and so which side riders coming                  the other way are on. Starts as your region's.",
                 |ui| {
