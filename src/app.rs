@@ -267,6 +267,9 @@ pub struct App {
     last_route_pos: f64,
     /// When this frame's `logic` started and the last `ui` ended.
     frame_marks: (Option<Instant>, Option<Instant>),
+    /// How much the card over the 3D view while its land is built still
+    /// covers it (1 while building, fading to 0 once the land is there).
+    land_cover: f32,
     /// `VELOFORGE_STILL=metres`, for comparing screenshots: the 3D view
     /// holds the rider at that distance with its clock stopped.
     still: Option<f64>,
@@ -428,6 +431,7 @@ impl App {
             keep_riding: false,
             awake: Default::default(),
             last_route_pos: 0.0,
+            land_cover: 1.0,
             frame_marks: (None, None),
             still: std::env::var("VELOFORGE_STILL")
                 .ok()
@@ -1187,6 +1191,14 @@ impl eframe::App for App {
         self.pump_events();
         self.auto_start();
         self.tick_ride();
+        // The land for the next ride is built while it is chosen (on Home,
+        // say), so the 3D view has it sooner.
+        let s = &self.store.settings;
+        if s.view_3d && s.gpu_3d && self.gpu_capable && self.gpu.error().is_none() {
+            let d = self.still.unwrap_or(self.ride.route_pos());
+            self.gpu
+                .start_land(&self.routes[self.route_idx], d, s.camera);
+        }
         self.check_auto_finish();
         self.check_picked_file();
         self.pump_icu();

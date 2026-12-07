@@ -418,6 +418,9 @@ struct FrameData {
     terrain: Option<Arc<TerrainData>>,
     /// New distant land to upload, when there is some.
     far: Option<Arc<FarData>>,
+    /// The route drawn: distant land and mountains built for another are
+    /// not drawn.
+    route_id: String,
 }
 
 struct CurrentTerrain {
@@ -652,6 +655,44 @@ impl GpuWorld {
         (self.prep_ms, paint)
     }
 
+    /// Ride `route` from here on: what was built for another is let go.
+    fn set_route(&mut self, route: &Route) {
+        if self
+            .route
+            .as_ref()
+            .is_none_or(|r| r.id != route.id || r.length != route.length)
+        {
+            self.route = Some(Arc::new(route.clone()));
+            self.water_side = inside_of(route);
+            self.terrain = None;
+            self.pending = false;
+            self.initialised = false;
+        }
+    }
+
+    /// Start building the land for riding `route` from `d` metres along
+    /// it, seen from `camera`, before the 3D view shows it (from Home, say),
+    /// so it is there sooner. Does nothing once it is built or on its way.
+    pub fn start_land(&mut self, route: &Route, d: f64, camera: crate::world::Camera) {
+        self.set_route(route);
+        if self.terrain.is_some() || self.pending {
+            return;
+        }
+        // Where `draw` would ask for it on the first frame.
+        let ([cx, _, cz], target) = camera.rig(route, d, crate::world::LANE);
+        let ahead = look_ahead(cx, cz, (target[0] - cx).atan2(target[2] - cz));
+        if let Some(r) = &self.route {
+            self.worker.request(r.clone(), ahead.0, ahead.1, true);
+            self.pending = true;
+        }
+    }
+
+    /// Whether the land of the route last drawn is there to be seen (until
+    /// it is, the view shows the previous route's land or none).
+    pub fn land_ready(&self) -> bool {
+        self.terrain.is_some()
+    }
+
     pub fn draw(
         &mut self,
         painter: &egui::Painter,
@@ -678,17 +719,7 @@ impl GpuWorld {
         let (route, dt) = (scene.route, scene.dt);
         let d = scene.riders.first().map(|r| r.d).unwrap_or(0.0);
         self.time += dt;
-        if self
-            .route
-            .as_ref()
-            .is_none_or(|r| r.id != route.id || r.length != route.length)
-        {
-            self.route = Some(Arc::new(route.clone()));
-            self.water_side = inside_of(route);
-            self.terrain = None;
-            self.pending = false;
-            self.initialised = false;
-        }
+        self.set_route(route);
         let route_arc = self.route.clone().unwrap();
 
         // --- camera (world space: x east, z north) ----------------------
@@ -726,7 +757,9 @@ impl GpuWorld {
             Some(t) => needs_new_window(ahead, (t.ox, t.oz)),
         };
         if needs && !self.pending {
-            self.worker.request(route_arc.clone(), ahead.0, ahead.1);
+            let hurry = self.terrain.is_none();
+            self.worker
+                .request(route_arc.clone(), ahead.0, ahead.1, hurry);
             self.pending = true;
         }
         let mut upload = None;
@@ -1269,6 +1302,7 @@ impl GpuWorld {
             lamp_dir,
             terrain: upload,
             far,
+            route_id: route.id.clone(),
         };
 
         let state = self.gl.clone();
@@ -4186,7 +4220,11 @@ impl GlState {
                 self.draw_terrain(gl, &f.vp, count, Some(f.cam));
                 // The distant land, out to the mountains, where the
                 // window does not reach (the shader leaves out the rest).
-                if let Some(far) = &self.far {
+                let far_here = self
+                    .far_data
+                    .as_ref()
+                    .is_some_and(|d| d.route_id == f.route_id);
+                if let Some(far) = self.far.as_ref().filter(|_| far_here) {
                     let (fvao, fcount) = (far.vao, far.count);
                     self.common(gl, "terrain_far", f);
                     let p = self.programs.get_mut("terrain_far").unwrap();
@@ -4203,7 +4241,10 @@ impl GlState {
             }
 
             // The mountains beyond the distant land, nearest first.
-            let mountains = self.mountains.as_ref().zip(self.far_data.as_ref());
+            let mountains = self
+                .mountains
+                .as_ref()
+                .zip(self.far_data.as_ref().filter(|d| d.route_id == f.route_id));
             if let Some((b, far)) = mountains.filter(|_| f.look.mountains) {
                 let vao = b.vao;
                 // From the distant land's centre, lowered with it (`upload_far`).

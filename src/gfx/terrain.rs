@@ -1106,41 +1106,23 @@ impl RouteGeo {
 
     /// The distant land around (`cx`, `cz`): the land's own heights on a
     /// coarse grid, with no trees or buildings (too small to see there).
+    #[cfg(test)]
     pub fn build_far(&self, cx: f64, cz: f64) -> FarData {
+        self.build_far_on(cx, cz, RIDING_THREADS)
+    }
+
+    /// `build_far` on up to `threads` threads.
+    pub fn build_far_on(&self, cx: f64, cz: f64, threads: usize) -> FarData {
         let (size, n) = (FAR_SIZE, FAR_VERTS);
         let cell = size / (n - 1) as f64;
         let ox = (cx / cell).round() * cell;
         let oz = (cz / cell).round() * cell;
         let (x0, z0) = (ox - size / 2.0, oz - size / 2.0);
         let m = n + 2;
-        // Row by row on two threads (more would take cores the app and the
-        // driver need: on a four-core laptop frames slowed while it built).
-        let threads = std::thread::available_parallelism()
-            .map_or(1, |n| n.get())
-            .clamp(1, 2);
-        let rows: Vec<usize> = (0..m).collect();
-        let mut samples = Vec::with_capacity(m * m);
-        std::thread::scope(|sc| {
-            let parts: Vec<_> = rows
-                .chunks(m.div_ceil(threads))
-                .map(|js| {
-                    sc.spawn(move || {
-                        let mut out = Vec::with_capacity(js.len() * m);
-                        for &j in js {
-                            for i in 0..m {
-                                out.push(self.sample(
-                                    x0 + (i as f64 - 1.0) * cell,
-                                    z0 + (j as f64 - 1.0) * cell,
-                                ));
-                            }
-                        }
-                        out
-                    })
-                })
-                .collect();
-            for p in parts {
-                samples.extend(p.join().expect("distant land"));
-            }
+        let samples = by_rows(m, threads, |j| {
+            (0..m)
+                .map(|i| self.sample(x0 + (i as f64 - 1.0) * cell, z0 + (j as f64 - 1.0) * cell))
+                .collect()
         });
         let at = |i: usize, j: usize| &samples[j * m + i];
         let mut verts = Vec::with_capacity(n * n * TERRAIN_STRIDE);
@@ -1171,7 +1153,7 @@ impl RouteGeo {
                 indices.extend_from_slice(&[a, c, b, b, c, c + 1]);
             }
         }
-        let (pts, ground, edge_normals) = self.mountain_input(ox, oz, &verts);
+        let (pts, ground, edge_normals) = self.mountain_input_on(ox, oz, &verts, threads);
         let mountains = mountains::build(&self.mountains, &pts, &ground, &edge_normals);
         FarData {
             ox,
@@ -1186,12 +1168,24 @@ impl RouteGeo {
     /// What the mountains' mesh beyond the distant land centred on (`ox`,
     /// `oz`) is made from (`mountains::build`): where its vertices are, the
     /// land there, and the distant land's normals along its edge.
+    #[cfg(test)]
     #[allow(clippy::type_complexity)]
     pub fn mountain_input(
         &self,
         ox: f64,
         oz: f64,
         verts: &[f32],
+    ) -> (Vec<[f64; 2]>, Vec<mountains::Ground>, Vec<[f32; 3]>) {
+        self.mountain_input_on(ox, oz, verts, RIDING_THREADS)
+    }
+
+    #[allow(clippy::type_complexity)]
+    fn mountain_input_on(
+        &self,
+        ox: f64,
+        oz: f64,
+        verts: &[f32],
+        threads: usize,
     ) -> (Vec<[f64; 2]>, Vec<mountains::Ground>, Vec<[f32; 3]>) {
         // The mountains beyond, from the land's edge out: the first ring
         // is the edge itself (between its vertices, along the line between
@@ -1224,12 +1218,10 @@ impl RouteGeo {
                 .max(1e-6);
             edge_normals.push([nn[0] / l, nn[1] / l, nn[2] / l]);
         }
-        // The rest on two threads (some 50,000 points, a fifth of a second
-        // on one; more would take cores the app and the driver need).
+        // The rest shared between threads (some 50,000 points, a fifth of
+        // a second on one).
         let rest = &pts[seam.len()..];
-        let threads = std::thread::available_parallelism()
-            .map_or(1, |n| n.get())
-            .clamp(1, 2);
+        let threads = threads.clamp(1, cores());
         let chunk = rest.len().div_ceil(threads);
         std::thread::scope(|sc| {
             let parts: Vec<_> = rest
@@ -1249,8 +1241,22 @@ impl RouteGeo {
         (pts, ground, edge_normals)
     }
 
+    #[cfg(test)]
     /// Build a square window of terrain centred on (cx, cz).
     pub fn build_window(&self, cx: f64, cz: f64, size: f64, n: usize) -> TerrainData {
+        self.build_window_on(cx, cz, size, n, RIDING_THREADS)
+    }
+
+    /// `build_window` on up to `threads` threads. The land comes out the
+    /// same on any number.
+    pub fn build_window_on(
+        &self,
+        cx: f64,
+        cz: f64,
+        size: f64,
+        n: usize,
+        threads: usize,
+    ) -> TerrainData {
         let cell = size / (n - 1) as f64;
         // Snap to the grid so overlapping windows produce identical vertices.
         let ox = (cx / cell).round() * cell;
@@ -1259,13 +1265,11 @@ impl RouteGeo {
         let z0 = oz - size / 2.0;
         // One-cell border for normals.
         let m = n + 2;
-        let mut samples = Vec::with_capacity(m * m);
-        for j in 0..m {
-            for i in 0..m {
-                samples
-                    .push(self.sample(x0 + (i as f64 - 1.0) * cell, z0 + (j as f64 - 1.0) * cell));
-            }
-        }
+        let mut samples = by_rows(m, threads, |j| {
+            (0..m)
+                .map(|i| self.sample(x0 + (i as f64 - 1.0) * cell, z0 + (j as f64 - 1.0) * cell))
+                .collect()
+        });
         // The road bed: no point of the land's triangles under a road
         // higher than just below its surface, whichever stretch of road it
         // is (so no bank rises over the road, at a hairpin's legs too).
@@ -1274,9 +1278,11 @@ impl RouteGeo {
         // of its triangles asks: worked out from the land as shaped, so a
         // point comes out the same in every window. Land beside the road
         // keeps its height.
-        let mut drop = vec![0.0f64; m * m];
         let near = ROAD_HALF_WIDTH + cell * std::f64::consts::SQRT_2;
-        for j in 0..m - 1 {
+        // Each row of cells lists the drops its triangles ask of their
+        // corners (the most of them is taken after, in any order).
+        let asks = by_rows(m - 1, threads, |j| {
+            let mut asks = Vec::new();
             for i in 0..m - 1 {
                 let (a, b, c, d) = (
                     j * m + i,
@@ -1306,17 +1312,22 @@ impl RouteGeo {
                         self.surface_from(&roads, x + u * cell, z + v * cell)
                     });
                     for (k, &(v, _, _)) in tri.iter().enumerate() {
-                        drop[v] = drop[v].max(lower[k]);
+                        asks.push((v, lower[k]));
                     }
                 }
             }
+            asks
+        });
+        let mut drop = vec![0.0f64; m * m];
+        for (v, lower) in asks {
+            drop[v] = drop[v].max(lower);
         }
         for (s, d) in samples.iter_mut().zip(&drop) {
             s.h -= d;
         }
         let at = |i: usize, j: usize| &samples[j * m + i];
-        let mut verts = Vec::with_capacity(n * n * TERRAIN_STRIDE);
-        for j in 0..n {
+        let verts = by_rows(n, threads, |j| {
+            let mut row = Vec::with_capacity(n * TERRAIN_STRIDE);
             for i in 0..n {
                 let s = at(i + 1, j + 1);
                 let dhdx = (at(i + 2, j + 1).h - at(i, j + 1).h) / (2.0 * cell);
@@ -1326,7 +1337,7 @@ impl RouteGeo {
                 let wx = x0 + i as f64 * cell;
                 let wz = z0 + j as f64 * cell;
                 // Render space: x east, y up, z = -north (right handed).
-                verts.extend_from_slice(&[
+                row.extend_from_slice(&[
                     (wx - ox) as f32,
                     s.h as f32,
                     -(wz - oz) as f32,
@@ -1337,7 +1348,8 @@ impl RouteGeo {
                     s.forest as f32,
                 ]);
             }
-        }
+            row
+        });
         // Triangles in square tiles, each a run of the index list with its
         // bounding box, so tiles out of view can be skipped when drawing.
         let mut indices = Vec::with_capacity((n - 1) * (n - 1) * 6);
@@ -1393,7 +1405,7 @@ impl RouteGeo {
                 hd + (hc - hd) * (1.0 - fx) + (hb - hd) * (1.0 - fz)
             }
         };
-        let (instances, shadows) = self.scatter(ox, oz, x0, z0, size, &ground);
+        let (instances, shadows) = self.scatter(ox, oz, x0, z0, size, &ground, threads);
         TerrainData {
             tiles,
             ox,
@@ -2430,6 +2442,7 @@ impl RouteGeo {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn scatter(
         &self,
         ox: f64,
@@ -2437,10 +2450,9 @@ impl RouteGeo {
         x0: f64,
         z0: f64,
         size: f64,
-        ground: &dyn Fn(f64, f64) -> f64,
+        ground: &(dyn Fn(f64, f64) -> f64 + Sync),
+        threads: usize,
     ) -> ([Vec<f32>; KINDS], Vec<f32>) {
-        let mut out: [Vec<f32>; KINDS] = Default::default();
-        let mut shadows = Vec::new();
         let s = self.seed;
         let rel = |x: f64, z: f64| ((x - ox) as f32, (-(z - oz)) as f32);
         let cell = 11.0;
@@ -2453,136 +2465,164 @@ impl RouteGeo {
             .iter()
             .filter(|b| b.x >= x0 && b.x <= x0 + size && b.z >= z0 && b.z <= z0 + size)
             .collect();
-        for gj in gj0..gj0 + cells {
-            for gi in gi0..gi0 + cells {
-                let mut rng = Rng(hash2(gi, gj, s + 77));
-                let x = (gi as f64 + rng.next()) * cell;
-                let z = (gj as f64 + rng.next()) * cell;
-                let smp = self.sample(x, z);
-                let gh = ground(x, z) as f32;
-                if smp.water || smp.dist < 9.5 || !self.room_to_stand(x, z, 3.0, ground) {
-                    continue;
-                }
-                // Nothing grows where a building stands.
-                if farms
-                    .iter()
-                    .any(|b| (x - b.x).powi(2) + (z - b.z).powi(2) < (b.reach + 2.0).powi(2))
-                {
-                    continue;
-                }
-                let spot = Spot {
-                    forest: smp.forest,
-                    dist: smp.dist,
-                };
-                if japan
-                    && self.japanese_woods(
-                        (gi, gj),
-                        (x, z),
-                        &smp,
-                        ground,
-                        &rel,
-                        &farms,
-                        &mut out,
-                        &mut shadows,
-                    )
-                {
-                    continue;
-                }
-                // Bales lie in mown fields, open and away from the road; with
-                // numbers of their own, so the trees stay where they were.
-                if let Some(b) = self.bale(&palette, gi, gj, x, z, &spot, ground) {
+        // Each cell has numbers of its own, so rows of cells can be worked
+        // out apart and put back in order.
+        let rows = |gjs: std::ops::Range<i64>| {
+            let mut out: [Vec<f32>; KINDS] = Default::default();
+            let mut shadows = Vec::new();
+            for gj in gjs {
+                for gi in gi0..gi0 + cells {
+                    let mut rng = Rng(hash2(gi, gj, s + 77));
+                    let x = (gi as f64 + rng.next()) * cell;
+                    let z = (gj as f64 + rng.next()) * cell;
+                    let smp = self.sample(x, z);
+                    let gh = ground(x, z) as f32;
+                    if smp.water || smp.dist < 9.5 || !self.room_to_stand(x, z, 3.0, ground) {
+                        continue;
+                    }
+                    // Nothing grows where a building stands.
+                    if farms
+                        .iter()
+                        .any(|b| (x - b.x).powi(2) + (z - b.z).powi(2) < (b.reach + 2.0).powi(2))
+                    {
+                        continue;
+                    }
+                    let spot = Spot {
+                        forest: smp.forest,
+                        dist: smp.dist,
+                    };
+                    if japan
+                        && self.japanese_woods(
+                            (gi, gj),
+                            (x, z),
+                            &smp,
+                            ground,
+                            &rel,
+                            &farms,
+                            &mut out,
+                            &mut shadows,
+                        )
+                    {
+                        continue;
+                    }
+                    // Bales lie in mown fields, open and away from the road; with
+                    // numbers of their own, so the trees stay where they were.
+                    if let Some(b) = self.bale(&palette, gi, gj, x, z, &spot, ground) {
+                        let (rx, rz) = rel(x, z);
+                        for (dx, dz) in b.at {
+                            let (bx, bz) = (x + dx, z + dz);
+                            let (px, pz) = rel(bx, bz);
+                            let h = lowest(ground, bx, bz, BALE_FOOT) as f32;
+                            out[BALE].extend_from_slice(&[
+                                px,
+                                h - 0.06,
+                                pz,
+                                b.rot,
+                                1.0,
+                                1.0,
+                                b.tint[0],
+                                b.tint[1],
+                                b.tint[2],
+                            ]);
+                        }
+                        shadows.extend_from_slice(&[rx, gh + 0.08, rz, 1.1]);
+                        continue;
+                    }
+                    // Fields are kept clear.
+                    if self.in_field(x, z, &smp, ground) {
+                        continue;
+                    }
+                    let r = rng.next();
                     let (rx, rz) = rel(x, z);
-                    for (dx, dz) in b.at {
-                        let (bx, bz) = (x + dx, z + dz);
-                        let (px, pz) = rel(bx, bz);
-                        let h = lowest(ground, bx, bz, BALE_FOOT) as f32;
-                        out[BALE].extend_from_slice(&[
-                            px,
-                            h - 0.06,
-                            pz,
-                            b.rot,
-                            1.0,
-                            1.0,
-                            b.tint[0],
-                            b.tint[1],
-                            b.tint[2],
-                        ]);
+                    match palette.cover(&spot, r) {
+                        // Japan's open land is left open: its trees are planted
+                        // (`japanese_woods`, `japanese_roadside`).
+                        Some(Cover::Tree) if japan => {}
+                        Some(Cover::Tree) => {
+                            let t = palette.tree(&spot, || rng.next());
+                            let tall = 0.7 + 0.6 * rng.next() + smp.forest * 0.3;
+                            let height = t.height * tall;
+                            let width = height * t.width * (0.85 + 0.3 * rng.next());
+                            // Each tree has its own shade of green, some a little yellower.
+                            let tint = 0.78 + 0.44 * rng.next() as f32;
+                            let warm = (rng.next() as f32).powi(2) * t.warm;
+                            let rot = rng.next() * std::f64::consts::TAU;
+                            let foot = lowest(ground, x, z, TREE_FOOT * width) as f32;
+                            out[t.kind].extend_from_slice(&[
+                                rx,
+                                foot - 0.2,
+                                rz,
+                                rot as f32,
+                                width as f32,
+                                height as f32,
+                                tint * (0.95 + 0.4 * warm),
+                                tint * (1.0 + 0.08 * warm),
+                                tint * (0.9 - 0.3 * warm),
+                            ]);
+                            shadows.extend_from_slice(&[rx, gh + 0.08, rz, width as f32 * 0.5]);
+                        }
+                        Some(Cover::Bush) => {
+                            let height = 1.2 + 1.8 * rng.next();
+                            let width = height * (1.2 + 0.8 * rng.next());
+                            let tint = 0.8 + 0.4 * rng.next() as f32;
+                            let rot = rng.next() * std::f64::consts::TAU;
+                            let foot = lowest(ground, x, z, BUSH_FOOT * width) as f32;
+                            out[BUSH].extend_from_slice(&[
+                                rx,
+                                foot - 0.15,
+                                rz,
+                                rot as f32,
+                                width as f32,
+                                height as f32,
+                                tint,
+                                tint,
+                                tint * 0.9,
+                            ]);
+                            shadows.extend_from_slice(&[rx, gh + 0.08, rz, width as f32 * 0.55]);
+                        }
+                        Some(Cover::Rock) => {
+                            let size = 1.0 + 3.5 * rng.next().powi(2);
+                            let g = 0.8 + 0.3 * rng.next() as f32;
+                            let rot = rng.next() * std::f64::consts::TAU;
+                            let foot = lowest(ground, x, z, ROCK_FOOT * size) as f32;
+                            out[ROCK].extend_from_slice(&[
+                                rx,
+                                foot - size as f32 * 0.25,
+                                rz,
+                                rot as f32,
+                                size as f32,
+                                size as f32 * 0.7,
+                                g,
+                                g,
+                                g,
+                            ]);
+                        }
+                        None => {}
                     }
-                    shadows.extend_from_slice(&[rx, gh + 0.08, rz, 1.1]);
-                    continue;
-                }
-                // Fields are kept clear.
-                if self.in_field(x, z, &smp, ground) {
-                    continue;
-                }
-                let r = rng.next();
-                let (rx, rz) = rel(x, z);
-                match palette.cover(&spot, r) {
-                    // Japan's open land is left open: its trees are planted
-                    // (`japanese_woods`, `japanese_roadside`).
-                    Some(Cover::Tree) if japan => {}
-                    Some(Cover::Tree) => {
-                        let t = palette.tree(&spot, || rng.next());
-                        let tall = 0.7 + 0.6 * rng.next() + smp.forest * 0.3;
-                        let height = t.height * tall;
-                        let width = height * t.width * (0.85 + 0.3 * rng.next());
-                        // Each tree has its own shade of green, some a little yellower.
-                        let tint = 0.78 + 0.44 * rng.next() as f32;
-                        let warm = (rng.next() as f32).powi(2) * t.warm;
-                        let rot = rng.next() * std::f64::consts::TAU;
-                        let foot = lowest(ground, x, z, TREE_FOOT * width) as f32;
-                        out[t.kind].extend_from_slice(&[
-                            rx,
-                            foot - 0.2,
-                            rz,
-                            rot as f32,
-                            width as f32,
-                            height as f32,
-                            tint * (0.95 + 0.4 * warm),
-                            tint * (1.0 + 0.08 * warm),
-                            tint * (0.9 - 0.3 * warm),
-                        ]);
-                        shadows.extend_from_slice(&[rx, gh + 0.08, rz, width as f32 * 0.5]);
-                    }
-                    Some(Cover::Bush) => {
-                        let height = 1.2 + 1.8 * rng.next();
-                        let width = height * (1.2 + 0.8 * rng.next());
-                        let tint = 0.8 + 0.4 * rng.next() as f32;
-                        let rot = rng.next() * std::f64::consts::TAU;
-                        let foot = lowest(ground, x, z, BUSH_FOOT * width) as f32;
-                        out[BUSH].extend_from_slice(&[
-                            rx,
-                            foot - 0.15,
-                            rz,
-                            rot as f32,
-                            width as f32,
-                            height as f32,
-                            tint,
-                            tint,
-                            tint * 0.9,
-                        ]);
-                        shadows.extend_from_slice(&[rx, gh + 0.08, rz, width as f32 * 0.55]);
-                    }
-                    Some(Cover::Rock) => {
-                        let size = 1.0 + 3.5 * rng.next().powi(2);
-                        let g = 0.8 + 0.3 * rng.next() as f32;
-                        let rot = rng.next() * std::f64::consts::TAU;
-                        let foot = lowest(ground, x, z, ROCK_FOOT * size) as f32;
-                        out[ROCK].extend_from_slice(&[
-                            rx,
-                            foot - size as f32 * 0.25,
-                            rz,
-                            rot as f32,
-                            size as f32,
-                            size as f32 * 0.7,
-                            g,
-                            g,
-                            g,
-                        ]);
-                    }
-                    None => {}
                 }
             }
+            (out, shadows)
+        };
+        let threads = threads.clamp(1, cores());
+        let per = (cells as usize).div_ceil(threads) as i64;
+        let parts: Vec<_> = std::thread::scope(|sc| {
+            let rows = &rows;
+            let handles: Vec<_> = (gj0..gj0 + cells)
+                .step_by(per as usize)
+                .map(|first| sc.spawn(move || rows(first..(first + per).min(gj0 + cells))))
+                .collect();
+            handles
+                .into_iter()
+                .map(|h| h.join().expect("scattering"))
+                .collect()
+        });
+        let mut out: [Vec<f32>; KINDS] = Default::default();
+        let mut shadows = Vec::new();
+        for (o, sh) in parts {
+            for (all, part) in out.iter_mut().zip(o) {
+                all.extend(part);
+            }
+            shadows.extend(sh);
         }
         self.walls(x0, z0, size, &rel, ground, &mut out[WALL]);
         if japan {
@@ -2783,6 +2823,45 @@ struct Request {
     route: Arc<Route>,
     cx: f64,
     cz: f64,
+    /// Nothing of this route's land is shown yet: build it on every core.
+    hurry: bool,
+}
+
+/// Threads for building land while riding: two. More took cores the app
+/// and the graphics driver need (on a four-core laptop frames slowed while
+/// it built).
+pub const RIDING_THREADS: usize = 2;
+
+/// The computer's cores (at least one).
+pub fn cores() -> usize {
+    std::thread::available_parallelism().map_or(1, |n| n.get())
+}
+
+/// `row(j)` for each `j` in `0..rows`, one after another in one list, the
+/// rows shared between up to `threads` threads.
+fn by_rows<T: Send>(rows: usize, threads: usize, row: impl Fn(usize) -> Vec<T> + Sync) -> Vec<T> {
+    let threads = threads.clamp(1, cores()).min(rows.max(1));
+    if threads == 1 {
+        return (0..rows).flat_map(&row).collect();
+    }
+    let per = rows.div_ceil(threads);
+    let row = &row;
+    std::thread::scope(|sc| {
+        let parts: Vec<_> = (0..rows)
+            .step_by(per)
+            .map(|first| {
+                sc.spawn(move || {
+                    (first..(first + per).min(rows))
+                        .flat_map(row)
+                        .collect::<Vec<T>>()
+                })
+            })
+            .collect();
+        parts
+            .into_iter()
+            .flat_map(|p| p.join().expect("land rows"))
+            .collect()
+    })
 }
 
 /// Builds terrain windows off the UI thread.
@@ -2832,7 +2911,11 @@ impl Worker {
                             g
                         }
                     };
-                    let data = g.build_window(req.cx, req.cz, WINDOW_SIZE, WINDOW_VERTS);
+                    // While riding, two threads; with nothing shown yet,
+                    // every core (there are no frames to keep smooth).
+                    let threads = if req.hurry { cores() } else { RIDING_THREADS };
+                    let data =
+                        g.build_window_on(req.cx, req.cz, WINDOW_SIZE, WINDOW_VERTS, threads);
                     if done_tx.send(Built::Window(Box::new(data))).is_err() {
                         break;
                     }
@@ -2844,7 +2927,7 @@ impl Worker {
                             *id != req.route.id || (req.cx - x).hypot(req.cz - z) > FAR_MOVE
                         });
                     if stale {
-                        let far = g.build_far(req.cx, req.cz);
+                        let far = g.build_far_on(req.cx, req.cz, threads);
                         far_at = Some((req.route.id.clone(), far.ox, far.oz));
                         if done_tx.send(Built::Far(far)).is_err() {
                             break;
@@ -2856,8 +2939,15 @@ impl Worker {
         Worker { tx, rx }
     }
 
-    pub fn request(&self, route: Arc<Route>, cx: f64, cz: f64) {
-        let _ = self.tx.send(Request { route, cx, cz });
+    /// Build the land round (cx, cz); `hurry` when none of the route's
+    /// land is shown yet.
+    pub fn request(&self, route: Arc<Route>, cx: f64, cz: f64, hurry: bool) {
+        let _ = self.tx.send(Request {
+            route,
+            cx,
+            cz,
+            hurry,
+        });
     }
 }
 
@@ -2866,6 +2956,35 @@ mod tests {
     use super::*;
     use crate::route;
     use crate::route::Scenery;
+
+    /// The land is the same however many threads build it: a route of
+    /// each scenery, near land (with what stands on it) and distant land
+    /// (with its mountains), on one thread and on several.
+    #[test]
+    fn land_is_the_same_on_any_number_of_threads() {
+        let mut sceneries = Vec::new();
+        for r in route::builtin() {
+            if sceneries.contains(&r.scenery) {
+                continue;
+            }
+            sceneries.push(r.scenery);
+            let g = RouteGeo::new(&r);
+            let p = r.at(r.length * 0.3);
+            let one = g.build_window_on(p.x, p.z, WINDOW_SIZE, WINDOW_VERTS, 1);
+            for threads in [2, 3, 8] {
+                let many = g.build_window_on(p.x, p.z, WINDOW_SIZE, WINDOW_VERTS, threads);
+                assert_eq!(one.verts, many.verts, "{}: land, {threads} threads", r.name);
+                assert_eq!(one.indices, many.indices, "{}", r.name);
+                assert_eq!(one.instances, many.instances, "{}: objects", r.name);
+                assert_eq!(one.shadows, many.shadows, "{}: shadows", r.name);
+            }
+            let one = g.build_far_on(p.x, p.z, 1);
+            let many = g.build_far_on(p.x, p.z, 5);
+            assert_eq!(one.verts, many.verts, "{}: distant land", r.name);
+            assert_eq!(one.mountains, many.mountains, "{}: mountains", r.name);
+        }
+        assert!(sceneries.len() >= 4);
+    }
 
     /// Nothing stands on the rice paddies: no tree, bush, rock, tea row
     /// or building anywhere the ground is painted as a paddy (the land
@@ -3092,7 +3211,7 @@ mod tests {
         let r = Arc::new(route::builtin()[0].clone());
         let w = Worker::spawn();
         let p = r.at(100.0);
-        w.request(r.clone(), p.x, p.z);
+        w.request(r.clone(), p.x, p.z, true);
         let (mut window, mut far) = (false, false);
         // Both come in about a second, but on a busy machine (a CI runner
         // building land in many tests at once) much later: this checks they
