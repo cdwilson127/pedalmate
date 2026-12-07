@@ -122,7 +122,7 @@ fn a_snapshot_puts_named_riders_with_their_kit_on_the_road() {
         bike: None,
         tag: None,
     };
-    let figs = r.figures(250.0, &like);
+    let figs = r.figures(250.0, &like, true);
     let by_key = |k: u32| {
         figs.iter()
             .find(|f| f.key == crate::world::REMOTE + k)
