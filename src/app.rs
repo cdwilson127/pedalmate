@@ -254,6 +254,12 @@ pub struct App {
     demo: bool,
     /// `--bench`: measuring how fast the 3D view draws.
     bench: Option<Bench>,
+    /// `--quality` and `--cap`, for this run only.
+    quality_arg: Option<crate::gfx::Quality>,
+    cap_arg: Option<usize>,
+    /// `--riders`: simulated riders, and the store they ride through.
+    crowd: Option<crate::group::sim::Crowd>,
+    others: crate::group::riders::Riders,
     /// The ride finishing by itself (its workout done, or a point-to-point
     /// finish reached): since when, and why.
     auto_finish: Option<(Instant, &'static str)>,
@@ -423,6 +429,10 @@ impl App {
             curve_failed: Default::default(),
             demo: false,
             bench: None,
+            quality_arg: None,
+            cap_arg: None,
+            crowd: None,
+            others: Default::default(),
             auto_finish: None,
             picking: None,
             keep_riding: false,
@@ -531,6 +541,7 @@ impl App {
                 app.routes[i] = app.routes[i].reversed();
             }
             app.demo = true;
+            app.run_args(&args);
             app.dev.send(Cmd::SimEnable(true));
             // `--gears`: ride with virtual shifting (not saved as a setting).
             app.gears_arg = args.iter().any(|a| a == "--gears");
@@ -1013,6 +1024,7 @@ impl App {
         // integrate in small steps so physics and timing stay accurate.
         let mut dt = self.last_frame.elapsed().as_secs_f64().min(5.0);
         self.last_frame = Instant::now();
+        self.step_crowd(dt);
         let s = &self.store.settings;
         let live = Live {
             power: fresh(&self.metrics.power).unwrap_or(0.0),

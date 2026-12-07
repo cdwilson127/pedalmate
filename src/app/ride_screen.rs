@@ -525,6 +525,7 @@ impl App {
             dt,
             bike: s.aero_bike.then_some(s.bike_colour),
             bottle: s.bottle_colour,
+            cap: None,
         }
     }
 
@@ -588,7 +589,7 @@ impl App {
             self.notify("Using the simple 3D view (the detailed one is not supported here — see the log in Devices)");
         }
         let riders = self.scene_riders();
-        let scene = Self::scene_of(
+        let mut scene = Self::scene_of(
             &self.store.settings,
             &self.routes[self.route_idx],
             riders,
@@ -596,17 +597,19 @@ impl App {
             dt,
             self.store.settings.camera,
         );
+        scene.cap = self.cap_arg;
+        let quality = self.quality_arg.unwrap_or(self.store.settings.gfx_quality);
         let plan = self.hud_plan(view, controls);
         let gpu = self.store.settings.gpu_3d && self.gpu_capable && self.gpu.error().is_none();
         let clip = painter.with_clip_rect(view);
         if gpu {
             let s = &self.store.settings;
             let scale = match s.resolution {
-                0 => s.gfx_quality.render_scale(),
+                0 => quality.render_scale(),
                 pct => pct as f32 / 100.0,
             };
             self.gpu
-                .draw(&clip, view, &scene, s.gfx_quality, scale, &plan.glass());
+                .draw(&clip, view, &scene, quality, scale, &plan.glass());
             if self.bench.is_some() {
                 let gpu_ms = self.gpu.gpu_ms();
                 let size = (
@@ -700,6 +703,7 @@ impl App {
                 self.store.settings.shoe_colour,
             ]),
             paint: None,
+            bike: None,
             tag: None,
         }];
         if let Some(gap) = self.ride.companion_gap() {
@@ -724,8 +728,13 @@ impl App {
                 jersey,
                 kit: None,
                 paint: Some([jersey.r(), jersey.g(), jersey.b()]),
+                bike: None,
                 tag: Some(tag),
             });
+        }
+        if self.others.len() > 0 {
+            let others = self.others.figures(self.store.settings.ftp, &riders[0]);
+            riders.extend(others);
         }
         riders
     }

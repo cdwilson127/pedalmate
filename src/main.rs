@@ -13,6 +13,7 @@ mod devices;
 mod fit;
 mod gears;
 mod gfx;
+mod group;
 mod icu;
 mod migrate;
 mod plan;

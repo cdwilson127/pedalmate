@@ -2,8 +2,94 @@
 //! and the report printed at the end.
 
 use super::*;
+use crate::group::sim::{Crowd, Kits, Layout};
+
+/// The value after `name` on the command line, or stop with `why`.
+fn arg_value<T>(
+    args: &[String],
+    name: &str,
+    parse: impl Fn(&str) -> Option<T>,
+    why: &str,
+) -> Option<T> {
+    let i = args.iter().position(|a| a == name)?;
+    let value = args.get(i + 1).map(String::as_str).unwrap_or("");
+    match parse(value) {
+        Some(v) => Some(v),
+        None => {
+            eprintln!("pedalmate: {name} {value:?}: {why}");
+            std::process::exit(2);
+        }
+    }
+}
 
 impl App {
+    /// The command-line switches that shape a benchmark run (and a demo ride):
+    /// `--quality low|medium|high` (this run only, not saved), `--cap N`,
+    /// `--riders N`, `--layout bunch|spread`, `--kit same|mixed` and, for
+    /// `--bench`, `--repeat N`.
+    pub(super) fn run_args(&mut self, args: &[String]) {
+        let positive = |v: &str| v.parse::<usize>().ok().filter(|&n| n > 0);
+        self.quality_arg = arg_value(
+            args,
+            "--quality",
+            |v| match v {
+                "low" => Some(crate::gfx::Quality::Low),
+                "medium" => Some(crate::gfx::Quality::Medium),
+                "high" => Some(crate::gfx::Quality::High),
+                _ => None,
+            },
+            "use low, medium or high",
+        );
+        self.cap_arg = arg_value(args, "--cap", positive, "use a number of riders, 1 or more");
+        let layout = arg_value(args, "--layout", Layout::parse, "use bunch or spread");
+        let kits = arg_value(args, "--kit", Kits::parse, "use same or mixed");
+        let mut note = String::new();
+        if let Some(n) = arg_value(args, "--riders", positive, "use a number of riders") {
+            self.crowd = Some(Crowd::new(
+                n,
+                layout.unwrap_or(Layout::Bunch),
+                kits.unwrap_or(Kits::Same),
+            ));
+            note = format!(
+                "{n} simulated riders, {} layout, {} kit",
+                if layout == Some(Layout::Spread) {
+                    "spread"
+                } else {
+                    "bunch"
+                },
+                if kits == Some(Kits::Mixed) {
+                    "mixed"
+                } else {
+                    "same"
+                },
+            );
+        }
+        if let Some(n) = arg_value(args, "--repeat", positive, "use a number of runs") {
+            if let Some(b) = &mut self.bench {
+                b.repeat = n as u32;
+            }
+        }
+        if let Some(b) = &mut self.bench {
+            b.crowd = note;
+        }
+    }
+
+    /// Move the simulated riders on `dt` seconds: they send updates, the
+    /// store eases them to a position each frame.
+    pub(super) fn step_crowd(&mut self, dt: f64) {
+        let route = &self.routes[self.route_idx];
+        self.others
+            .set_lap((route.shape() == route::Shape::Loop).then_some(route.length));
+        if let Some(c) = &mut self.crowd {
+            let mut updates = Vec::new();
+            c.step(dt, self.ride.route_pos(), self.ride.speed, &mut updates);
+            for (u, dress) in updates {
+                self.others.apply(u, dress);
+            }
+        }
+        self.others.step(dt);
+    }
+
     /// How long to wait before drawing the next frame while riding: what is
     /// left of this frame's share of a second under the frame-rate limit, or
     /// nothing when there is no limit (the screen's own rate).
@@ -19,7 +105,7 @@ impl App {
         ctx.request_repaint();
         let now = Instant::now();
         let elapsed = now.duration_since(b.start).as_secs_f64();
-        if elapsed < Bench::WARM_UP {
+        if elapsed < b.warm_up {
             b.last = now;
             return;
         }
@@ -38,26 +124,33 @@ impl App {
             b.counts.push(c);
         }
         b.rows.push(BenchRow {
-            t: (elapsed - Bench::WARM_UP) as f32,
+            t: (elapsed - b.warm_up) as f32,
             ms,
             cpu: b.last_cpu,
             gpu: gpu_ms.map_or(0.0, |g| g.iter().sum()),
             show: other.map_or(0.0, |o| o[1]),
             land: self.gpu.land_uploads(),
+            drawn: self.gpu.drawn(),
         });
-        if elapsed < Bench::WARM_UP + b.secs {
+        if elapsed < b.warm_up + b.secs {
             return;
         }
-        let s = &self.store.settings;
+        let quality = self.quality_arg.unwrap_or(self.store.settings.gfx_quality);
         let report = b.report(
             env!("CARGO_PKG_VERSION"),
             &self.routes[self.route_idx].name,
-            s.gfx_quality.label(),
+            quality.label(),
             scale,
             size,
             &self.graphics,
         );
-        let csv = b.frames_csv();
+        b.close_run(report);
+        if b.runs.len() < b.repeat as usize {
+            b.next_run();
+            return;
+        }
+        let report = b.all_reports();
+        let csv = std::mem::take(&mut b.csv);
         println!("{report}");
         for line in report.lines() {
             self.log_line(line.to_string());
@@ -97,6 +190,57 @@ pub(super) struct Bench {
     measuring: bool,
     /// Where along the route the ride started (`--km`).
     pub(super) from_km: f64,
+    /// Runs to make (`--repeat`), and what the finished ones found.
+    pub(super) repeat: u32,
+    runs: Vec<RunStats>,
+    reports: Vec<String>,
+    /// Every finished run's frames, as a spreadsheet.
+    csv: String,
+    /// Seconds to let the world settle before measuring.
+    warm_up: f64,
+    /// What the simulated riders are, for the report.
+    crowd: String,
+}
+
+/// Average, 99th percentile and worst of a run's frames.
+#[derive(Clone, Copy, Default, Debug, PartialEq)]
+struct Spread {
+    avg: f32,
+    p99: f32,
+    worst: f32,
+}
+
+impl Spread {
+    fn of(values: impl Iterator<Item = f32>) -> Option<Spread> {
+        let mut v: Vec<f32> = values.collect();
+        if v.is_empty() {
+            return None;
+        }
+        v.sort_by(f32::total_cmp);
+        // The value that 99% of the frames were no slower than.
+        let rank = ((v.len() as f32 * 0.99).ceil() as usize).clamp(1, v.len());
+        Some(Spread {
+            avg: v.iter().sum::<f32>() / v.len() as f32,
+            p99: v[rank - 1],
+            worst: v[v.len() - 1],
+        })
+    }
+
+    fn text(&self) -> String {
+        format!(
+            "{:.1} on average, {:.1} at the 99th percentile, {:.1} worst",
+            self.avg, self.p99, self.worst
+        )
+    }
+}
+
+/// What one run found, for the summary over all runs.
+#[derive(Clone, Copy, Default)]
+struct RunStats {
+    frame: Spread,
+    gpu: Option<Spread>,
+    app: Option<Spread>,
+    commands: Option<Spread>,
 }
 
 /// One measured frame.
@@ -115,11 +259,15 @@ pub(super) struct BenchRow {
     show: f32,
     /// How many times the land had been uploaded by then.
     land: u32,
+    /// Riders drawn in full detail and with the coarse body.
+    drawn: (u8, u8),
 }
 
 impl Bench {
-    /// Seconds to let the world build and the rider settle before measuring.
+    /// Seconds to let the world build and the rider settle before measuring,
+    /// and, for the runs after the first (the world is built already).
     const WARM_UP: f64 = 10.0;
+    const WARM_UP_AGAIN: f64 = 5.0;
 
     pub(super) fn new(secs: f64) -> Bench {
         let now = Instant::now();
@@ -136,7 +284,83 @@ impl Bench {
             last_cpu: [0.0; 4],
             measuring: false,
             from_km: 0.0,
+            repeat: 1,
+            runs: Vec::new(),
+            reports: Vec::new(),
+            csv: String::new(),
+            warm_up: Self::WARM_UP,
+            crowd: String::new(),
         }
+    }
+
+    /// Keep what this run found, and its frames.
+    fn close_run(&mut self, report: String) {
+        let stats = RunStats {
+            frame: Spread::of(self.frames.iter().copied()).unwrap_or_default(),
+            gpu: Spread::of(self.gpu.iter().map(|g| g.iter().sum())),
+            app: Spread::of(self.cpu.iter().map(|c| c[0])),
+            commands: Spread::of(self.cpu.iter().map(|c| c[2])),
+        };
+        self.runs.push(stats);
+        self.reports.push(report);
+        let run = self.runs.len();
+        self.csv += &self.frames_csv(run);
+    }
+
+    /// Start the next run: nothing measured yet, a short warm-up.
+    fn next_run(&mut self) {
+        let now = Instant::now();
+        self.start = now;
+        self.last = now;
+        self.warm_up = Self::WARM_UP_AGAIN;
+        self.measuring = false;
+        self.frames.clear();
+        self.gpu.clear();
+        self.counts.clear();
+        self.cpu.clear();
+        self.other.clear();
+        self.rows.clear();
+    }
+
+    /// Each run's report, then, for several runs, how they add up.
+    fn all_reports(&self) -> String {
+        let mut out = String::new();
+        for (i, r) in self.reports.iter().enumerate() {
+            if self.reports.len() > 1 {
+                out += &format!("=== Run {} of {} ===\n", i + 1, self.reports.len());
+            }
+            out += r;
+        }
+        if self.runs.len() > 1 {
+            out += &self.summary();
+        }
+        out
+    }
+
+    /// Over all runs: the mean of the averages and of the 99th percentiles,
+    /// and the worst frame of any run.
+    fn summary(&self) -> String {
+        let n = self.runs.len() as f32;
+        let over = |pick: fn(&RunStats) -> Option<Spread>| -> Option<Spread> {
+            let all: Vec<Spread> = self.runs.iter().filter_map(pick).collect();
+            (!all.is_empty()).then(|| Spread {
+                avg: all.iter().map(|s| s.avg).sum::<f32>() / all.len() as f32,
+                p99: all.iter().map(|s| s.p99).sum::<f32>() / all.len() as f32,
+                worst: all.iter().map(|s| s.worst).fold(0.0, f32::max),
+            })
+        };
+        let mut out = format!("=== All {n:.0} runs (milliseconds) ===\n");
+        for (what, s) in [
+            ("Frame to frame", over(|r| Some(r.frame))),
+            ("Graphics card, per frame", over(|r| r.gpu)),
+            ("Computer, the app", over(|r| r.app)),
+            ("Computer, 3D drawing commands", over(|r| r.commands)),
+        ] {
+            if let Some(s) = s {
+                out += &format!("{what}: {}\n", s.text());
+            }
+        }
+        out
     }
 
     pub(super) fn cpu_frame(&mut self, app: f32, present: f32, prep: f32, paint: f32) {
@@ -155,7 +379,9 @@ impl Bench {
         size: (f32, f32),
         graphics: &str,
     ) -> String {
+        let crowd = &self.crowd;
         let n = self.frames.len().max(1) as f32;
+        let frame = Spread::of(self.frames.iter().copied()).unwrap_or_default();
         let total: f32 = self.frames.iter().sum();
         let mut sorted = self.frames.clone();
         sorted.sort_by(|a, b| b.total_cmp(a));
@@ -165,7 +391,9 @@ impl Bench {
             "PedalMate {version} benchmark: {:.0} s on {route}{}\n\
              Detail {detail}, world drawn at {:.0}% of {:.0}x{:.0} pixels\n\
              Graphics: {graphics}\n\
-             Frames: {} ({:.1} per second), {:.1} ms on average, slowest 1% {:.1} ms\n",
+             Riders: {}\n\
+             Frames: {} ({:.1} per second), {:.1} ms on average, slowest 1% {:.1} ms, \
+             99th percentile {:.1} ms, worst {:.1} ms\n",
             self.secs,
             if self.from_km > 0.0 {
                 format!(", from km {}", self.from_km)
@@ -175,10 +403,13 @@ impl Bench {
             scale * 100.0,
             size.0,
             size.1,
+            if crowd.is_empty() { "you alone" } else { crowd },
             self.frames.len(),
             n / (total / 1000.0).max(1e-3),
             total / n,
             slow_ms,
+            frame.p99,
+            frame.worst,
         );
         if self.gpu.is_empty() {
             out += "Graphics card time: not available with this driver\n";
@@ -187,10 +418,12 @@ impl Bench {
             let avg = |i: usize| self.gpu.iter().map(|g| g[i]).sum::<f32>() / k;
             let st: Vec<f32> = (0..crate::gfx::STAGES).map(avg).collect();
             let all: f32 = st.iter().sum();
+            let total = Spread::of(self.gpu.iter().map(|g| g.iter().sum())).unwrap_or_default();
             let scene = st[1] + st[2] + st[3] + st[4];
             out += &format!(
                 "Graphics card time per frame: {all:.1} ms (shadows {:.1}, scene {scene:.1}, finishing {:.1})\n\
                  The scene: trees and objects {:.1}, ground and road {:.1}, grass {:.1}, sky, water and the rest {:.1}\n\
+                 Graphics card, per frame: {}\n\
                  Graphics card busy: {:.0}% at 30 fps, {:.0}% at 60 fps\n",
                 st[0],
                 st[5],
@@ -198,6 +431,7 @@ impl Bench {
                 st[2],
                 st[3],
                 st[4],
+                total.text(),
                 all * 30.0 / 10.0,
                 all * 60.0 / 10.0,
             );
@@ -256,6 +490,21 @@ impl Bench {
                 avg(2),
                 avg(3),
             );
+            for (what, i) in [("the app", 0), ("3D drawing commands", 2)] {
+                if let Some(s) = Spread::of(self.cpu.iter().map(|c| c[i])) {
+                    out += &format!("Computer, {what}: {}\n", s.text());
+                }
+            }
+        }
+        if self.rows.iter().any(|r| r.drawn.0 + r.drawn.1 > 1) {
+            let k = self.rows.len() as f32;
+            let avg =
+                |f: fn(&BenchRow) -> u8| self.rows.iter().map(|r| f(r) as f32).sum::<f32>() / k;
+            out += &format!(
+                "Riders drawn per frame: {:.1} in full detail, {:.1} coarse\n",
+                avg(|r| r.drawn.0),
+                avg(|r| r.drawn.1),
+            );
         }
         out += &self.slow_frames();
         out
@@ -280,6 +529,7 @@ impl Bench {
             rows[i.saturating_sub(back)..(i + ahead + 1).min(rows.len())].iter()
         };
         let mut land = 0;
+        let mut tiers = 0;
         let mut card = 0;
         let mut computer = 0;
         let mut worst_app = 0.0f32;
@@ -290,6 +540,10 @@ impl Bench {
                 land += 1;
             }
             // The graphics card's time for a frame arrives a few frames on.
+            let first = rows[i.saturating_sub(3)].drawn;
+            if near(i, 3, 1).any(|r| r.drawn != first) {
+                tiers += 1;
+            }
             let g = near(i, 0, 4).map(|r| r.gpu).fold(0.0, f32::max);
             worst_card = worst_card.max(g);
             if g > usual {
@@ -315,7 +569,7 @@ impl Bench {
             .unwrap_or(0.0);
         format!(
             "Slow frames: {} over {limit:.0} ms (usual frame {usual:.1} ms), typically {gap:.1} s apart\n\
-             Around them: land uploaded {land}, graphics card over {usual:.0} ms {card} (worst {worst_card:.1}), \
+             Around them: land uploaded {land}, riders changing tier {tiers}, graphics card over {usual:.0} ms {card} (worst {worst_card:.1}), \
              computer over {:.0} ms {computer} (worst {worst_app:.1}), land uploads in the run {}\n",
             slow.len(),
             usual * 0.5,
@@ -324,12 +578,25 @@ impl Bench {
     }
 
     /// Every measured frame, for a closer look in a spreadsheet.
-    fn frames_csv(&self) -> String {
-        let mut out = String::from("seconds,frame_ms,app_ms,prepare_ms,commands_ms,rest_and_show_ms,gpu_3d_ms,gpu_show_ms,land_uploads\n");
+    fn frames_csv(&self, run: usize) -> String {
+        let mut out = String::new();
+        if run == 1 {
+            out += "run,seconds,frame_ms,app_ms,prepare_ms,commands_ms,rest_and_show_ms,gpu_3d_ms,gpu_show_ms,land_uploads,riders_full,riders_coarse\n";
+        }
         for r in &self.rows {
             out += &format!(
-                "{:.3},{:.2},{:.2},{:.2},{:.2},{:.2},{:.2},{:.2},{}\n",
-                r.t, r.ms, r.cpu[0], r.cpu[1], r.cpu[2], r.cpu[3], r.gpu, r.show, r.land
+                "{run},{:.3},{:.2},{:.2},{:.2},{:.2},{:.2},{:.2},{:.2},{},{},{}\n",
+                r.t,
+                r.ms,
+                r.cpu[0],
+                r.cpu[1],
+                r.cpu[2],
+                r.cpu[3],
+                r.gpu,
+                r.show,
+                r.land,
+                r.drawn.0,
+                r.drawn.1
             );
         }
         out
@@ -367,6 +634,49 @@ mod tests {
         assert!(s.contains("land uploaded 1,"), "{s}");
         assert!(s.contains("computer over 17 ms 1 (worst 30.0)"), "{s}");
         assert!(s.contains("land uploads in the run 1"), "{s}");
-        assert_eq!(b.frames_csv().lines().count(), 301);
+        assert_eq!(b.frames_csv(1).lines().count(), 301);
+        assert_eq!(b.frames_csv(2).lines().count(), 300, "one header only");
+    }
+
+    #[test]
+    fn the_99th_percentile_and_worst_frame_are_reported() {
+        // 1 to 200 ms: the 99th percentile is the 198th of 200.
+        let s = Spread::of((1..=200).map(|i| i as f32)).unwrap();
+        assert_eq!(s.avg, 100.5);
+        assert_eq!(s.p99, 198.0);
+        assert_eq!(s.worst, 200.0);
+        assert!(Spread::of(std::iter::empty()).is_none());
+        // A single slow frame in a hundred is not the 99th percentile.
+        let mut v = vec![10.0; 99];
+        v.push(80.0);
+        let s = Spread::of(v.into_iter()).unwrap();
+        assert_eq!((s.p99, s.worst), (10.0, 80.0));
+    }
+
+    #[test]
+    fn several_runs_add_up_to_the_mean_of_each_and_the_worst_of_all() {
+        let mut b = Bench::new(60.0);
+        for worst in [20.0, 30.0, 25.0] {
+            b.frames = vec![10.0, 10.0, worst];
+            b.gpu = vec![[1.0; crate::gfx::STAGES]; 3];
+            b.close_run(
+                "report
+"
+                .into(),
+            );
+            b.next_run();
+        }
+        let s = b.summary();
+        assert!(s.starts_with("=== All 3 runs"), "{s}");
+        assert!(
+            s.contains("Frame to frame: 15.0 on average, 25.0 at the 99th percentile, 30.0 worst"),
+            "{s}"
+        );
+        assert!(
+            s.contains("Graphics card, per frame: 6.0 on average"),
+            "{s}"
+        );
+        assert!(!s.contains("Computer"), "no computer timings were taken");
+        assert_eq!(b.all_reports().matches("=== Run").count(), 3);
     }
 }

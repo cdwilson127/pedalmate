@@ -23,6 +23,7 @@ pub use preview::Preview;
 pub(crate) mod mountains;
 mod shaders;
 mod terrain;
+mod tiers;
 
 use crate::route::{Route, Scenery};
 use eframe::egui::{self, Pos2, Rect};
@@ -34,7 +35,8 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use terrain::{Built, FarData, Group, TerrainData, Worker, INSTANCE_STRIDE, KINDS, TERRAIN_STRIDE};
 
-use crate::world::{Scene, Sky, TimeOfDay, Weather};
+use crate::world::{Bike, Scene, Sky, TimeOfDay, Weather};
+use tiers::Tier;
 
 /// How much the 3D view asks of the graphics card.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -54,6 +56,19 @@ impl Quality {
             Quality::High => "High",
             Quality::Medium => "Medium",
             Quality::Low => "Low",
+        }
+    }
+    /// How many riders are drawn, and how many of them in full detail.
+    /// Past the cap nobody else is drawn.
+    fn crowd(self, cap: Option<usize>) -> tiers::Limits {
+        let (full, cap_default) = match self {
+            Quality::Low => (2, 6),
+            Quality::Medium | Quality::High => (6, 20),
+        };
+        tiers::Limits {
+            full,
+            range: 150.0,
+            cap: cap.unwrap_or(cap_default).max(1),
         }
     }
     fn msaa(self) -> i32 {
@@ -378,6 +393,30 @@ fn shadow_cascades(eye: V3, fwd: V3, sun: V3, res: f32) -> ([M4; 2], [f32; 2]) {
     (vps, texels)
 }
 
+/// The riders' vertex lists of frames already drawn, for the next frame to
+/// fill again: a crowd's bikes are megabytes, and a new list every frame
+/// costs more to get from the system than to fill.
+static RIDER_LISTS: Mutex<Vec<Vec<f32>>> = Mutex::new(Vec::new());
+
+impl Drop for FrameData {
+    fn drop(&mut self) {
+        if let Ok(mut pool) = RIDER_LISTS.lock() {
+            for mut list in [
+                std::mem::take(&mut self.rider),
+                std::mem::take(&mut self.coarse_bikes),
+            ] {
+                list.clear();
+                pool.push(list);
+            }
+            // Frames in flight at once are few; keep the biggest.
+            if pool.len() > 6 {
+                pool.sort_by_key(|l| std::cmp::Reverse(l.capacity()));
+                pool.truncate(4);
+            }
+        }
+    }
+}
+
 /// Everything the GPU needs for one frame.
 struct FrameData {
     vp: M4,
@@ -397,8 +436,14 @@ struct FrameData {
     snow: f32,
     road: Vec<f32>,
     rider: Vec<f32>,
-    /// Each rider's bone matrices and kit colours.
+    /// The bone matrices and kit colours of the riders in full detail and,
+    /// separately, of those with the coarse body (no shadow of their own).
     skins: Vec<([M4; body::BONES], body::Kit)>,
+    coarse_skins: Vec<([M4; body::BONES], body::Kit)>,
+    /// The coarse riders' bikes: drawn after `rider`'s vertices, which are
+    /// the only ones to go into the shadow maps (`shadow_verts`, how many).
+    coarse_bikes: Vec<f32>,
+    shadow_verts: i32,
     posts: Vec<f32>,
     reflectors: Vec<f32>,
     planks: Vec<f32>,
@@ -450,6 +495,8 @@ pub struct GpuWorld {
     rest_inverse: [M4; body::BONES],
     /// Milliseconds the last frame took to prepare (for `--bench`).
     prep_ms: f32,
+    /// Riders drawn last frame in full detail and with the coarse body.
+    drawn: (u8, u8),
     /// The land window drawn now, for standing roadside things on it.
     land: Option<Arc<TerrainData>>,
 }
@@ -474,6 +521,7 @@ impl Default for GpuWorld {
                 body::rest_inverse()
             },
             prep_ms: 0.0,
+            drawn: (0, 0),
             land: None,
         }
     }
@@ -553,6 +601,12 @@ impl Stances {
 /// a 3D view exists (it takes a moment), then handed to the graphics card.
 static SKIN: std::sync::OnceLock<body::Skin> = std::sync::OnceLock::new();
 
+/// The same body on a coarser grid, for riders further off.
+static COARSE_SKIN: std::sync::OnceLock<body::Skin> = std::sync::OnceLock::new();
+
+/// Cell size of the coarse body, metres.
+const COARSE_CELL: f32 = 0.03;
+
 /// Pictures of each kind of tree (`TREES`) for distant trees' cards
 /// (`impostor.rs`), made on a background thread too.
 static CARDS: std::sync::OnceLock<Vec<impostor::Atlas>> = std::sync::OnceLock::new();
@@ -564,6 +618,7 @@ fn start_sculpting() {
             .name("sculpt-rider".into())
             .spawn(|| {
                 let _ = SKIN.set(body::build(0.01));
+                let _ = COARSE_SKIN.set(body::build(COARSE_CELL));
             });
         let _ = std::thread::Builder::new()
             .name("bake-trees".into())
@@ -666,6 +721,12 @@ impl GpuWorld {
     /// cannot where off-screen rendering is unavailable).
     pub fn frosts_glass(&self) -> bool {
         self.gl.lock().is_ok_and(|g| !g.direct && g.error.is_none())
+    }
+
+    /// Riders drawn last frame in full detail and with the coarse body (for
+    /// `--bench`).
+    pub fn drawn(&self) -> (u8, u8) {
+        self.drawn
     }
 
     /// How many times the land has been uploaded so far (for `--bench`).
@@ -926,16 +987,41 @@ impl GpuWorld {
         }
 
         // --- riders --------------------------------------------------------
-        let mut rider = Vec::new();
-        let mut skins = Vec::new();
+        let mut rider = RIDER_LISTS
+            .lock()
+            .ok()
+            .and_then(|mut pool| pool.pop())
+            .unwrap_or_default();
+        let mut skins = Vec::with_capacity(scene.riders.len());
+        let mut coarse_skins = Vec::with_capacity(scene.riders.len());
+        // The coarse riders' bikes, after everything else (no shadows).
+        let mut coarse_bikes = RIDER_LISTS
+            .lock()
+            .ok()
+            .and_then(|mut pool| pool.pop())
+            .unwrap_or_default();
         let mut rider_shadow = Vec::new();
         let mut tags = Vec::new();
         let (mut lamp_pos, mut lamp_dir) = ([0.0; 3], [0.0, 0.0, -1.0]);
+        // Who is drawn, and how much of them: you, then the nearest.
+        // Companions out of sight behind the camera or far ahead are out.
+        let near: Vec<Option<f64>> = scene
+            .riders
+            .iter()
+            .map(|f| {
+                (d - 8.0..d + 900.0)
+                    .contains(&f.d)
+                    .then(|| (f.d - d).hypot(f.lateral - scene.riders[0].lateral))
+            })
+            .collect();
+        let tiers = tiers::assign(&near, quality.crowd(scene.cap));
+        let count = |t| tiers.iter().filter(|&&x| x == t).count().min(255) as u8;
+        self.drawn = (count(Tier::Full), count(Tier::Coarse));
         for (i, fig) in scene.riders.iter().enumerate() {
-            // Skip companions out of sight behind the camera or far ahead.
-            if i > 0 && !(d - 8.0..d + 900.0).contains(&fig.d) {
+            if tiers[i] == Tier::Out {
                 continue;
             }
+            let coarse = tiers[i] == Tier::Coarse;
             let here = route.at(fig.d);
             let grade = route.grade(fig.d) / 100.0;
             let (h_sin, h_cos) = (here.heading.sin() as f32, here.heading.cos() as f32);
@@ -975,21 +1061,26 @@ impl GpuWorld {
                 time: (self.time % 3600.0) as f32,
             };
             let joints = mesh::joints(&pose);
-            match scene.bike {
-                Some(colour) => {
-                    let c = fig.paint.unwrap_or(colour);
+            let bikes = if coarse {
+                &mut coarse_bikes
+            } else {
+                &mut rider
+            };
+            // This rider's own bike, or the scene's.
+            let aero = match fig.bike {
+                Some(Bike::Aero) => Some(fig.paint.or(scene.bike).unwrap_or([200, 200, 200])),
+                Some(Bike::Classic) => None,
+                None => scene.bike.map(|colour| fig.paint.unwrap_or(colour)),
+            };
+            match aero {
+                Some(c) => {
                     let pieces = self.aero_pieces(scene.bottle);
-                    pieces[usize::from(i > 0)].place(
-                        &pose,
-                        &joints,
-                        srgb(c[0], c[1], c[2]),
-                        &mut rider,
-                    );
+                    pieces[usize::from(i > 0)].place(&pose, &joints, srgb(c[0], c[1], c[2]), bikes);
                 }
                 None => {
                     let b = scene.bottle;
                     let bottle = srgb(b[0], b[1], b[2]);
-                    rider.extend(mesh::bike_with(&pose, &joints, bottle).v);
+                    bikes.extend(mesh::bike_with(&pose, &joints, bottle).v);
                 }
             }
             // Each rider's own kit, or the usual one.
@@ -1000,7 +1091,12 @@ impl GpuWorld {
                 }
             }
             kit[body::JERSEY] = pose.jersey;
-            skins.push((body::skinning(&self.rest_inverse, &joints), kit));
+            let skin = (body::skinning(&self.rest_inverse, &joints), kit);
+            if coarse {
+                coarse_skins.push(skin);
+            } else {
+                skins.push(skin);
+            }
             rider_shadow.extend_from_slice(&[pos[0], pos[1] + 0.02, pos[2], 0.9]);
             if i == 0 {
                 lamp_pos = add(add(pos, scale(up_r, 1.0)), scale(fwd_r, 0.7));
@@ -1232,6 +1328,8 @@ impl GpuWorld {
             rider.extend(m.v);
         }
 
+        let shadow_verts = (rider.len() / mesh::VERTEX_STRIDE) as i32;
+
         let look = look(route.scenery, scene.sky);
         let cam_vel = {
             let h = route.at(d);
@@ -1275,6 +1373,9 @@ impl GpuWorld {
             road,
             rider,
             skins,
+            coarse_skins,
+            coarse_bikes,
+            shadow_verts,
             posts,
             reflectors,
             planks,
@@ -1521,6 +1622,11 @@ struct GlState {
     /// Where the preview is drawn smooth before it goes on the screen.
     preview_target: Option<preview::PreviewTarget>,
     skin_tried: bool,
+    /// The coarse body, and whether it has been tried.
+    coarse_skin: Option<Buffers>,
+    coarse_tried: bool,
+    /// Vertices of `rider` that cast a shadow.
+    shadow_verts: i32,
     pub error: Option<String>,
     programs: HashMap<&'static str, Program>,
     sky_vao: Option<glow::VertexArray>,
@@ -3490,20 +3596,36 @@ impl GlState {
     }
 
     /// Draw each rider's body with `program` (bound, its other uniforms
-    /// set): the sculpted mesh bent by the rider's bones.
-    unsafe fn draw_skins(&mut self, gl: &glow::Context, f: &FrameData, program: &'static str) {
-        let Some((vao, count)) = self.skin.as_ref().map(|b| (b.vao, b.count)) else {
-            return;
-        };
+    /// set): the sculpted mesh bent by the rider's bones. The coarse riders
+    /// too, unless `shadow` (they cast no shadow but a blob).
+    unsafe fn draw_skins(
+        &mut self,
+        gl: &glow::Context,
+        f: &FrameData,
+        program: &'static str,
+        shadow: bool,
+    ) {
+        // The coarse body, or the full one while it is still being made.
+        let coarse = self.coarse_skin.as_ref().or(self.skin.as_ref());
+        let none = Vec::new();
+        let sets = [
+            (self.skin.as_ref(), &f.skins),
+            (coarse, if shadow { &none } else { &f.coarse_skins }),
+        ];
         unsafe {
             let p = self.programs.get_mut(program).unwrap();
-            for (bones, kit) in &f.skins {
-                let flat: Vec<f32> = bones.iter().flatten().copied().collect();
-                gl.uniform_matrix_4_f32_slice(p.loc(gl, "u_bones"), false, &flat);
-                let colours: Vec<f32> = kit.iter().flatten().copied().collect();
-                gl.uniform_3_f32_slice(p.loc(gl, "u_kit"), &colours);
+            let bones_at = p.loc(gl, "u_bones").cloned();
+            let kit_at = p.loc(gl, "u_kit").cloned();
+            for (mesh, skins) in sets {
+                let Some((vao, count)) = mesh.map(|b| (b.vao, b.count)) else {
+                    continue;
+                };
                 gl.bind_vertex_array(Some(vao));
-                gl.draw_elements(glow::TRIANGLES, count, glow::UNSIGNED_INT, 0);
+                for (bones, kit) in skins {
+                    gl.uniform_matrix_4_f32_slice(bones_at.as_ref(), false, bones.as_flattened());
+                    gl.uniform_3_f32_slice(kit_at.as_ref(), kit.as_flattened());
+                    gl.draw_elements(glow::TRIANGLES, count, glow::UNSIGNED_INT, 0);
+                }
             }
         }
     }
@@ -3761,12 +3883,17 @@ impl GlState {
                 gl.use_program(Some(p.id));
                 p.f1(gl, "u_wind", 0.0);
                 self.draw_instanced(gl, &STILL);
-                self.draw_instanced(gl, &[OBJ_POST, OBJ_PLANK, OBJ_RIDER]);
+                self.draw_instanced(gl, &[OBJ_POST, OBJ_PLANK]);
+                // The riders' bikes, but not the coarse riders' (the last).
+                let rider = &mut self.objects[OBJ_RIDER];
+                let all = std::mem::replace(&mut rider.count, self.shadow_verts);
+                self.draw_instanced(gl, &[OBJ_RIDER]);
+                self.objects[OBJ_RIDER].count = all;
                 self.draw_instanced(gl, &BUILDINGS);
                 let p = self.programs.get_mut("sh_skinned").unwrap();
                 gl.use_program(Some(p.id));
                 p.m4(gl, "u_vp", &f.light_vp[k]);
-                self.draw_skins(gl, f, "sh_skinned");
+                self.draw_skins(gl, f, "sh_skinned", true);
             }
             gl.disable(glow::POLYGON_OFFSET_FILL);
             gl.color_mask(true, true, true, true);
@@ -3991,6 +4118,12 @@ impl GlState {
                     self.skin = Self::upload_skin(gl, skin).ok();
                 }
             }
+            if !self.coarse_tried {
+                if let Some(skin) = COARSE_SKIN.get() {
+                    self.coarse_tried = true;
+                    self.coarse_skin = Self::upload_skin(gl, skin).ok();
+                }
+            }
             if let Some(t) = &f.terrain {
                 self.land_uploads += 1;
                 self.land = Some(t.clone());
@@ -4038,8 +4171,16 @@ impl GlState {
             road.count = (f.road.len() / 5) as i32;
             let rider = &mut self.objects[OBJ_RIDER];
             gl.bind_buffer(glow::ARRAY_BUFFER, Some(rider.vbo));
-            gl.buffer_data_u8_slice(glow::ARRAY_BUFFER, bytes(&f.rider), glow::STREAM_DRAW);
-            rider.count = (f.rider.len() / mesh::VERTEX_STRIDE) as i32;
+            let (near, far) = (bytes(&f.rider), bytes(&f.coarse_bikes));
+            gl.buffer_data_size(
+                glow::ARRAY_BUFFER,
+                (near.len() + far.len()) as i32,
+                glow::STREAM_DRAW,
+            );
+            gl.buffer_sub_data_u8_slice(glow::ARRAY_BUFFER, 0, near);
+            gl.buffer_sub_data_u8_slice(glow::ARRAY_BUFFER, near.len() as i32, far);
+            rider.count = ((f.rider.len() + f.coarse_bikes.len()) / mesh::VERTEX_STRIDE) as i32;
+            self.shadow_verts = f.shadow_verts;
             self.ensure_card_textures(gl);
             self.split_scattered(gl, f);
             Self::set_instances(gl, &mut self.objects[OBJ_POST], &f.posts, INSTANCE_STRIDE);
@@ -4145,7 +4286,7 @@ impl GlState {
             self.draw_instanced(gl, &STANDING);
             self.draw_instanced(gl, &[OBJ_POST, OBJ_REFLECTOR, OBJ_PLANK, OBJ_RIDER]);
             self.common(gl, "skinned", f);
-            self.draw_skins(gl, f, "skinned");
+            self.draw_skins(gl, f, "skinned", false);
 
             // Grass around the camera, before the ground: the ground behind
             // its blades is then never shaded.
@@ -4559,6 +4700,29 @@ mod tests {
         shared.keep([YOU].into_iter());
         let ghost = steady(&mut shared, COMPANION);
         assert!(ghost.stand < 0.01, "a newcomer starts seated");
+    }
+
+    /// Each quality's number of riders, and `--cap` over it.
+    #[test]
+    fn each_quality_draws_its_own_number_of_riders() {
+        let low = Quality::Low.crowd(None);
+        assert_eq!((low.full, low.cap), (2, 6));
+        for q in [Quality::Medium, Quality::High] {
+            let l = q.crowd(None);
+            assert_eq!((l.full, l.cap, l.range), (6, 20, 150.0));
+        }
+        assert_eq!(Quality::Medium.crowd(Some(9)).cap, 9);
+        assert_eq!(Quality::Low.crowd(Some(0)).cap, 1, "you are always drawn");
+    }
+
+    /// The coarse body is the same body with far fewer triangles.
+    #[test]
+    fn the_coarse_body_is_a_fraction_of_the_full_one() {
+        let (full, coarse) = (body::build(0.01), body::build(COARSE_CELL));
+        let (full, coarse) = (full.indices.len() / 3, coarse.indices.len() / 3);
+        println!("body triangles: full {full}, coarse {coarse}");
+        assert!(coarse > 1_000, "{coarse} triangles is not a rider");
+        assert!(coarse * 4 < full, "{coarse} against {full}");
     }
 
     /// Scenes for the Model Lab's Mountains tab (`tools/model-lab/build.sh`
