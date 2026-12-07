@@ -817,7 +817,10 @@ fn never_sent(mut bots: crate::group::bots::Bots, count: usize) {
     let server = format!("ws://{}/v1", relay.addr);
     let mut a = App::new("Alex", 1000.0);
     let mut b = App::new("Blake", 1030.0);
-    bots.place(1000.0, std::iter::empty());
+    bots.place(
+        crate::group::bots::Me::new(1000.0, 0.0, true),
+        std::iter::empty(),
+    );
     for r in bots.riders(true) {
         a.riders.apply_virtual(r.update, r.dress, r.name);
     }

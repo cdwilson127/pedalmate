@@ -156,18 +156,18 @@ impl App {
             }
         }
         if let Some(bots) = &mut self.bots {
-            let me = self.ride.route_pos();
+            let you = Me {
+                d: self.ride.route_pos(),
+                speed: self.ride.speed,
+                forward: !self.ride.going_back,
+                length: route.length,
+                lap: route.shape() == route::Shape::Loop,
+            };
             if !bots.placed() {
-                bots.place(me, self.others.real_spots());
+                bots.place(you, self.others.real_spots());
             }
             let rolling = self.ride.state == ride::State::Running;
             if rolling {
-                // They ride forward: you shelter them only if you do too.
-                let you = Me {
-                    d: me,
-                    speed: self.ride.speed,
-                    forward: !self.ride.going_back,
-                };
                 bots.step(
                     dt,
                     you,

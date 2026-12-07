@@ -454,21 +454,26 @@ impl App {
     }
 
     /// The Virtual riders setting at work, once a frame: Never lets none
-    /// stay, and a Fill choice makes the riders for a route ride (open
+    /// stay, a set that is not the choice's (changed mid-ride) or is not
+    /// allowed in this kind of ride goes, and a Fill choice makes the riders for a route ride (open
     /// road, private or solo, not in a kind of ride that forbids them) or
     /// moves their target. Ask me leaves it to the card. `--bots N` rides
     /// as given.
     pub(super) fn keep_virtual_riders(&mut self) {
-        use crate::store::VirtualRiders;
         let choice = self.store.settings.virtual_riders;
         if self.bots_arg.is_some() {
             return;
         }
-        if choice == VirtualRiders::Never {
-            if self.bots.take().is_some() {
-                self.others.clear_virtual();
-            }
-            return;
+        let allowed = crate::group::two_way::bots_rule(self.ride_kind()).is_ok();
+        // The wrong set for the choice (it changed mid-ride, or this kind of
+        // ride does not have them) goes; the next pass makes the right one.
+        if self
+            .bots
+            .as_ref()
+            .is_some_and(|b| !allowed || !b.suits(choice))
+        {
+            self.bots = None;
+            self.others.clear_virtual();
         }
         let Some(target) = choice.fill_target() else {
             return;
@@ -478,7 +483,7 @@ impl App {
             None => {
                 let on_road = self.ride.mode == Mode::Route
                     && (self.tab == Tab::Ride || self.ride.state != ride::State::Ready);
-                if on_road && crate::group::two_way::bots_rule(self.ride_kind()).is_ok() {
+                if on_road && allowed {
                     self.bots = Some(Bots::filling(bench::bots_seed(), target, true));
                 }
             }
