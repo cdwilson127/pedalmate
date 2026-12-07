@@ -1634,9 +1634,15 @@ const MARK_END: usize = 3;
 
 /// Stages of a frame timed on the GPU: shadows, trees and objects, ground
 /// and road (with the mountains), grass, the rest of the scene (shadow
-/// blobs, sky, water, rain), and the finishing pass.
-pub const STAGES: usize = 6;
-const STAGE_FINISHING: usize = 5;
+/// blobs, sky, water, rain), and the finishing pass in four: resolving the
+/// smoothed scene, the blur pyramid (glow and frosted glass), the light
+/// shafts, and combining it all onto the screen.
+pub const STAGES: usize = 9;
+/// The first of the finishing pass's stages.
+pub const STAGE_FINISHING: usize = 5;
+const STAGE_BLUR: usize = 6;
+const STAGE_RAYS: usize = 7;
+const STAGE_COMBINE: usize = 8;
 
 /// GPU timer queries for the stages of a frame, a few frames deep so
 /// results are read without waiting for the GPU.
@@ -4360,11 +4366,17 @@ impl GlState {
             if let Some(t) = self.targets.take() {
                 Self::resolve(gl, &t);
                 self.post(gl, &t, f, info.pixels_per_point, [w, h]);
+                self.time_stage(gl, STAGE_COMBINE);
                 gl.bind_framebuffer(glow::FRAMEBUFFER, screen);
                 set_view(gl);
                 gl.enable(glow::SCISSOR_TEST);
                 gl.draw_arrays(glow::TRIANGLES, 0, 3);
                 self.targets = Some(t);
+            } else {
+                // Drawn straight to the screen: nothing more to time.
+                for k in STAGE_BLUR..STAGES {
+                    self.time_stage(gl, k);
+                }
             }
             self.time_end(gl);
             for unit in [1, 2, 3, UNIT_HEIGHT, UNIT_SM0, UNIT_SM1, UNIT_CLOUD] {
@@ -4391,6 +4403,7 @@ impl GlState {
         screen: [i32; 2],
     ) {
         unsafe {
+            self.time_stage(gl, STAGE_BLUR);
             gl.bind_vertex_array(self.sky_vao);
             gl.active_texture(glow::TEXTURE0);
             // Down: each level half the size of the last.
@@ -4437,6 +4450,7 @@ impl GlState {
             }
 
             // Shafts of light, if the sun is in or near the picture.
+            self.time_stage(gl, STAGE_RAYS);
             let sun_clip = transform(
                 &f.vp,
                 [
