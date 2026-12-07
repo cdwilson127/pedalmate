@@ -1,0 +1,29 @@
+[package]
+name = "pedalmate-relay"
+version = "0.1.0"
+edition = "2021"
+description = "A small server for riding together: PedalMate apps connect, see the riders near them, and nothing is stored."
+license = "MIT"
+repository = "https://github.com/cdwilson127/pedalmate"
+publish = false
+
+[lib]
+name = "relay"
+path = "src/lib.rs"
+
+[[bin]]
+name = "pedalmate-relay"
+path = "src/main.rs"
+
+[[bin]]
+name = "relay-bots"
+path = "src/bin/relay-bots.rs"
+
+# No TLS here, on purpose: Caddy terminates it in front (relay/deploy).
+# Neither tokio-tungstenite feature below pulls in a TLS library.
+[dependencies]
+relay-wire = { path = "../relay-wire" }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync", "time", "signal", "io-util"] }
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect", "handshake"] }
+getrandom = "0.3"
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }

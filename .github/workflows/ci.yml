@@ -1,8 +1,10 @@
 # Check every change: formatting, lints and tests on Linux, lints, tests
 # and a build on a real Windows machine (with Microsoft's compiler, the way
 # someone building PedalMate on Windows would), and lints and tests on a Mac.
-# Every check covers the whole workspace: the app and `relay-wire`. A change that only touches
-# documentation is not checked: none of these files are built into the app.
+# Every check covers the whole workspace: the app, `relay-wire` and the
+# `relay` server with its `relay-bots` tool (also built by itself on all three
+# systems). A change that only touches documentation is not checked: none of
+# these files are built into the app.
 name: CI
 
 on:
@@ -52,6 +54,8 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Tests
         run: cargo test --workspace --locked
+      - name: Build the relay server and relay-bots
+        run: cargo build --locked -p pedalmate-relay
 
   windows:
     if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
@@ -65,6 +69,8 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Tests
         run: cargo test --workspace --locked
+      - name: Build the relay server and relay-bots
+        run: cargo build --locked -p pedalmate-relay
       - name: Build pedalmate.exe
         run: cargo build --locked
       - name: The program has its name, version and icon
@@ -86,3 +92,5 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Tests
         run: cargo test --workspace --locked
+      - name: Build the relay server and relay-bots
+        run: cargo build --locked -p pedalmate-relay
