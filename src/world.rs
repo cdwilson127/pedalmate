@@ -57,7 +57,11 @@ impl Camera {
     /// The eye and the point it looks at, as [east, up, north] in metres,
     /// for a rider `d` metres along `route`, `lane` metres right of its
     /// middle.
-    pub fn rig(self, route: &Route, d: f64, lane: f64) -> ([f64; 3], [f64; 3]) {
+    ///
+    /// `swing` is how far the camera has turned round the rider from the
+    /// road's forward direction, in radians: 0 looks the way the route
+    /// runs, pi the other way (after a U-turn). Between, it circles them.
+    pub fn rig(self, route: &Route, d: f64, lane: f64, swing: f64) -> ([f64; 3], [f64; 3]) {
         let at = |s: f64, lat: f64, up: f64| {
             let p = route.at(s);
             [
@@ -67,27 +71,33 @@ impl Camera {
             ]
         };
         let ground = route.at(d).ele;
+        let (sw, cw) = swing.sin_cos();
+        // A place `fwd` metres ahead of the rider and `right` metres to
+        // their right, the way they face.
+        let rel = |fwd: f64, right: f64, up: f64| {
+            at(d + fwd * cw - right * sw, lane + fwd * sw + right * cw, up)
+        };
         // Behind and above the rider, never sunk below them on a crest.
         let behind = |back: f64, height: f64| {
-            let mut eye = at(d - back, lane, 0.0);
+            let mut eye = rel(-back, 0.0, 0.0);
             eye[1] = eye[1].max(ground - 0.4 * back / 7.0) + height;
             eye
         };
         match self {
-            Camera::Chase => (behind(7.0, 2.5), at(d + 16.0, lane, 0.8)),
-            Camera::Close => (behind(3.8, 1.8), at(d + 8.0, lane, 0.45)),
+            Camera::Chase => (behind(7.0, 2.5), rel(16.0, 0.0, 0.8)),
+            Camera::Close => (behind(3.8, 1.8), rel(8.0, 0.0, 0.45)),
             Camera::Side => {
-                let mut eye = at(d + 0.3, lane + 3.2, 0.0);
+                let mut eye = rel(0.3, 3.2, 0.0);
                 eye[1] = ground + 1.25;
-                let mut target = at(d + 0.3, lane, 0.0);
+                let mut target = rel(0.3, 0.0, 0.0);
                 target[1] = ground + 0.85;
                 (eye, target)
             }
-            Camera::Overhead => (behind(9.0, 7.5), at(d + 5.0, lane, 0.0)),
+            Camera::Overhead => (behind(9.0, 7.5), rel(5.0, 0.0, 0.0)),
             Camera::Portrait => {
-                let mut eye = at(d + 1.1, lane + 2.2, 0.0);
+                let mut eye = rel(1.1, 2.2, 0.0);
                 eye[1] = ground + 1.15;
-                let mut target = at(d + 0.15, lane, 0.0);
+                let mut target = rel(0.15, 0.0, 0.0);
                 target[1] = ground + 0.8;
                 (eye, target)
             }
@@ -429,6 +439,8 @@ pub struct Figure {
     pub key: u32,
     /// Position along the route, in metres.
     pub d: f64,
+    /// Riding towards the start of the route: drawn facing back up it.
+    pub back: bool,
     /// Metres right of the road's centre line.
     pub lateral: f64,
     pub crank: f32,
@@ -475,6 +487,17 @@ pub struct Scene<'a> {
     /// Most riders drawn in the detailed 3D view, you included; the
     /// quality's own if none (`--cap`).
     pub cap: Option<usize>,
+    /// How far the camera has turned round the first rider (see
+    /// `Camera::rig`); 0 unless they have turned round on the road.
+    pub swing: f64,
+}
+
+impl Scene<'_> {
+    /// Whether the camera looks back along the route, so what lies ahead
+    /// of it is at smaller distances.
+    pub fn looks_back(&self) -> bool {
+        self.swing.cos() < 0.0
+    }
 }
 
 /// `Figure::key` of you and of your companion (the pacer or ghost), and
@@ -518,7 +541,7 @@ impl World {
 
         // --- camera -------------------------------------------------------
         let lane = scene.riders.first().map(|r| r.lateral).unwrap_or(LANE);
-        let (cpos, target) = scene.camera.rig(route, d, lane);
+        let (cpos, target) = scene.camera.rig(route, d, lane, scene.swing);
         let dir = sub(target, cpos);
         let yaw_t = dir[0].atan2(dir[2]);
         let pitch_t = dir[1]
@@ -695,10 +718,17 @@ impl World {
         // --- terrain, road and objects, far to near ----------------------
         let mut slices = Vec::new();
         // From behind the farthest-back camera.
-        let mut sd = ((d - 13.0) / 5.0).floor() * 5.0;
-        while sd < d + FAR {
+        let back = scene.looks_back();
+        let (lo, hi) = if back {
+            (d - FAR, d + 13.0)
+        } else {
+            (d - 13.0, d + FAR)
+        };
+        let mut sd = (lo / 5.0).floor() * 5.0;
+        while sd < hi {
             slices.push(sd);
-            sd += if sd < d + 150.0 { 5.0 } else { 10.0 };
+            let ahead = if back { d - sd } else { sd - d };
+            sd += if ahead < 150.0 { 5.0 } else { 10.0 };
         }
         let fog = |dist: f64| {
             let dist = dist * atm.fog;
@@ -1137,4 +1167,45 @@ fn draw_rider(cv: &mut Canvas, g: Pos2, s: f32, crank: f32, jersey: Color32) {
         0.02 * s,
         shade(jersey, 0.8),
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_camera_swings_from_behind_to_ahead_of_a_rider_who_turns_round() {
+        let r = &crate::route::builtin()[0];
+        let d = 2000.0;
+        let at = |s: f64| r.at(s);
+        for cam in Camera::ALL {
+            let (eye0, look0) = cam.rig(r, d, LANE, 0.0);
+            let (eye1, look1) = cam.rig(r, d, -LANE, std::f64::consts::PI);
+            // Facing back, the camera sits where it looked from, mirrored
+            // about the rider along the road.
+            let dist =
+                |a: [f64; 3], b: [f64; 3]| ((a[0] - b[0]).powi(2) + (a[2] - b[2]).powi(2)).sqrt();
+            let me = at(d);
+            if matches!(cam, Camera::Chase | Camera::Close | Camera::Overhead) {
+                let behind0 = dist(eye0, [me.x, 0.0, me.z]);
+                let behind1 = dist(eye1, [me.x, 0.0, me.z]);
+                assert!(
+                    (behind0 - behind1).abs() < 1.5,
+                    "{cam:?} {behind0} {behind1}"
+                );
+                // Looking the other way along the road: the target is at
+                // smaller distances, so nearer to where the road came from.
+                let (t0, t1) = (
+                    dist(look0, [at(d + 8.0).x, 0.0, at(d + 8.0).z]),
+                    dist(look1, [at(d - 8.0).x, 0.0, at(d - 8.0).z]),
+                );
+                assert!(t0 < 12.0 && t1 < 12.0, "{cam:?} {t0} {t1}");
+            }
+        }
+        // Halfway round the camera is beside the road, not on it.
+        let (eye, _) = Camera::Chase.rig(r, d, LANE, std::f64::consts::FRAC_PI_2);
+        let me = r.at(d);
+        let off = ((eye[0] - me.x).powi(2) + (eye[2] - me.z).powi(2)).sqrt();
+        assert!(off > 5.0, "{off}");
+    }
 }

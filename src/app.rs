@@ -274,6 +274,10 @@ pub struct App {
     /// The other riders hidden from the 3D world (the phone remote's
     /// Show/Hide riders button): for this run only, never saved.
     riders_hidden: bool,
+    /// How far the camera has turned round you since a U-turn (radians,
+    /// see `Camera::rig`), and where it is heading: it swings smoothly.
+    cam_swing: f64,
+    cam_goal: f64,
     /// Riding with others over a relay: only a ride the rider joined.
     group: crate::group::Link,
     /// Home's look at who is riding where (never joins a room).
@@ -467,6 +471,8 @@ impl App {
             bots_arg: false,
             bots_declined: false,
             riders_hidden: false,
+            cam_swing: 0.0,
+            cam_goal: 0.0,
             group: Default::default(),
             lobby: Default::default(),
             join_group: false,
@@ -832,6 +838,55 @@ impl App {
     // ------------------------------------------------------------------
     // Ride controls (keyboard and phone remote)
 
+    /// What kind of ride this is for the U-turn rule: alone, or with others
+    /// on the open road or in a private ride. (Events, races and group
+    /// workouts have their own kinds; the app has none of them yet.)
+    fn ride_kind(&self) -> crate::group::two_way::RideKind {
+        use crate::group::two_way::RideKind;
+        if self.group.active() {
+            RideKind::Open
+        } else {
+            RideKind::Solo
+        }
+    }
+
+    /// Whether you may turn round now, or why not.
+    fn uturn_rule(&self) -> Result<(), &'static str> {
+        crate::group::two_way::uturn_rule(self.ride_kind())
+    }
+
+    /// Turn round on the road (the U-turn button, key and phone remote).
+    fn uturn(&mut self) {
+        if let Err(why) = self.uturn_rule() {
+            self.notify(why);
+            return;
+        }
+        let dropped_ghost = self.ride.uturn();
+        self.cam_goal += std::f64::consts::PI;
+        // A segment under way is not finished the other way.
+        self.seg_tracker.reset();
+        if dropped_ghost {
+            self.notify("Your ghost rides the way it was ridden, so it has dropped out");
+        }
+    }
+
+    /// Swing the camera towards where the last U-turn left it.
+    fn swing_camera(&mut self, dt: f64) {
+        let want = i64::from(self.ride.going_back);
+        let turns = (self.cam_goal / std::f64::consts::PI).round() as i64;
+        if turns.rem_euclid(2) != want {
+            // A new ride, or the way was set another way: no swing.
+            self.cam_goal = want as f64 * std::f64::consts::PI;
+            self.cam_swing = self.cam_goal;
+        }
+        let gap = self.cam_goal - self.cam_swing;
+        self.cam_swing = if gap.abs() < 0.002 {
+            self.cam_goal
+        } else {
+            self.cam_swing + gap * (1.0 - (-dt * 2.5).exp())
+        };
+    }
+
     fn ride_action(&mut self, a: crate::remote::Action) {
         use crate::remote::Action;
         match a {
@@ -841,6 +896,7 @@ impl App {
                 _ => {}
             },
             Action::Riders => self.riders_hidden = !self.riders_hidden,
+            Action::UTurn => self.uturn(),
             Action::Skip => {
                 if self.ride.mode == Mode::Workout
                     && self.ride_active()
@@ -1340,7 +1396,7 @@ impl App {
         // Keyboard shortcuts while riding.
         if self.tab == Tab::Ride && !ctx.egui_wants_keyboard_input() {
             // Consume the keys so a focused button is not activated as well.
-            let (space, up, down, v, n, c) = ctx.input_mut(|i| {
+            let (space, up, down, v, n, c, u) = ctx.input_mut(|i| {
                 let none = egui::Modifiers::NONE;
                 (
                     i.consume_key(none, egui::Key::Space),
@@ -1349,6 +1405,7 @@ impl App {
                     i.consume_key(none, egui::Key::V),
                     i.consume_key(none, egui::Key::N),
                     i.consume_key(none, egui::Key::C),
+                    i.consume_key(none, egui::Key::U),
                 )
             });
             // Shifting: + (or =, the same key without Shift) or ], and - or [;
@@ -1374,6 +1431,7 @@ impl App {
             use crate::remote::Action;
             for (pressed, a) in [
                 (c, Action::Camera),
+                (u, Action::UTurn),
                 (n, Action::Skip),
                 (v, Action::View),
                 (space, Action::Toggle),

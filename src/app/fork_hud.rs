@@ -79,6 +79,8 @@ struct Row {
     name: String,
     /// A virtual rider.
     virt: bool,
+    /// Riding the other way from you.
+    oncoming: bool,
     /// Metres ahead of you (negative: behind); none for you.
     gap: Option<f64>,
     power: Option<f32>,
@@ -91,13 +93,17 @@ impl Row {
     }
 }
 
-/// Everyone, you included, front of the bunch first.
-fn rows_of(me: f64, you: Row, others: Vec<Listed>) -> Vec<Row> {
+/// Everyone, you included, front of the bunch first (the front is the way
+/// you ride: `back` is true after a U-turn). A rider coming the other way
+/// has their metres ahead of you counted the same way, so they read as
+/// nearing (+) and then passing (−).
+fn rows_of(me: f64, back: bool, you: Row, others: Vec<Listed>) -> Vec<Row> {
+    let way = if back { -1.0 } else { 1.0 };
     let mut rows: Vec<(f64, Row)> = others
         .into_iter()
         .map(|o| {
             (
-                o.d,
+                way * o.d,
                 Row {
                     id: Some(o.id),
                     hidden: o.hidden,
@@ -106,13 +112,14 @@ fn rows_of(me: f64, you: Row, others: Vec<Listed>) -> Vec<Row> {
                     }),
                     name: o.name,
                     virt: o.virt,
-                    gap: Some(o.d - me),
+                    oncoming: o.back != back,
+                    gap: Some(way * (o.d - me)),
                     power: Some(o.power),
                 },
             )
         })
         .collect();
-    rows.push((me, you));
+    rows.push((way * me, you));
     rows.sort_by(|a, b| b.0.total_cmp(&a.0));
     rows.into_iter().map(|r| r.1).collect()
 }
@@ -232,11 +239,12 @@ impl App {
             hidden: false,
             name: "You".into(),
             virt: false,
+            oncoming: false,
             gap: None,
             power: self.metrics.power3s(),
             colour: Color32::from_rgb(r, g, b),
         };
-        rows_of(self.ride.route_pos(), you, others)
+        rows_of(self.ride.route_pos(), self.ride.going_back, you, others)
     }
 
     fn fork_open(&self) -> bool {
@@ -665,7 +673,7 @@ impl App {
         let grade = if self.ride.mode == Mode::Slope {
             self.ride.manual_grade as f64
         } else {
-            route.grade(self.ride.route_pos())
+            self.ride.road_grade(route)
         };
         Self::fork_caption(
             painter,
@@ -1128,11 +1136,14 @@ impl App {
             );
             right = w.left() - 8.0;
         }
-        if row.virt {
+        for (on, word) in [(row.virt, "virtual"), (row.oncoming, "oncoming")] {
+            if !on {
+                continue;
+            }
             let w = painter.text(
                 Pos2::new(right - 4.0, cy),
                 Align2::RIGHT_CENTER,
-                "virtual",
+                word,
                 theme::regular(scale::LABEL - 2.0),
                 dim(theme::HUD_DIM),
             );
@@ -1185,6 +1196,7 @@ mod tests {
             jersey: None,
             hidden: false,
             virt: false,
+            back: false,
         }
     }
 
@@ -1194,6 +1206,7 @@ mod tests {
             hidden: false,
             name: "You".into(),
             virt: false,
+            oncoming: false,
             gap: None,
             power: Some(180.0),
             colour: theme::YOU,
@@ -1201,9 +1214,28 @@ mod tests {
     }
 
     #[test]
+    fn after_a_u_turn_the_front_is_down_the_road_and_oncoming_riders_are_marked() {
+        let mut oncoming = listed(2, 88.0);
+        oncoming.back = false;
+        let mut going_my_way = listed(3, 70.0);
+        going_my_way.back = true;
+        let rows = rows_of(100.0, true, you(), vec![oncoming, going_my_way]);
+        let names: Vec<&str> = rows.iter().map(|r| r.name.as_str()).collect();
+        assert_eq!(names, ["R3", "R2", "You"]);
+        assert_eq!(rows[0].gap, Some(30.0), "ahead of you, down the road");
+        assert_eq!(rows[1].gap, Some(12.0));
+        assert!(!rows[0].oncoming && rows[1].oncoming);
+        // Riding forward the same riders read the other way round.
+        let rows = rows_of(100.0, false, you(), vec![listed(2, 88.0)]);
+        assert!(!rows[1].oncoming);
+        assert_eq!(rows[1].gap, Some(-12.0));
+    }
+
+    #[test]
     fn rows_run_front_to_back_with_you_in_place() {
         let rows = rows_of(
             100.0,
+            false,
             you(),
             vec![listed(1, 104.0), listed(2, 88.0), listed(3, 140.0)],
         );
@@ -1218,7 +1250,7 @@ mod tests {
         let others: Vec<Listed> = (0..20)
             .map(|i| listed(i, 100.0 + i as f64 * 3.0 - 20.0))
             .collect();
-        let rows = rows_of(100.0, you(), others);
+        let rows = rows_of(100.0, false, you(), others);
         assert_eq!(rows.len(), 21);
         let f = folded(&rows, 4);
         assert_eq!(f.len(), 5);
@@ -1230,7 +1262,7 @@ mod tests {
         let gaps: Vec<f64> = f.iter().map(|r| r.gap.unwrap_or(0.0)).collect();
         assert!(gaps.windows(2).all(|w| w[0] >= w[1]));
         assert_eq!(folded(&rows, 2).len(), 3);
-        assert_eq!(folded(&rows_of(0.0, you(), vec![]), 4).len(), 1);
+        assert_eq!(folded(&rows_of(0.0, false, you(), vec![]), 4).len(), 1);
     }
 
     #[test]

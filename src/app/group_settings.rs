@@ -8,6 +8,7 @@
 
 use super::settings_ui::{card, row};
 use super::*;
+use crate::group::two_way::{self, Side};
 use crate::group::{self, net, Status, Target};
 use relay_wire::NameError;
 use std::sync::Arc;
@@ -63,12 +64,16 @@ impl App {
         let route = &self.routes[self.route_idx];
         let paused = self.ride.state == ride::State::Paused;
         let sample = (matches!(target, Target::Ride(_)) && self.riding_route()).then(|| {
+            // Offsets are along the road ridden forward, whichever route
+            // this is; the flag says if you ride against it.
+            let road = route.is_reversed();
             group::sample_for(
-                self.ride.route_pos(),
+                two_way::forward_pos(self.ride.route_pos(), route.length, road),
                 self.ride.speed,
                 fresh(&self.metrics.power).unwrap_or(0.0),
                 paused,
-                (route.span() * 100.0).round() as u32,
+                two_way::wire_reversed(road, self.ride.going_back),
+                (route.road_span() * 100.0).round() as u32,
                 route.is_loop(),
             )
         });
@@ -96,6 +101,9 @@ impl App {
         let frame = group::Frame {
             me_d: self.ride.route_pos(),
             lap: (route.shape() == route::Shape::Loop).then_some(route.length),
+            route_reversed: route.is_reversed(),
+            length: route.length,
+            side: self.store.settings.side(),
         };
         self.group.pump(&mut self.others, frame);
         let status = self.group.status();
@@ -232,6 +240,20 @@ impl App {
                     }
                 },
             );
+            row(
+                ui,
+                "Keep to the",
+                "Which side of the road you ride on, and so which side riders coming                  the other way are on. Starts as your region's.",
+                |ui| {
+                    let mut left = self.store.settings.side() == Side::Left;
+                    let mut changed = ui.radio_value(&mut left, true, "Left").changed();
+                    changed |= ui.radio_value(&mut left, false, "Right").changed();
+                    if changed {
+                        self.store.settings.keep_left = Some(left);
+                        self.mark_dirty();
+                    }
+                },
+            );
         });
         if let Some(text) = self.group_status_text() {
             card(ui, "Connection", |ui| {
@@ -244,7 +266,7 @@ impl App {
                     "A number made once for this installation, which only the server \
                      sees; your name; the colours of your kit and bike; a code for the \
                      road you are on; and, twice a second, where you are on it, your \
-                     speed and power, and whether you are paused. Nothing else: not \
+                     speed and power, whether you are paused and whether you are riding the                      road the other way. Nothing else: not \
                      your heart rate, weight, FTP or past rides.",
                 )
                 .color(theme::TEXT_DIM),

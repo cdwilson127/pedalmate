@@ -12,11 +12,18 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-fn frame() -> Frame {
+fn frame_at(me_d: f64, lap: Option<f64>) -> Frame {
     Frame {
-        me_d: 1000.0,
-        lap: Some(12_000.0),
+        me_d,
+        lap,
+        route_reversed: false,
+        length: 12_000.0,
+        side: two_way::Side::Right,
     }
+}
+
+fn frame() -> Frame {
+    frame_at(1000.0, Some(12_000.0))
 }
 
 fn entry(slot: u16, offset_cm: u32) -> SnapshotEntry {
@@ -111,6 +118,7 @@ fn a_snapshot_puts_named_riders_with_their_kit_on_the_road() {
     let like = crate::world::Figure {
         key: 0,
         d: 0.0,
+        back: false,
         lateral: 0.0,
         crank: 0.0,
         speed: 0.0,
@@ -136,18 +144,16 @@ fn a_snapshot_puts_named_riders_with_their_kit_on_the_road() {
 }
 
 #[test]
-fn you_are_not_drawn_twice_and_other_roads_and_directions_are_left_out() {
+fn you_are_not_drawn_twice_and_other_roads_are_left_out() {
     let (mut l, mut r) = linked();
     l.apply(joined(4, vec![]), &mut r, frame());
-    let mut other_way = entry(3, 100_500);
-    other_way.flags = flag::REVERSED;
     let mut other_road = entry(4, 100_500);
     other_road.segment = 2;
     l.apply(
         Event::Snapshot {
             in_room: 4,
             // Slot 0 is you (the Joined above said so).
-            riders: vec![entry(0, 100_000), entry(1, 100_800), other_way, other_road],
+            riders: vec![entry(0, 100_000), entry(1, 100_800), other_road],
         },
         &mut r,
         frame(),
@@ -159,10 +165,7 @@ fn you_are_not_drawn_twice_and_other_roads_and_directions_are_left_out() {
 #[test]
 fn a_rider_on_the_other_side_of_the_start_line_is_beside_you_not_a_lap_away() {
     // Loop of 12 km, you are 20 m past the line on your third lap.
-    let f = Frame {
-        me_d: 24_020.0,
-        lap: Some(12_000.0),
-    };
+    let f = frame_at(24_020.0, Some(12_000.0));
     assert!((unroll(11_990.0, f.me_d, f.lap) - 23_990.0).abs() < 1e-9);
     assert!((unroll(30.0, f.me_d, f.lap) - 24_030.0).abs() < 1e-9);
     // Point to point: where they say.
@@ -279,19 +282,19 @@ fn a_fresh_roster_starts_the_riders_again() {
 #[test]
 fn what_you_send_is_your_place_on_the_road() {
     // Loop: 12 km, 100 m past the line on a later lap.
-    let s = sample_for(36_100.0, 8.4, 231.6, false, 1_200_000, true);
+    let s = sample_for(36_100.0, 8.4, 231.6, false, false, 1_200_000, true);
     assert_eq!(
         (s.segment, s.offset_cm, s.speed_cms, s.power_w, s.paused),
         (0, 10_000, 840, 232, false)
     );
     // Point to point stops at the end of the road.
-    let s = sample_for(99_999.0, 8.4, 0.0, true, 500_000, false);
+    let s = sample_for(99_999.0, 8.4, 0.0, true, false, 500_000, false);
     assert_eq!(s.offset_cm, 500_000);
     assert!(s.paused);
     // Impossible speed and power are held to what a relay takes.
-    let s = sample_for(10.0, 99.0, 9999.0, false, 1_200_000, true);
+    let s = sample_for(10.0, 99.0, 9999.0, false, false, 1_200_000, true);
     assert_eq!((s.speed_cms, s.power_w), (3000, 2500));
-    let s = sample_for(10.0, -1.0, -5.0, false, 1_200_000, true);
+    let s = sample_for(10.0, -1.0, -5.0, false, false, 1_200_000, true);
     assert_eq!((s.speed_cms, s.power_w), (0, 0));
 }
 
@@ -566,6 +569,8 @@ struct App {
     dir: std::path::PathBuf,
     route: route::Route,
     pos: f64,
+    /// Turned round on the road.
+    back: bool,
 }
 
 impl App {
@@ -584,18 +589,21 @@ impl App {
             dir: scratch(name),
             route,
             pos,
+            back: false,
         }
     }
 
     /// One frame: tell the link where we are, take in what arrived.
     fn frame(&mut self, server: &str) {
         let t = target(true, server, None, true);
+        let road = self.route.is_reversed();
         let sample = sample_for(
-            self.pos,
+            two_way::forward_pos(self.pos, self.route.length, road),
             8.0,
             200.0,
             false,
-            (self.route.span() * 100.0) as u32,
+            two_way::wire_reversed(road, self.back),
+            (self.route.road_span() * 100.0) as u32,
             self.route.is_loop(),
         );
         self.link.sync(
@@ -607,13 +615,8 @@ impl App {
             Some(sample),
             noop_wake,
         );
-        self.link.pump(
-            &mut self.riders,
-            Frame {
-                me_d: self.pos,
-                lap: Some(self.route.length),
-            },
-        );
+        self.link
+            .pump(&mut self.riders, frame_of(&self.route, self.pos));
         self.riders.step(0.05);
     }
 
@@ -662,6 +665,47 @@ fn two_apps_on_the_same_road_see_each_other() {
     assert_eq!(a.link.operator(), "test relay");
     // One thread each, each started once.
     assert_eq!((a.link.threads_started, b.link.threads_started), (1, 1));
+}
+
+#[test]
+fn riders_going_either_way_on_one_road_meet_in_one_room_and_pass_oncoming() {
+    let relay = start_relay();
+    let server = format!("ws://{}/v1", relay.addr);
+    let mut a = App::new("Alex", 1000.0);
+    let mut b = App::new("Blake", 0.0);
+    // Blake rides the same road the other way: 1,030 m along it is
+    // `length - 1030` along the reversed route.
+    b.route = a.route.reversed();
+    b.pos = a.route.length - 1030.0;
+    let met = run_until(&mut [&mut a, &mut b], &server, 15, |apps| {
+        apps[0].names() == ["Blake"] && apps[1].names() == ["Alex"]
+    });
+    assert!(met, "A sees {:?}, B sees {:?}", a.names(), b.names());
+    assert_eq!(a.link.status(), Status::Connected { others: 1 });
+    // Alex sees Blake 30 m ahead, coming towards them.
+    let (la, lb) = (a.riders.listing(), b.riders.listing());
+    assert!(la[0].back && (la[0].d - 1030.0).abs() < 1.0, "{:?}", la[0]);
+    // Blake sees Alex 30 m ahead too (the reversed route's own ahead),
+    // coming towards them.
+    assert!(
+        lb[0].back && (lb[0].d - (b.pos + 30.0)).abs() < 1.0,
+        "{:?}",
+        lb[0]
+    );
+
+    // Alex turns round: now both ride the same way (against the forward
+    // road), so each sees the other facing the way they do.
+    a.back = true;
+    let same = run_until(&mut [&mut a, &mut b], &server, 15, |apps| {
+        let (x, y) = (apps[0].riders.listing(), apps[1].riders.listing());
+        !x.is_empty() && !y.is_empty() && x[0].back == apps[0].back && !y[0].back
+    });
+    assert!(
+        same,
+        "A sees {:?}, B sees {:?}",
+        a.riders.listing(),
+        b.riders.listing()
+    );
 }
 
 #[test]
@@ -856,7 +900,9 @@ fn a_busy_app_does_not_let_the_queue_grow_without_end() {
         noop_wake(),
     )
     .unwrap();
-    h.set_sample(Some(sample_for(10.0, 5.0, 100.0, false, 1_200_000, true)));
+    h.set_sample(Some(sample_for(
+        10.0, 5.0, 100.0, false, false, 1_200_000, true,
+    )));
     std::thread::sleep(Duration::from_secs(3));
     // Never drained: events are Link, Welcome, Joined, then snapshots.
     let queued = h.events.try_iter().count();
@@ -1147,4 +1193,220 @@ fn a_private_ride_gets_a_server_code_and_a_friend_finds_and_joins_it() {
         1,
         "a missing ride is not asked for again"
     );
+}
+
+// ------------------------------------------------------- two-way roads (P.10)
+
+/// A snapshot entry of a rider going against the forward road.
+fn against(slot: u16, offset_cm: u32) -> SnapshotEntry {
+    let mut e = entry(slot, offset_cm);
+    e.flags = flag::REVERSED;
+    e
+}
+
+fn frame_of(route: &route::Route, me_d: f64) -> Frame {
+    Frame {
+        me_d,
+        lap: route.is_loop().then_some(route.length),
+        route_reversed: route.is_reversed(),
+        length: route.length,
+        side: two_way::Side::Right,
+    }
+}
+
+#[test]
+fn forward_and_reversed_riders_of_one_road_get_the_same_place() {
+    use crate::routegen::{Hills, RandomRoute};
+    let mut roads: Vec<(route::Route, Origin)> = route::builtin()
+        .into_iter()
+        .map(|r| (r, Origin::BuiltIn))
+        .collect();
+    for shape in [route::Shape::Loop, route::Shape::PointToPoint] {
+        let spec = RandomRoute {
+            seed: 0x51ab_cdef,
+            scenery: route::Scenery::Hills,
+            km: 8,
+            hills: Hills::Rolling,
+            shape,
+        };
+        roads.push((spec.route(), Origin::Random(spec)));
+    }
+    assert!(roads.len() >= 9);
+    for (forward, origin) in roads {
+        let back = forward.reversed();
+        assert_ne!(forward.fingerprint(), back.fingerprint(), "{}", forward.id);
+        let a = place_of(&forward, origin.clone());
+        let b = place_of(&back, origin);
+        assert_eq!(a, b, "{}: one room for both ways", forward.id);
+        // And it is the forward road's: its print, its span, its shape.
+        let Place::Route(p) = a else { panic!() };
+        assert_eq!(p.fingerprint, forward.fingerprint());
+        assert_eq!(p.span_cm, (forward.span() * 100.0).round() as u32);
+        assert_eq!(p.is_loop, forward.is_loop());
+    }
+}
+
+#[test]
+fn a_forward_rider_seen_from_the_reversed_route_is_oncoming_and_mirrored() {
+    let forward = route::builtin().into_iter().next().unwrap();
+    let back = forward.reversed();
+    let l = forward.length;
+    // A rider 3,000 m along the forward road, going on.
+    let e = entry(5, 300_000);
+    let u = update_of(&e, &frame_of(&forward, 3000.0)).unwrap();
+    assert!(!u.back && (u.d - 3000.0).abs() < 1e-9);
+    let u = update_of(&e, &frame_of(&back, l - 3000.0)).unwrap();
+    assert!(u.back, "on the reversed route they come towards you");
+    assert!((u.d - (l - 3000.0)).abs() < 1e-9, "same spot on the road");
+    // A rider going against the forward road is oncoming for a forward
+    // rider and going your way for someone on the reversed route.
+    let e = against(5, 300_000);
+    assert!(update_of(&e, &frame_of(&forward, 3000.0)).unwrap().back);
+    assert!(!update_of(&e, &frame_of(&back, l - 3000.0)).unwrap().back);
+}
+
+#[test]
+fn oncoming_riders_are_in_the_other_lane_whichever_side_is_kept() {
+    let forward = route::builtin().into_iter().next().unwrap();
+    for side in [two_way::Side::Right, two_way::Side::Left] {
+        let mut f = frame_of(&forward, 3000.0);
+        f.side = side;
+        let with = update_of(&entry(5, 300_500), &f).unwrap();
+        let against = update_of(&against(5, 300_500), &f).unwrap();
+        assert_eq!(with.lateral.signum(), side.sign());
+        assert_eq!(against.lateral, -with.lateral);
+    }
+}
+
+#[test]
+fn offsets_round_trip_between_the_two_ways() {
+    let forward = route::builtin().into_iter().next().unwrap();
+    let back = forward.reversed();
+    let span_cm = (forward.road_span() * 100.0).round() as u32;
+    for (route, going_back) in [
+        (&forward, false),
+        (&back, false),
+        (&forward, true),
+        (&back, true),
+    ] {
+        let pos = 1234.5;
+        let reversed = route.is_reversed();
+        let s = sample_for(
+            two_way::forward_pos(pos, route.length, reversed),
+            8.0,
+            200.0,
+            false,
+            two_way::wire_reversed(reversed, going_back),
+            span_cm,
+            route.is_loop(),
+        );
+        assert_eq!(s.reversed, reversed != going_back);
+        // What a rider on the same route, riding the same way, hears.
+        let mut e = entry(1, s.offset_cm);
+        e.flags = if s.reversed { flag::REVERSED } else { 0 };
+        let u = update_of(&e, &frame_of(route, pos)).unwrap();
+        assert!(
+            (u.d - pos).abs() < 0.01,
+            "{} {going_back}: {}",
+            route.id,
+            u.d
+        );
+        assert_eq!(u.back, going_back);
+    }
+}
+
+#[test]
+fn a_loop_offset_wraps_both_ways() {
+    let forward = route::builtin().into_iter().next().unwrap();
+    let back = forward.reversed();
+    let span_cm = (forward.road_span() * 100.0).round() as u32;
+    // Just behind the start line on the reversed route is just past the
+    // finish of the forward road, and the offset stays inside the span.
+    let s = sample_for(
+        two_way::forward_pos(-30.0, back.length, true),
+        8.0,
+        200.0,
+        false,
+        true,
+        span_cm,
+        true,
+    );
+    assert!(s.offset_cm < span_cm);
+    let e = SnapshotEntry {
+        offset_cm: s.offset_cm,
+        flags: flag::REVERSED,
+        ..entry(1, 0)
+    };
+    let u = update_of(&e, &frame_of(&back, -30.0)).unwrap();
+    assert!((u.d - -30.0).abs() < 0.01, "{}", u.d);
+}
+
+#[test]
+fn only_oncoming_riders_are_listed_so_and_others_do_not_shelter() {
+    let (mut l, mut r) = linked();
+    l.apply(joined(4, vec![]), &mut r, frame());
+    l.apply(
+        Event::Snapshot {
+            in_room: 4,
+            riders: vec![entry(1, 100_800), against(3, 100_500)],
+        },
+        &mut r,
+        frame(),
+    );
+    let list = r.listing();
+    assert_eq!(list.len(), 2, "riders going either way are on the road");
+    assert!(!list.iter().find(|x| x.id == 1).unwrap().back);
+    assert!(list.iter().find(|x| x.id == 3).unwrap().back);
+    // Virtual riders, who ride forward, are sheltered only by those who do.
+    assert_eq!(r.human_spots().count(), 1);
+}
+
+#[test]
+fn an_oncoming_rider_moves_down_the_road_and_never_up_it() {
+    let mut r = Riders::default();
+    let mut u = Update {
+        id: 1,
+        d: 1000.0,
+        back: true,
+        lateral: -1.4,
+        speed: 10.0,
+        power: 200.0,
+        cadence: 90.0,
+        paused: false,
+        age_ms: 0.0,
+    };
+    r.apply(u, Dress::default());
+    let mut last = r.listing()[0].d;
+    for i in 0..40 {
+        r.step(0.1);
+        let d = r.listing()[0].d;
+        assert!(d <= last + 1e-9, "step {i}: {d} after {last}");
+        last = d;
+        if i % 5 == 4 {
+            u.d -= 5.0;
+            r.apply(u, Dress::default());
+        }
+    }
+    assert!(last < 1000.0 - 5.0, "{last}");
+    let fig = r.figures(250.0, &like_figure(), true);
+    assert!(fig[0].back);
+}
+
+fn like_figure() -> crate::world::Figure {
+    crate::world::Figure {
+        key: 0,
+        d: 0.0,
+        back: false,
+        lateral: 0.0,
+        crank: 0.0,
+        speed: 0.0,
+        effort: 0.0,
+        pedalling: true,
+        jersey: eframe::egui::Color32::BLACK,
+        kit: None,
+        paint: None,
+        bike: None,
+        tag: None,
+        tag_alpha: None,
+    }
 }

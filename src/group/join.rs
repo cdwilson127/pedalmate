@@ -103,9 +103,9 @@ impl Plan {
 }
 
 /// Whether a road made here is the one the friend is on: the same shape,
-/// to the fingerprint.
+/// to the fingerprint. Both ways of a road are one road.
 fn same(route: &Route, place: &relay_wire::RoutePlace) -> bool {
-    route.fingerprint() == place.fingerprint
+    route.road_fingerprint() == place.fingerprint
 }
 
 /// What the answer to a lookup means, with the roads this app has.
@@ -329,7 +329,7 @@ mod tests {
                     id: id.clone(),
                     reversed,
                 }),
-                r.fingerprint(),
+                r.road_fingerprint(),
                 3,
             );
             let Plan::Road(road) = plan(&i, &[]) else {
@@ -441,13 +441,14 @@ mod tests {
 
     #[test]
     fn a_recipe_survives_the_wire() {
+        // Ridden either way, the place is the forward road's.
         let s = spec();
         let r = s.route().reversed();
         let Place::Route(p) = crate::group::place_of(&r, crate::group::Origin::Random(s.clone()))
         else {
             panic!()
         };
-        assert_eq!(recipe_of(&p.route_ref.unwrap()), Some((s, true)));
+        assert_eq!(recipe_of(&p.route_ref.unwrap()), Some((s, false)));
     }
 
     #[test]

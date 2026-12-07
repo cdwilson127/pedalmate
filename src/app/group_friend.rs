@@ -211,7 +211,7 @@ impl App {
                     .iter()
                     .map(|r| HaveRoute {
                         id: r.id.clone(),
-                        fingerprint: r.fingerprint(),
+                        fingerprint: r.road_fingerprint(),
                     })
                     .collect();
                 match join::plan(&info, &have).next() {

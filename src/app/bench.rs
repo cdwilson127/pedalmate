@@ -76,13 +76,24 @@ impl App {
         }
         let mut note = String::new();
         if let Some(n) = arg_value(args, "--riders", positive, "use a number of riders") {
-            self.crowd = Some(Crowd::new(
-                n,
-                layout.unwrap_or(Layout::Bunch),
-                kits.unwrap_or(Kits::Same),
-            ));
+            // `--oncoming N`: N of them ride the other way.
+            let oncoming =
+                arg_value(args, "--oncoming", positive, "use a number of riders").unwrap_or(0);
+            self.crowd = Some(
+                Crowd::new(
+                    n,
+                    layout.unwrap_or(Layout::Bunch),
+                    kits.unwrap_or(Kits::Same),
+                )
+                .with_oncoming(oncoming, self.store.settings.side()),
+            );
             note = format!(
-                "{n} simulated riders, {} layout, {} kit",
+                "{n} simulated riders{}, {} layout, {} kit",
+                if oncoming > 0 {
+                    format!(" ({} oncoming)", oncoming.min(n))
+                } else {
+                    String::new()
+                },
                 if layout == Some(Layout::Spread) {
                     "spread"
                 } else {
@@ -137,7 +148,9 @@ impl App {
             }
             let rolling = self.ride.state == ride::State::Running;
             if rolling {
-                bots.step(dt, me, self.others.human_spots(), |d| route.grade(d));
+                // They ride forward: you shelter them only if you do too.
+                let shelter = if self.ride.going_back { f64::MIN } else { me };
+                bots.step(dt, shelter, self.others.human_spots(), |d| route.grade(d));
             }
             for r in bots.riders(rolling) {
                 self.others.apply_virtual(r.update, r.dress, r.name);

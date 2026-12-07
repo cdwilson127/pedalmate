@@ -376,6 +376,13 @@ pub struct Ride {
     /// Where on the road the ride began, in metres along the route. Not
     /// ridden: `distance` counts only what was.
     pub start_pos: f64,
+    /// Whether the rider has turned round and rides towards the start of
+    /// the route (see `uturn`). `distance` keeps adding up either way;
+    /// the place on the road counts back.
+    pub going_back: bool,
+    /// What turning round added to the place on the road, so it carries on
+    /// from where the turn was made (see `route_pos`).
+    turn_shift: f64,
     pub distance: f64,
     pub speed: f64,
     pub ascent: f64,
@@ -444,6 +451,8 @@ impl Ride {
             elapsed: 0.0,
             skipped: 0.0,
             start_pos: START_OFFSET,
+            going_back: false,
+            turn_shift: 0.0,
             distance: 0.0,
             speed: 0.0,
             ascent: 0.0,
@@ -533,9 +542,79 @@ impl Ride {
         self.skipped = t - self.elapsed;
     }
 
-    /// Position along the route (where the ride began plus distance ridden).
+    /// Position along the route (where the ride began plus distance
+    /// ridden, which counts back along the road after a U-turn).
     pub fn route_pos(&self) -> f64 {
-        self.start_pos + self.distance
+        self.start_pos + self.turn_shift + self.way() * self.distance
+    }
+
+    /// +1 riding the way the route runs, -1 after a U-turn.
+    pub fn way(&self) -> f64 {
+        if self.going_back {
+            -1.0
+        } else {
+            1.0
+        }
+    }
+
+    /// The road's grade (percent) in the way you ride: a climb is a descent
+    /// after a U-turn.
+    pub fn road_grade(&self, route: &Route) -> f64 {
+        self.way() * route.grade(self.route_pos())
+    }
+
+    /// Turn round on the road: your place now counts back (or on again)
+    /// from where you are, while the distance you have ridden carries on
+    /// adding up. A ghost cannot turn with you, so it drops out (returns
+    /// true if one did); a pacer turns with you.
+    pub fn uturn(&mut self) -> bool {
+        let here = self.route_pos();
+        self.going_back = !self.going_back;
+        // Continue from `here`: start_pos + turn_shift + way * distance.
+        self.turn_shift = here - self.start_pos - self.way() * self.distance;
+        if matches!(self.companion, Some(Companion::Ghost(_))) {
+            self.companion = None;
+            return true;
+        }
+        false
+    }
+
+    /// Where your companion is along the road: the gap to them is along
+    /// the way you ride.
+    pub fn companion_pos(&self) -> Option<f64> {
+        self.companion_gap()
+            .map(|gap| self.route_pos() + self.way() * gap)
+    }
+
+    /// Whether you are at the end of a point-to-point road in the way you
+    /// ride (the finish ahead of you, or the start behind you) and could
+    /// turn round there.
+    pub fn at_road_end(&self, route: &Route) -> bool {
+        route.shape() == crate::route::Shape::PointToPoint
+            && if self.going_back {
+                self.route_pos() <= 0.5
+            } else {
+                self.route_pos() >= route.length
+            }
+    }
+
+    /// Stop at either end of a point-to-point road (a loop has none): ride
+    /// no further than its start or the end of the road beyond its finish.
+    fn stop_at_road_ends(&mut self, route: &Route) {
+        if route.shape() != crate::route::Shape::PointToPoint {
+            return;
+        }
+        let pos = self.route_pos();
+        let over = if pos < 0.0 {
+            pos
+        } else if pos > route.span() {
+            pos - route.span()
+        } else {
+            return;
+        };
+        // Take back the part of this step that went past the end.
+        self.distance -= over.abs();
+        self.speed = 0.0;
     }
 
     /// The companion's distance ridden, in metres.
@@ -588,11 +667,7 @@ impl Ride {
         self.clock += dt;
         // The trainer holds a power in both, whatever the road does.
         let flat = phys.flat_workouts && matches!(self.mode, Mode::Workout | Mode::HeartRate);
-        let road_grade = if flat {
-            0.0
-        } else {
-            route.grade(self.route_pos())
-        };
+        let road_grade = if flat { 0.0 } else { self.road_grade(route) };
         let running = self.state == State::Running;
         if running {
             // With virtual shifting the bike has one fixed cog, so the
@@ -627,9 +702,12 @@ impl Ride {
             if !paused {
                 self.elapsed += dt;
                 self.distance += self.speed * dt;
+                self.stop_at_road_ends(route);
+                let (way, here, ridden) = (self.way(), self.route_pos(), self.distance);
                 let companion_speed = match &mut self.companion {
                     Some(Companion::Pacer(p)) => {
-                        let g = route.grade(self.start_pos + p.distance);
+                        // The pacer is beside you on the road, going your way.
+                        let g = way * route.grade(here + way * (p.distance - ridden));
                         // The pacer drafts behind you as well.
                         let saving = if phys.drafting {
                             draft_saving(-gap)
@@ -2259,5 +2337,124 @@ mod tests {
                 stat(&|r| r.felt),
             );
         }
+    }
+
+    // ---- two-way roads (P.10)
+
+    /// Ride on at 36 km/h for `secs` seconds.
+    fn ride_on(ride: &mut Ride, r: &route::Route, secs: usize) {
+        let live = Live {
+            power: 250.0,
+            cadence: Some(90.0),
+            hr: None,
+            speed_kmh: Some(36.0),
+        };
+        for _ in 0..secs * 10 {
+            ride.update(0.1, live, r, phys(), 250.0, 0.5, true);
+        }
+    }
+
+    #[test]
+    fn a_u_turn_counts_the_place_back_while_distance_keeps_adding_up() {
+        let r = &route::builtin()[0];
+        let mut ride = ridden_from(r, Some(1000.0), 20);
+        let (d0, p0) = (ride.distance, ride.route_pos());
+        assert!(ride.distance > 100.0);
+        assert!(!ride.uturn(), "no ghost to drop");
+        assert!(ride.going_back);
+        assert!(
+            (ride.route_pos() - p0).abs() < 1e-9,
+            "the turn is not a jump"
+        );
+        assert_eq!(ride.distance, d0);
+        ride_on(&mut ride, r, 10);
+        let moved = ride.distance - d0;
+        assert!(moved > 50.0, "{moved}");
+        assert!((ride.route_pos() - (p0 - moved)).abs() < 1e-6);
+        // Turning again carries on up the road from where that was.
+        let (d1, p1) = (ride.distance, ride.route_pos());
+        ride.uturn();
+        assert!(!ride.going_back && (ride.route_pos() - p1).abs() < 1e-9);
+        ride_on(&mut ride, r, 5);
+        let moved = ride.distance - d1;
+        assert!((ride.route_pos() - (p1 + moved)).abs() < 1e-6);
+    }
+
+    #[test]
+    fn riding_back_over_the_start_line_of_a_loop_wraps() {
+        let r = &route::builtin()[0];
+        assert!(r.is_loop());
+        let mut ride = ridden_from(r, Some(40.0), 1);
+        ride.uturn();
+        ride_on(&mut ride, r, 30);
+        assert!(ride.route_pos() < 0.0, "counted back past the line");
+        let along = r.along(ride.route_pos());
+        assert!(along > r.length - 400.0 && along < r.length, "{along}");
+        assert!(ride.distance > 300.0, "still adds up");
+    }
+
+    #[test]
+    fn a_point_to_point_road_stops_you_at_either_end() {
+        let r = climb();
+        assert!(r.shape() == route::Shape::PointToPoint);
+        let mut ride = ridden_from(&r, None, 1);
+        ride.uturn();
+        ride_on(&mut ride, &r, 30);
+        assert!(
+            ride.route_pos() >= 0.0 && ride.route_pos() < 1.0,
+            "{}",
+            ride.route_pos()
+        );
+        assert_eq!(ride.speed, 0.0);
+        assert!(ride.at_road_end(&r), "the start is the end of the way back");
+        // Turned round again it rides on to the far end and stops there.
+        ride.uturn();
+        assert!(!ride.at_road_end(&r));
+        ride_on(&mut ride, &r, 600);
+        assert!(ride.route_pos() <= r.span() + 1e-6, "{}", ride.route_pos());
+        assert!(ride.route_pos() >= r.length, "ridden to the finish");
+        assert!(ride.at_road_end(&r));
+    }
+
+    #[test]
+    fn the_grade_follows_the_way_you_ride() {
+        let r = climb();
+        let mut ride = ridden_from(&r, None, 5);
+        let up = ride.road_grade(&r);
+        assert!(up > 3.0, "{up}");
+        ride.uturn();
+        assert!(
+            (ride.road_grade(&r) + up).abs() < 1e-9,
+            "a climb is a descent"
+        );
+    }
+
+    #[test]
+    fn a_ghost_drops_out_but_a_pacer_turns_with_you() {
+        let r = &route::builtin()[0];
+        let mut ride = ridden_from(r, Some(500.0), 5);
+        ride.companion = Some(Companion::pacer(200.0));
+        ride_on(&mut ride, r, 5);
+        let gap = ride.companion_gap().unwrap();
+        ride.uturn();
+        assert!(ride.companion.is_some());
+        assert!(
+            (ride.companion_gap().unwrap() - gap).abs() < 1e-9,
+            "the same gap"
+        );
+        let here = ride.route_pos();
+        let pacer = ride.companion_pos().unwrap();
+        assert!(
+            (pacer - (here - gap)).abs() < 1e-9,
+            "ahead is down the road now"
+        );
+
+        let mut ride = ridden_from(r, Some(500.0), 5);
+        ride.companion = Some(Companion::Ghost(Ghost {
+            label: "x".into(),
+            track: vec![0.0, 10.0, 20.0],
+        }));
+        assert!(ride.uturn(), "the ghost drops out");
+        assert!(ride.companion.is_none());
     }
 }

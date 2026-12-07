@@ -19,6 +19,7 @@ pub mod riders;
 pub mod sim;
 #[cfg(test)]
 mod tests;
+pub mod two_way;
 
 use crate::route::Route;
 use crate::routegen::RandomRoute;
@@ -138,12 +139,6 @@ pub fn unroll(offset_m: f64, me_d: f64, lap: Option<f64>) -> f64 {
     }
 }
 
-/// A fixed lane for each rider (the wire carries none), spread across the
-/// road, so riders beside each other are not inside each other.
-fn lane(slot: u16) -> f64 {
-    -2.8 + 5.6 * ((slot as usize * 7) % 11) as f64 / 10.0
-}
-
 /// The wire does not carry cadence. A rider who is going and putting power
 /// in turns the cranks at a believable rate; one who is not, does not.
 fn cadence_guess(power_w: u16, speed_ms: f64) -> f32 {
@@ -155,17 +150,29 @@ fn cadence_guess(power_w: u16, speed_ms: f64) -> f32 {
 }
 
 /// What one Snapshot entry says, as an update for the store; `None` for
-/// an entry that is not a rider on this road going the way this app draws
-/// (another segment, or against the road's direction: two-way is P.10).
-pub fn update_of(e: &SnapshotEntry, me_d: f64, lap: Option<f64>) -> Option<Update> {
-    if e.segment != 0 || e.flags & flag::REVERSED != 0 {
+/// an entry that is not a rider on this road (another segment). Offsets
+/// are along the road ridden forward: `frame` turns them into your route's
+/// own, and says which way the rider faces on it.
+pub fn update_of(e: &SnapshotEntry, frame: &Frame) -> Option<Update> {
+    if e.segment != 0 {
         return None;
     }
     let speed = e.speed_cms as f64 / 100.0;
+    let back = two_way::faces_back(e.flags & flag::REVERSED != 0, frame.route_reversed);
+    let mut pos = two_way::own_pos(
+        e.offset_cm as f64 / 100.0,
+        frame.length,
+        frame.route_reversed,
+    );
+    if frame.lap.is_none() {
+        // Past the start of a point-to-point route there is no road.
+        pos = pos.max(0.0);
+    }
     Some(Update {
         id: e.slot as u32,
-        d: unroll(e.offset_cm as f64 / 100.0, me_d, lap),
-        lateral: lane(e.slot),
+        d: unroll(pos, frame.me_d, frame.lap),
+        lateral: two_way::lane_of(e.slot, back, frame.side),
+        back,
         speed,
         power: e.power_w as f32,
         cadence: cadence_guess(e.power_w, speed),
@@ -175,23 +182,26 @@ pub fn update_of(e: &SnapshotEntry, me_d: f64, lap: Option<f64>) -> Option<Updat
 }
 
 /// Your own place on the road, for the relay: the offset along the road
-/// (wrapped on a loop, stopped at the end otherwise), your speed, power and
-/// whether you are paused.
+/// ridden forward (wrapped on a loop, stopped at the end otherwise), your
+/// speed, power, whether you are paused and whether you ride against that
+/// road (`reversed`).
 pub fn sample_for(
-    route_pos_m: f64,
+    road_pos_m: f64,
     speed_ms: f64,
     power_w: f32,
     paused: bool,
+    reversed: bool,
     span_cm: u32,
     is_loop: bool,
 ) -> Sample {
-    let cm = (route_pos_m * 100.0).round() as i64;
+    let cm = (road_pos_m * 100.0).round() as i64;
     Sample {
         segment: 0,
         offset_cm: move_along(0, cm, span_cm, is_loop),
         speed_cms: (speed_ms * 100.0).round().clamp(0.0, 3000.0) as u16,
         power_w: power_w.round().clamp(0.0, 2500.0) as u16,
         paused,
+        reversed,
     }
 }
 
@@ -258,22 +268,24 @@ pub fn recipe_of(r: &RouteRef) -> Option<(RandomRoute, bool)> {
     ))
 }
 
-/// The road as a place a relay can find a room by.
+/// The road as a place a relay can find a room by. A route ridden the
+/// other way is the same place as its forward road: riders going either
+/// way share one room, and the reversed flag in each State says which way.
 pub fn place_of(route: &Route, origin: impl Into<Origin>) -> Place {
     let route_ref = match origin.into() {
         Origin::BuiltIn => Some(RouteRef::BuiltIn {
             id: route.base_id().to_string(),
-            reversed: route.is_reversed(),
+            reversed: false,
         }),
-        Origin::Random(spec) => recipe_ref(&spec, route.is_reversed()),
+        Origin::Random(spec) => recipe_ref(&spec, false),
         Origin::Imported => None,
     }
     .unwrap_or(RouteRef::Imported {
-        fingerprint: route.fingerprint(),
+        fingerprint: route.road_fingerprint(),
     });
     Place::Route(RoutePlace {
-        fingerprint: route.fingerprint(),
-        span_cm: (route.span() * 100.0).round() as u32,
+        fingerprint: route.road_fingerprint(),
+        span_cm: (route.road_span() * 100.0).round() as u32,
         is_loop: route.is_loop(),
         route_ref: Some(route_ref),
     })
@@ -286,6 +298,12 @@ pub fn place_of(route: &Route, origin: impl Into<Origin>) -> Place {
 pub struct Frame {
     pub me_d: f64,
     pub lap: Option<f64>,
+    /// Whether your route is the reversed one, and the course's length
+    /// (the same either way): to read offsets on the forward road.
+    pub route_reversed: bool,
+    pub length: f64,
+    /// Which side riders keep to.
+    pub side: two_way::Side,
 }
 
 /// What a connection was made from: if any of it changes, start again.
@@ -355,7 +373,7 @@ impl Link {
         };
         let key = Key {
             url: url.text.clone(),
-            route: route.id.clone(),
+            route: route.base_id().to_string(),
             name: settings.rider_name.clone(),
             ask: self.ask.clone(),
         };
@@ -531,7 +549,7 @@ impl Link {
                     if Some(e.slot) == self.my_slot {
                         continue;
                     }
-                    let Some(u) = update_of(e, frame.me_d, frame.lap) else {
+                    let Some(u) = update_of(e, &frame) else {
                         continue;
                     };
                     let (name, dress) = match self.roster.get(&e.slot) {

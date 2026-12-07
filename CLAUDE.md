@@ -55,13 +55,17 @@ counting slows the frames, so take times from a run without it).
 `--route <id or part of the name>` rides another route (built in, imported
 or random; e.g. `--bench 60 --route alpe --km 5`), with `--demo` or
 `--bench`; a name matching none or several routes stops with the list.
-`--reverse` rides it the other way (`--km` then counts from its new start).
+`--reverse` rides it the other way (`--km` then counts from its new start);
+with others, both ways of a road are one room (see `group/two_way.rs`).
 For crowds, with `--demo` or `--bench`: `--riders N` (simulated riders, no
 network), `--layout bunch|spread`, `--kit same|mixed`, `--cap N` (most
 riders drawn, you included; the quality's own if left out: Low 6, Medium
 and High 20) and `--quality low|medium|high` (this run only, not saved).
 `--bots 3` rides with the three virtual riders (what the card offers on an
-empty road), for this run.
+empty road), for this run. `--oncoming N` (with `--riders`) sends N of the
+simulated riders the other way, facing back up the road in the other lane.
+In the ride, U turns round on the road (also the U-turn button and the
+phone remote's).
 `--relay ws://127.0.0.1:9100/v1` rides with that relay for this run
 (not saved; the benchmark then reports the network thread's CPU).
 `--bench 60 --repeat 3` makes three runs in one go and ends with the mean
@@ -176,7 +180,10 @@ the Release workflow run and look again a few minutes later.
   store: updates in, a smooth position per rider out) and `sim.rs`
   (simulated riders for `--riders`) and `bots.rs` (the three virtual
   riders: made here, kept in the store flagged `virt`, never sent or counted)
-  and `me.rs` (who I am for riding with others: install id kept in the data
+  and `two_way.rs` (riding either way and turning round: the forward road
+  is the room's place and offsets are measured on it, the reversed flag
+  says which way you ride, lanes by keep-left/right, the U-turn rule per
+  kind of ride; pure) and `me.rs` (who I am for riding with others: install id kept in the data
   folder, name and kit from settings); `net.rs` is the network thread
   (blocking tungstenite on its own thread, rustls with ring, backoff, dead
   socket and sleep detection) and `mod.rs` has `Link`, which the app drives

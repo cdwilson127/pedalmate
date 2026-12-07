@@ -134,7 +134,7 @@ impl App {
         let grade = if self.ride.mode == Mode::Slope {
             self.ride.manual_grade as f64
         } else {
-            self.routes[self.route_idx].grade(self.ride.route_pos())
+            self.ride.road_grade(&self.routes[self.route_idx])
         };
         serde_json::json!({
             "state": match self.ride.state {
@@ -180,6 +180,14 @@ impl App {
             "riders": {
                 "count": self.others.len(),
                 "hidden": self.riders_hidden,
+            },
+            // The U-turn button's state: on or off with the reason, and
+            // whether the road ends here (where turning round is the way on).
+            "uturn": {
+                "allowed": self.uturn_rule().is_ok(),
+                "reason": self.uturn_rule().err(),
+                "end": self.ride_active() && self.ride.at_road_end(&self.routes[self.route_idx]),
+                "back": self.ride.going_back,
             },
             // The phone has room for the teeth; the gear number and any
             // note go in the caption above.

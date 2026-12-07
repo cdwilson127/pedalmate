@@ -3,6 +3,7 @@
 //! smoothing and the drawing all work as they will with real riders.
 
 use super::riders::{Dress, Update};
+use super::two_way::{lane_of, Side};
 use crate::world::Bike;
 
 /// How the crowd is placed (`--layout`).
@@ -53,6 +54,8 @@ struct Sim {
     rate: f64,
     phase: f64,
     lane: f64,
+    /// Riding the other way (see `Crowd::with_oncoming`).
+    back: bool,
     watts: f32,
     cadence: f32,
 }
@@ -164,6 +167,7 @@ impl Crowd {
                     rate,
                     phase: dice.between(0.0, std::f64::consts::TAU),
                     lane: -2.8 + 5.6 * ((i * 7) % 11) as f64 / 10.0,
+                    back: false,
                     watts: dice.between(150.0, 350.0) as f32,
                     cadence: dice.between(80.0, 100.0) as f32,
                 }
@@ -174,6 +178,17 @@ impl Crowd {
             t: 0.0,
             next_send: 0.0,
         }
+    }
+
+    /// Send `n` of the riders (the first ones) the other way: facing back
+    /// up the road, in the other lane (`--oncoming`). They stay where they
+    /// are relative to you, so a bunch stays a worst case.
+    pub fn with_oncoming(mut self, n: usize, side: Side) -> Crowd {
+        for (i, r) in self.riders.iter_mut().take(n).enumerate() {
+            r.back = true;
+            r.lane = lane_of(i as u16, true, side);
+        }
+        self
     }
 
     /// Move on `dt` seconds with you at `me` metres going `speed`. When
@@ -191,6 +206,7 @@ impl Crowd {
                 id: r.id,
                 d: me + r.centre + r.sway * a.sin(),
                 lateral: r.lane + 0.4 * (a * 0.7).sin(),
+                back: r.back,
                 speed: (speed + r.sway * r.rate * a.cos()).max(0.0),
                 power: r.watts * (1.0 + 0.15 * a.sin() as f32),
                 cadence: r.cadence,
@@ -251,6 +267,23 @@ mod tests {
         assert!(out.iter().any(|(_, d)| d.bike == Some(Bike::Classic)));
         assert!(out.iter().any(|(_, d)| d.bike == Some(Bike::Aero)));
         assert!(same.iter().all(|(_, d)| *d == Dress::default()));
+    }
+
+    #[test]
+    fn oncoming_riders_face_back_in_the_other_lane_and_stay_in_the_bunch() {
+        let mut c = Crowd::new(20, Layout::Bunch, Kits::Same).with_oncoming(10, Side::Right);
+        let mut out = Vec::new();
+        c.step(0.1, 1000.0, 8.0, &mut out);
+        assert_eq!(out.len(), 20);
+        assert_eq!(out.iter().filter(|(u, _)| u.back).count(), 10);
+        for (u, _) in &out {
+            assert!((u.d - 1000.0).abs() < 16.0);
+            if u.back {
+                assert!(u.lateral < 0.0 || u.lateral.abs() < 0.8, "{}", u.lateral);
+            }
+        }
+        let keep_left = Crowd::new(20, Layout::Bunch, Kits::Same).with_oncoming(20, Side::Left);
+        assert!(keep_left.riders.iter().all(|r| r.back && r.lane > 0.0));
     }
 
     #[test]

@@ -36,6 +36,8 @@ pub enum Action {
     /// Virtual shifting: one gear harder / easier.
     ShiftUp,
     ShiftDown,
+    /// Turn round on the road (like U).
+    UTurn,
 }
 
 impl Action {
@@ -51,6 +53,7 @@ impl Action {
             "finish" => Action::Finish,
             "shift_up" => Action::ShiftUp,
             "shift_down" => Action::ShiftDown,
+            "uturn" => Action::UTurn,
             _ => return None,
         })
     }
@@ -390,12 +393,14 @@ header { display:flex; align-items:center; justify-content:space-between; gap:10
 button { font:inherit; color:var(--text); background:var(--card); border:1px solid var(--line); border-radius:16px; padding:16px; font-size:18px; font-weight:600; touch-action:manipulation; }
 button:active { transform:scale(.98); filter:brightness(1.25); }
 button:disabled { opacity:.35; }
-#toggle, #riders { font-size:22px; padding:20px; display:flex; align-items:center; justify-content:center; gap:12px; }
+#toggle, #riders, #uturn { font-size:22px; padding:20px; display:flex; align-items:center; justify-content:center; gap:12px; }
 #toggle { background:var(--go); border-color:transparent; color:#fff; box-shadow:0 6px 22px #28a85e40; }
 #toggle::before { content:""; width:0; height:0; border-left:16px solid #fff; border-top:10px solid transparent; border-bottom:10px solid transparent; }
 #toggle.pause { background:var(--card-hi); box-shadow:none; }
 #toggle.pause::before { width:14px; height:18px; border:0; background:linear-gradient(90deg,#fff 0 35%,transparent 35% 65%,#fff 65%); }
-#riders { background:var(--card-hi); }
+#riders, #uturn { background:var(--card-hi); }
+#uturn small { font-size:14px; font-weight:500; color:var(--dim); }
+#uturn.end { background:var(--accent); color:#fff; }
 .adjust { display:grid; grid-template-columns:76px 1fr 76px; gap:10px; align-items:center; background:var(--card); border:1px solid var(--line); border-radius:16px; padding:8px; }
 .adjust .mid { text-align:center; }
 .adjust .mid .k { font-size:11px; font-weight:600; color:var(--dim); text-transform:uppercase; letter-spacing:.7px; }
@@ -438,6 +443,7 @@ button:disabled { opacity:.35; }
 <div class="controls">
   <button id="toggle" onclick="act('toggle')"><span id="toggle-t">Start</span></button>
   <button id="riders" onclick="act('riders')" disabled><span id="riders-t">No other riders</span></button>
+  <button id="uturn" onclick="act('uturn')" disabled><span id="uturn-t">U-turn</span><small id="uturn-r"></small></button>
   <div class="adjust">
     <button onclick="act('down')" aria-label="Easier">−</button>
     <div class="mid"><div class="k" id="adj-k">Intensity</div><div class="v" id="adj-v">100%</div></div>
@@ -516,6 +522,11 @@ function render(s) {
     ? (riders.hidden ? 'Show riders (' : 'Hide riders (') + riders.count + ')'
     : 'No other riders';
   $('riders').disabled = !riders.count;
+  const ut = s.uturn || { allowed: false, reason: '', end: false };
+  $('uturn').disabled = !ut.allowed;
+  $('uturn').className = ut.allowed && ut.end ? 'end' : '';
+  $('uturn-t').textContent = ut.end ? 'Turn round' : 'U-turn';
+  $('uturn-r').textContent = ut.allowed ? '' : (ut.reason || '');
   $('gears').style.display = s.gear ? 'grid' : 'none';
   $('gear-k').textContent = s.gear_note || 'Gear';
   $('gear-v').textContent = s.gear || '';
@@ -619,6 +630,7 @@ mod tests {
         for (a, want) in [
             ("shift_up", Action::ShiftUp),
             ("shift_down", Action::ShiftDown),
+            ("uturn", Action::UTurn),
         ] {
             let ok = request(
                 port,
@@ -628,6 +640,9 @@ mod tests {
             assert_eq!(r.rx.recv_timeout(Duration::from_secs(1)), Ok(want));
         }
         assert!(page.contains("act('shift_up')") && page.contains("act('shift_down')"));
+        // The U-turn button is on the page, under Show/Hide riders.
+        assert!(page.contains("<button id=\"uturn\" onclick=\"act('uturn')\" disabled>"));
+        assert!(page.find("id=\"riders\"").unwrap() < page.find("id=\"uturn\"").unwrap());
         let bad = request(port, "POST /api/do?k=abc23456&a=explode HTTP/1.1\r\n\r\n");
         assert!(bad.starts_with("HTTP/1.1 400"));
 
