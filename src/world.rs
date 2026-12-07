@@ -424,6 +424,9 @@ impl Canvas<'_> {
 /// A cyclist in the world.
 #[derive(Debug, Clone)]
 pub struct Figure {
+    /// Who this is (`YOU`, `COMPANION`, ...), so each rider keeps their own
+    /// pose and the others' coming and going doesn't change it.
+    pub key: u32,
     /// Position along the route, in metres.
     pub d: f64,
     /// Metres right of the road's centre line.
@@ -436,6 +439,10 @@ pub struct Figure {
     pub effort: f32,
     pub pedalling: bool,
     pub jersey: Color32,
+    /// Helmet, gloves, socks and shoes (sRGB); the usual kit if none.
+    pub kit: Option<[[u8; 3]; 4]>,
+    /// The aero bike's frame colour (sRGB); the scene's if none.
+    pub paint: Option<[u8; 3]>,
     /// Name tag shown above the rider (companions only).
     pub tag: Option<String>,
 }
@@ -448,13 +455,16 @@ pub struct Scene<'a> {
     pub sky: Sky,
     pub camera: Camera,
     pub dt: f64,
-    /// The bike: the aero bike in this frame colour, or the classic bike.
+    /// The bike: the aero bike in this frame colour (unless a rider has their
+    /// own), or the classic bike.
     pub bike: Option<[u8; 3]>,
-    /// Your kit (helmet, gloves, socks, shoes) and bottle (sRGB). Other
-    /// riders wear the usual kit, in their own jerseys.
-    pub kit: [[u8; 3]; 4],
+    /// The bottle's colour (sRGB).
     pub bottle: [u8; 3],
 }
+
+/// `Figure::key` of you and of your companion (the pacer or ghost).
+pub const YOU: u32 = 0;
+pub const COMPANION: u32 = 1;
 
 /// Your lane, and the one a companion rides in (to your left).
 pub const LANE: f64 = 1.4;

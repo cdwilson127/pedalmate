@@ -388,6 +388,8 @@ pub struct Ride {
     pub speed_from_trainer: bool,
     pub companion: Option<Companion>,
     pub companion_crank: f32,
+    /// How fast the companion is going, in metres per second.
+    pub companion_speed: f64,
     /// For the riders in the 3D view: how hard you ride (power / FTP) and
     /// whether your pedals turn; the same for your companion.
     pub effort: f32,
@@ -453,6 +455,7 @@ impl Ride {
             speed_from_trainer: false,
             companion: None,
             companion_crank: 0.0,
+            companion_speed: 0.0,
             effort: 0.0,
             pedalling: false,
             companion_effort: 0.0,
@@ -648,6 +651,7 @@ impl Ride {
                 };
                 // About 90 rpm at 32 km/h, slower on climbs.
                 let rpm = (55.0 + companion_speed as f32 * 3.6).min(95.0);
+                self.companion_speed = companion_speed;
                 self.companion_pedalling = companion_speed > 0.5;
                 self.companion_effort = match &self.companion {
                     Some(Companion::Pacer(p)) => p.watts / ftp.max(1.0),
