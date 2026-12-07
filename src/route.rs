@@ -110,11 +110,9 @@ pub struct Route {
 }
 
 /// What a route fingerprint starts with: change it only with the layout.
-#[allow(dead_code)] // for the network
 const FINGERPRINT_TAG: &[u8] = b"pedalmate-route-1";
 
 /// FNV-1a, 64 bits.
-#[allow(dead_code)] // for the network
 struct Fnv(u64);
 
 impl Fnv {
@@ -329,7 +327,6 @@ impl Route {
     /// the number of course points, and every tenth course point (every
     /// 50 m) as x, z and elevation in decimetres. (Headings are left out:
     /// they come from trigonometry that can differ in the last digit.)
-    #[allow(dead_code)] // for the network
     pub fn fingerprint(&self) -> u64 {
         let mut h = Fnv(0xcbf2_9ce4_8422_2325);
         h.bytes(FINGERPRINT_TAG);

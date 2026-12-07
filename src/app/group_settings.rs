@@ -1,0 +1,257 @@
+//! Riding with others: Settings › Connections › Group riding, and what the
+//! app does each frame to keep the connection what the settings say.
+//!
+//! Group riding is off until turned on, and there is no server built in:
+//! the address is empty until the rider types one. With it off, or empty,
+//! nothing connects (`group::Link` never starts its thread).
+
+use super::settings_ui::{card, row};
+use super::*;
+use crate::group::{self, net, Status, Target};
+use relay_wire::NameError;
+use std::sync::Arc;
+
+/// The text boxes' contents while being typed in; the setting changes when
+/// the rider leaves the box, so the connection is not remade on every key.
+#[derive(Default)]
+pub(super) struct Edit {
+    name: String,
+    server: String,
+    loaded: bool,
+}
+
+/// Why a name was turned down, in words.
+fn name_problem(e: NameError) -> String {
+    match e {
+        NameError::Empty => "Type a name, or leave it empty to be \"Rider N\"".into(),
+        NameError::TooLong => "24 characters at most".into(),
+        NameError::BadChar(c) => {
+            format!("\"{c}\" isn't allowed: letters, digits, spaces and . - _ ' only")
+        }
+        NameError::Spacing => "No spaces at the start or end, and no double spaces".into(),
+        NameError::MixedScript => "Use letters from one alphabet".into(),
+        NameError::Blocked => "That name isn't allowed".into(),
+    }
+}
+
+impl App {
+    /// Whether this ride is one that joins a road: a route ride, begun.
+    fn riding_route(&self) -> bool {
+        self.ride.mode == Mode::Route && self.ride.state != ride::State::Ready
+    }
+
+    /// Once a frame: connect, stay connected or disconnect as the settings
+    /// and the ride ask, and take in what the relay has said. With group
+    /// riding off this does nothing at all.
+    pub(super) fn pump_group(&mut self) {
+        let s = &self.store.settings;
+        let target = group::target(
+            s.group_enabled,
+            &s.group_server,
+            self.relay_arg.as_deref(),
+            self.riding_route(),
+        );
+        if target == Target::Off && !self.group.active() {
+            return;
+        }
+        let route = &self.routes[self.route_idx];
+        let paused = self.ride.state == ride::State::Paused;
+        let sample = matches!(target, Target::Ride(_)).then(|| {
+            group::sample_for(
+                self.ride.route_pos(),
+                self.ride.speed,
+                fresh(&self.metrics.power).unwrap_or(0.0),
+                paused,
+                (route.span() * 100.0).round() as u32,
+                route.is_loop(),
+            )
+        });
+        let ctx = self.egui_ctx.clone();
+        let base = route.base_id().to_string();
+        self.group.sync(
+            &target,
+            route,
+            || route::builtin().iter().any(|r| r.id == base),
+            &self.store.settings,
+            &self.paths.data,
+            sample,
+            || Arc::new(move || ctx.request_repaint()),
+        );
+        let frame = group::Frame {
+            me_d: self.ride.route_pos(),
+            lap: (route.shape() == route::Shape::Loop).then_some(route.length),
+        };
+        self.group.pump(&mut self.others, frame);
+        let status = self.group.status();
+        if status != self.group_status {
+            self.group_status = status;
+            // Left the road: the riders from it go with it.
+            if status == Status::Off && self.crowd.is_none() {
+                self.others.clear();
+            }
+            let why = match self.group.note() {
+                "" => String::new(),
+                n => format!(" ({n})"),
+            };
+            self.log_line(format!("Group riding: {}{why}", status.text()));
+        }
+    }
+
+    /// What the HUD says about the connection, if group riding is on and
+    /// connecting, so a rider is never told "0 riders" when the truth is
+    /// that nothing is connected.
+    pub(super) fn group_status_text(&self) -> Option<String> {
+        match self.group.status() {
+            Status::Off => None,
+            s => Some(s.text()),
+        }
+    }
+
+    /// Settings › Connections › Group riding.
+    pub(super) fn settings_group(&mut self, ui: &mut egui::Ui) {
+        if !self.group_edit.loaded {
+            self.group_edit = Edit {
+                name: self.store.settings.rider_name.clone(),
+                server: self.store.settings.group_server.clone(),
+                loaded: true,
+            };
+        }
+        let mut on = self.store.settings.group_enabled;
+        let mut toggled = false;
+        card(ui, "", |ui| {
+            ui.horizontal(|ui| {
+                toggled = ui
+                    .checkbox(
+                        &mut on,
+                        RichText::new("Ride with others on the same road").size(15.0),
+                    )
+                    .changed();
+                help_tip(
+                    ui,
+                    "See other riders on the road you are riding, with their names and \
+                     kit, and let them see you. Off, the app never connects to anyone.",
+                );
+            });
+            if self.relay_arg.is_some() {
+                ui.colored_label(
+                    theme::WARN,
+                    "This run was started with --relay: it rides with that server.",
+                );
+            }
+        });
+        if toggled {
+            self.store.settings.group_enabled = on;
+            self.mark_dirty();
+        }
+        if !on {
+            ui.label(
+                RichText::new(
+                    "Off. Nothing connects, and nothing about you leaves this computer \
+                     for this.",
+                )
+                .color(theme::TEXT_DIM),
+            );
+            return;
+        }
+        let mut commit_name = false;
+        let mut commit_server = false;
+        card(ui, "Server", |ui| {
+            row(
+                ui,
+                "Address",
+                "The PedalMate server to ride with, like wss://rides.example.com. \
+                 Leave it empty until a PedalMate server is listed.",
+                |ui| {
+                    let r = ui.add(
+                        egui::TextEdit::singleline(&mut self.group_edit.server)
+                            .hint_text("Leave empty until a PedalMate server is listed")
+                            .desired_width(340.0),
+                    );
+                    commit_server = r.lost_focus();
+                },
+            );
+            match net::parse_server(&self.group_edit.server) {
+                Ok(_) => {}
+                Err(net::UrlError::Empty) => {
+                    ui.label(
+                        RichText::new("No server set, so nothing will connect.")
+                            .color(theme::TEXT_DIM),
+                    );
+                }
+                Err(e) => {
+                    ui.colored_label(theme::WARN, e.message());
+                }
+            }
+            if !self.group.operator().is_empty() {
+                ui.label(
+                    RichText::new(format!("Run by {}", self.group.operator()))
+                        .color(theme::TEXT_DIM),
+                );
+            }
+        });
+        card(ui, "You on the road", |ui| {
+            row(
+                ui,
+                "Your name",
+                "What other riders see. Empty, or one the server would turn away, \
+                 and you are \"Rider N\".",
+                |ui| {
+                    let r = ui.add(
+                        egui::TextEdit::singleline(&mut self.group_edit.name)
+                            .hint_text("Rider")
+                            .char_limit(60)
+                            .desired_width(220.0),
+                    );
+                    commit_name = r.lost_focus();
+                },
+            );
+            let typed = self.group_edit.name.trim();
+            match relay_wire::check_name(typed) {
+                Ok(()) => {}
+                Err(NameError::Empty) => {}
+                Err(e) => {
+                    ui.colored_label(theme::WARN, name_problem(e));
+                }
+            }
+            let install_id = group::me::install_id(&self.paths.data);
+            ui.label(
+                RichText::new(format!(
+                    "Others see: {}",
+                    group::me::name_for(&self.store.settings.rider_name, install_id)
+                ))
+                .color(theme::TEXT_DIM),
+            );
+        });
+        if let Some(text) = self.group_status_text() {
+            card(ui, "Connection", |ui| {
+                ui.label(text);
+            });
+        }
+        card(ui, "What the server is sent", |ui| {
+            ui.label(
+                RichText::new(
+                    "A number made once for this installation, which only the server \
+                     sees; your name; the colours of your kit and bike; a code for the \
+                     road you are on; and, twice a second, where you are on it, your \
+                     speed and power, and whether you are paused. Nothing else: not \
+                     your heart rate, weight, FTP or past rides.",
+                )
+                .color(theme::TEXT_DIM),
+            );
+        });
+        if commit_server {
+            let text = self.group_edit.server.trim().to_string();
+            if text != self.store.settings.group_server {
+                self.store.settings.group_server = text;
+                self.mark_dirty();
+            }
+        }
+        if commit_name {
+            let text = self.group_edit.name.trim().to_string();
+            if text != self.store.settings.rider_name {
+                self.store.settings.rider_name = text;
+                self.mark_dirty();
+            }
+        }
+    }
+}

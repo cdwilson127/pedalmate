@@ -1,7 +1,469 @@
-//! Riding with others: the store of the riders around you (`riders`) and
-//! simulated riders to try it with (`sim`). Nothing here touches the network
-//! or the graphics card.
+//! Riding with others: the store of the riders around you (`riders`),
+//! simulated riders to try it with (`sim`), who you are to a relay (`me`)
+//! and the connection itself (`net`, and `Link` here, which the app drives
+//! once a frame). Nothing here touches the graphics card.
+//!
+//! Group riding is off until it is turned on in Settings, and until a server
+//! is set. While it is off `Link` never starts the network thread: no socket
+//! is opened, no name is resolved, nothing is sent.
 
 pub mod me;
+pub mod net;
 pub mod riders;
 pub mod sim;
+#[cfg(test)]
+mod tests;
+
+use crate::route::Route;
+use crate::store::Settings;
+use crate::world::Bike;
+use net::{Event, Handle, Phase, Sample, ServerUrl, UrlError, Wake};
+use relay_wire::{flag, leave, move_along, Kit, Place, RoutePlace, RouteRef, SnapshotEntry};
+use riders::{Dress, Riders, Update};
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::time::Instant;
+
+// ----------------------------------------------------------- when to join
+
+/// What the settings and the ride ask for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Target {
+    /// Group riding is off (or nothing is being ridden): no connection.
+    Off,
+    /// On, but no server is set.
+    NoServer,
+    /// On, but the server's address is no good.
+    BadServer(UrlError),
+    /// Ride with this server.
+    Ride(ServerUrl),
+}
+
+/// Whether to be connected now. `relay_arg` is the benchmark's `--relay`,
+/// which stands in for the setting for one run. Only a route ride joins a
+/// road (a workout has no road to share).
+pub fn target(enabled: bool, server: &str, relay_arg: Option<&str>, riding_route: bool) -> Target {
+    let (on, server) = match relay_arg {
+        Some(a) => (true, a),
+        None => (enabled, server),
+    };
+    if !on || !riding_route {
+        return Target::Off;
+    }
+    match net::parse_server(server) {
+        Ok(url) => Target::Ride(url),
+        Err(UrlError::Empty) => Target::NoServer,
+        Err(e) => Target::BadServer(e),
+    }
+}
+
+// ----------------------------------------------------------------- status
+
+/// What the connection is doing, for the HUD.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Status {
+    Off,
+    Connecting,
+    /// In the room with this many others.
+    Connected {
+        others: u16,
+    },
+    Reconnecting,
+    Unreachable,
+    Refused(u8),
+}
+
+impl Status {
+    /// The words for the HUD (empty when off). Only a live connection ever
+    /// says how many are riding: a count from before the connection broke
+    /// is not shown.
+    pub fn text(self) -> String {
+        match self {
+            Status::Off => String::new(),
+            Status::Connecting => "Connecting…".into(),
+            Status::Connected { others: 0 } => "No one else here yet".into(),
+            Status::Connected { others } => format!("Riding with {others}"),
+            Status::Reconnecting => "Reconnecting…".into(),
+            Status::Unreachable => "Can't reach the server".into(),
+            Status::Refused(code) => match code {
+                relay_wire::reject::SERVER_FULL => "The server is full".into(),
+                relay_wire::reject::ROOM_FULL => "This road is full".into(),
+                relay_wire::reject::RATE_LIMITED => "The server is busy, trying again".into(),
+                relay_wire::reject::UNSUPPORTED_VERSION => {
+                    "This server needs a different version".into()
+                }
+                relay_wire::reject::NOT_SUPPORTED => "This server can't do that".into(),
+                _ => "The server said no".into(),
+            },
+        }
+    }
+}
+
+// ---------------------------------------------------------------- mapping
+
+/// How a kit on the wire looks to the rider store.
+pub fn dress_of(kit: Option<Kit>) -> Dress {
+    match kit {
+        None => Dress::default(),
+        Some(k) => Dress {
+            jersey: Some(k.jersey),
+            kit: Some([k.helmet, k.gloves, k.socks, k.shoes]),
+            paint: Some(k.frame),
+            bike: Some(if k.bike == 1 {
+                Bike::Aero
+            } else {
+                Bike::Classic
+            }),
+        },
+    }
+}
+
+/// Where a rider at `offset_m` along the road is, as a distance near
+/// `me_d`: on a loop, the lap that puts them closest to you.
+pub fn unroll(offset_m: f64, me_d: f64, lap: Option<f64>) -> f64 {
+    match lap {
+        Some(l) if l > 0.0 => offset_m + ((me_d - offset_m) / l).round() * l,
+        _ => offset_m,
+    }
+}
+
+/// A fixed lane for each rider (the wire carries none), spread across the
+/// road, so riders beside each other are not inside each other.
+fn lane(slot: u16) -> f64 {
+    -2.8 + 5.6 * ((slot as usize * 7) % 11) as f64 / 10.0
+}
+
+/// The wire does not carry cadence. A rider who is going and putting power
+/// in turns the cranks at a believable rate; one who is not, does not.
+fn cadence_guess(power_w: u16, speed_ms: f64) -> f32 {
+    if speed_ms < 0.3 || power_w == 0 {
+        0.0
+    } else {
+        (65.0 + power_w as f32 * 0.1).min(100.0)
+    }
+}
+
+/// What one Snapshot entry says, as an update for the store; `None` for
+/// an entry that is not a rider on this road going the way this app draws
+/// (another segment, or against the road's direction: two-way is P.10).
+pub fn update_of(e: &SnapshotEntry, me_d: f64, lap: Option<f64>) -> Option<Update> {
+    if e.segment != 0 || e.flags & flag::REVERSED != 0 {
+        return None;
+    }
+    let speed = e.speed_cms as f64 / 100.0;
+    Some(Update {
+        id: e.slot as u32,
+        d: unroll(e.offset_cm as f64 / 100.0, me_d, lap),
+        lateral: lane(e.slot),
+        speed,
+        power: e.power_w as f32,
+        cadence: cadence_guess(e.power_w, speed),
+        paused: e.flags & flag::PAUSED != 0,
+        age_ms: e.age_ms as f32,
+    })
+}
+
+/// Your own place on the road, for the relay: the offset along the road
+/// (wrapped on a loop, stopped at the end otherwise), your speed, power and
+/// whether you are paused.
+pub fn sample_for(
+    route_pos_m: f64,
+    speed_ms: f64,
+    power_w: f32,
+    paused: bool,
+    span_cm: u32,
+    is_loop: bool,
+) -> Sample {
+    let cm = (route_pos_m * 100.0).round() as i64;
+    Sample {
+        segment: 0,
+        offset_cm: move_along(0, cm, span_cm, is_loop),
+        speed_cms: (speed_ms * 100.0).round().clamp(0.0, 3000.0) as u16,
+        power_w: power_w.round().clamp(0.0, 2500.0) as u16,
+        paused,
+    }
+}
+
+/// The road as a place a relay can find a room by.
+pub fn place_of(route: &Route, built_in: bool) -> Place {
+    Place::Route(RoutePlace {
+        fingerprint: route.fingerprint(),
+        span_cm: (route.span() * 100.0).round() as u32,
+        is_loop: route.is_loop(),
+        route_ref: Some(if built_in {
+            RouteRef::BuiltIn {
+                id: route.base_id().to_string(),
+                reversed: route.is_reversed(),
+            }
+        } else {
+            RouteRef::Imported {
+                fingerprint: route.fingerprint(),
+            }
+        }),
+    })
+}
+
+// ------------------------------------------------------------------- link
+
+/// Where you are on the road this frame, for placing riders beside you.
+#[derive(Debug, Clone, Copy)]
+pub struct Frame {
+    pub me_d: f64,
+    pub lap: Option<f64>,
+}
+
+/// What a connection was made from: if any of it changes, start again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Key {
+    url: String,
+    route: String,
+    name: String,
+}
+
+/// What the network thread did over a stretch of time (for `--bench`).
+#[derive(Debug, Clone, Copy)]
+pub struct BenchCounts {
+    pub secs: f64,
+    pub cpu_secs: f64,
+    pub msgs: u64,
+    pub bytes: u64,
+    pub connects: u64,
+}
+
+/// The app's side of riding with others: starts the network thread when
+/// it is wanted and stops it when it is not, and feeds what arrives into
+/// the rider store.
+#[derive(Default)]
+pub struct Link {
+    handle: Option<Handle>,
+    key: Option<Key>,
+    kit: Kit,
+    phase: Option<Phase>,
+    connected: bool,
+    in_room: u16,
+    my_slot: Option<u16>,
+    operator: String,
+    note: String,
+    /// The last time the connection broke, and why (kept for the log).
+    trouble: String,
+    roster: BTreeMap<u16, (String, Dress)>,
+    /// Network threads started: none while group riding is off.
+    pub threads_started: u32,
+    /// What the thread had done when the benchmark last asked.
+    mark: Option<(Instant, net::Counts)>,
+}
+
+impl Link {
+    /// Connect, stay connected or disconnect, as `target` says. Called every
+    /// frame; it does work only when something changes.
+    #[allow(clippy::too_many_arguments)]
+    pub fn sync(
+        &mut self,
+        target: &Target,
+        route: &Route,
+        built_in: impl FnOnce() -> bool,
+        settings: &Settings,
+        data_dir: &Path,
+        sample: Option<Sample>,
+        wake: impl FnOnce() -> Wake,
+    ) {
+        let Target::Ride(url) = target else {
+            self.stop();
+            return;
+        };
+        let key = Key {
+            url: url.text.clone(),
+            route: route.id.clone(),
+            name: settings.rider_name.clone(),
+        };
+        if self.key.as_ref() != Some(&key) {
+            self.stop();
+            let params = net::Params {
+                url: url.clone(),
+                me: me::Me::load(data_dir, settings),
+                place: place_of(route, built_in()),
+            };
+            match Handle::spawn(params, wake()) {
+                Ok(h) => {
+                    self.threads_started += 1;
+                    self.handle = Some(h);
+                    self.key = Some(key);
+                    self.phase = Some(Phase::Connecting);
+                    self.mark = Some((Instant::now(), net::Counts::default()));
+                }
+                Err(e) => {
+                    self.note = format!("could not start: {e}");
+                    self.key = Some(key);
+                    self.phase = Some(Phase::Unreachable);
+                }
+            }
+        }
+        if let Some(h) = &self.handle {
+            let kit = me::kit_from(settings);
+            if kit != self.kit {
+                self.kit = kit;
+                h.set_kit(kit);
+            }
+            h.set_sample(sample);
+        }
+    }
+
+    /// Say goodbye and forget everyone.
+    pub fn stop(&mut self) {
+        self.handle = None;
+        self.key = None;
+        self.phase = None;
+        self.connected = false;
+        self.in_room = 0;
+        self.my_slot = None;
+        self.roster.clear();
+        self.mark = None;
+    }
+
+    /// `stop`, for closing the app: waits briefly so the goodbye is sent.
+    pub fn close(&mut self) {
+        if let Some(h) = self.handle.take() {
+            h.close();
+        }
+        self.stop();
+    }
+
+    pub fn active(&self) -> bool {
+        self.handle.is_some()
+    }
+
+    pub fn status(&self) -> Status {
+        if self.handle.is_none() {
+            return Status::Off;
+        }
+        self.live_status()
+    }
+
+    /// What a running connection is doing.
+    fn live_status(&self) -> Status {
+        if self.connected {
+            return Status::Connected {
+                others: self.in_room.saturating_sub(1),
+            };
+        }
+        match self.phase {
+            None | Some(Phase::Connecting) => Status::Connecting,
+            Some(Phase::Reconnecting) => Status::Reconnecting,
+            Some(Phase::Unreachable) => Status::Unreachable,
+            Some(Phase::Refused(c)) => Status::Refused(c),
+        }
+    }
+
+    /// Who runs the server, once it has said.
+    pub fn operator(&self) -> &str {
+        &self.operator
+    }
+
+    /// The last thing that went wrong, for the log and Settings.
+    pub fn note(&self) -> &str {
+        &self.note
+    }
+
+    /// Why the connection last broke, if it has.
+    pub fn trouble(&self) -> &str {
+        &self.trouble
+    }
+
+    /// Take in everything that has arrived.
+    pub fn pump(&mut self, riders: &mut Riders, frame: Frame) {
+        let Some(h) = &self.handle else { return };
+        let events: Vec<Event> = h.events.try_iter().collect();
+        for ev in events {
+            self.apply(ev, riders, frame);
+        }
+    }
+
+    /// What one message from the relay does to the riders around you.
+    pub fn apply(&mut self, ev: Event, riders: &mut Riders, frame: Frame) {
+        match ev {
+            Event::Link { phase, note } => {
+                self.connected = false;
+                self.phase = Some(phase);
+                if !note.is_empty() {
+                    self.trouble = note.clone();
+                    self.note = note;
+                }
+            }
+            Event::Welcome { operator } => self.operator = operator,
+            Event::Joined {
+                your_slot,
+                in_room,
+                riders: roster,
+                ..
+            } => {
+                self.connected = true;
+                self.note.clear();
+                self.my_slot = Some(your_slot);
+                self.in_room = in_room;
+                self.roster = roster
+                    .into_iter()
+                    .map(|e| (e.slot, (e.name, dress_of(e.kit))))
+                    .collect();
+                // A fresh start: the riders are told again from the first
+                // snapshot.
+                riders.clear();
+            }
+            Event::RiderJoined(e) => {
+                self.in_room = self.in_room.saturating_add(1);
+                self.roster.insert(e.slot, (e.name, dress_of(e.kit)));
+            }
+            Event::RiderLeft { slot, reason } => {
+                self.in_room = self.in_room.saturating_sub(1);
+                self.roster.remove(&slot);
+                // Someone who said goodbye is gone. Someone who just went
+                // quiet is let go by the store after 15 s, as everyone is.
+                if reason == leave::LEFT {
+                    riders.remove(slot as u32);
+                }
+            }
+            Event::KitChanged { slot, kit } => {
+                let dress = dress_of(kit);
+                if let Some(r) = self.roster.get_mut(&slot) {
+                    r.1 = dress;
+                }
+                riders.set_dress(slot as u32, dress);
+            }
+            Event::Snapshot {
+                in_room,
+                riders: entries,
+            } => {
+                self.in_room = in_room;
+                for e in &entries {
+                    if Some(e.slot) == self.my_slot {
+                        continue;
+                    }
+                    let Some(u) = update_of(e, frame.me_d, frame.lap) else {
+                        continue;
+                    };
+                    let (name, dress) = match self.roster.get(&e.slot) {
+                        Some((n, d)) => (n.as_str(), *d),
+                        None => ("", Dress::default()),
+                    };
+                    riders.apply(u, dress);
+                    riders.set_name(u.id, name);
+                }
+            }
+            Event::Rtt(ms) => riders.set_round_trip(ms),
+        }
+    }
+
+    /// For the benchmark: what the network thread did since it was last
+    /// asked (or since it started): seconds, CPU seconds, messages, bytes.
+    pub fn take_counts(&mut self) -> Option<BenchCounts> {
+        let now = (Instant::now(), self.handle.as_ref()?.counts());
+        let before = self.mark.replace(now);
+        let (t0, c0) = before.unwrap_or((now.0, net::Counts::default()));
+        Some(BenchCounts {
+            secs: now.0.duration_since(t0).as_secs_f64(),
+            cpu_secs: now.1.cpu_ns.saturating_sub(c0.cpu_ns) as f64 / 1e9,
+            msgs: now.1.msgs_in - c0.msgs_in,
+            bytes: now.1.bytes_in - c0.bytes_in,
+            connects: now.1.connects - c0.connects,
+        })
+    }
+}

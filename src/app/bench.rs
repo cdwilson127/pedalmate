@@ -43,6 +43,17 @@ impl App {
         self.cap_arg = arg_value(args, "--cap", positive, "use a number of riders, 1 or more");
         let layout = arg_value(args, "--layout", Layout::parse, "use bunch or spread");
         let kits = arg_value(args, "--kit", Kits::parse, "use same or mixed");
+        // `--relay ws://host:port/v1`: ride with that server for this run.
+        self.relay_arg = arg_value(
+            args,
+            "--relay",
+            |v| {
+                crate::group::net::parse_server(v)
+                    .is_ok()
+                    .then(|| v.to_string())
+            },
+            "use a server address like ws://127.0.0.1:9100/v1",
+        );
         let mut note = String::new();
         if let Some(n) = arg_value(args, "--riders", positive, "use a number of riders") {
             self.crowd = Some(Crowd::new(
@@ -63,6 +74,11 @@ impl App {
                     "same"
                 },
             );
+        }
+        if note.is_empty() {
+            if let Some(url) = &self.relay_arg {
+                note = format!("riders from the relay at {url}");
+            }
         }
         if let Some(n) = arg_value(args, "--repeat", positive, "use a number of runs") {
             if let Some(b) = &mut self.bench {
@@ -137,7 +153,7 @@ impl App {
             return;
         }
         let quality = self.quality_arg.unwrap_or(self.store.settings.gfx_quality);
-        let report = b.report(
+        let mut report = b.report(
             env!("CARGO_PKG_VERSION"),
             &self.routes[self.route_idx].name,
             quality.label(),
@@ -145,6 +161,23 @@ impl App {
             size,
             &self.graphics,
         );
+        if let Some(g) = self.group.take_counts() {
+            report += &format!(
+                "Group riding ({}): network thread {:.2} s of CPU in {:.0} s (about {:.2}% of one core), \
+                 {} messages and {:.0} kB in, {} connection(s); riders known {}\n",
+                self.group.status().text(),
+                g.cpu_secs,
+                g.secs,
+                100.0 * g.cpu_secs / g.secs.max(0.001),
+                g.msgs,
+                g.bytes as f64 / 1000.0,
+                g.connects,
+                self.others.len(),
+            );
+            if !self.group.trouble().is_empty() {
+                report += &format!("Group riding, last trouble: {}\n", self.group.trouble());
+            }
+        }
         b.close_run(report);
         if b.runs.len() < b.repeat as usize {
             b.next_run();

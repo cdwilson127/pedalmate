@@ -6,8 +6,6 @@
 //! The install id goes to the relay only. Other riders never see it: they
 //! see a slot, a name and a kit.
 
-#![allow(dead_code)] // for the network
-
 use crate::store::Settings;
 use relay_wire::{check_name, fallback_name, Kit};
 use std::path::{Path, PathBuf};
@@ -76,7 +74,7 @@ fn random_u64() -> u64 {
 
 /// The rider's name if relays will take it, else "Rider N" (N from the
 /// install id, so it stays the same from ride to ride).
-fn name_for(typed: &str, install_id: u64) -> String {
+pub fn name_for(typed: &str, install_id: u64) -> String {
     let typed = typed.trim();
     if check_name(typed).is_ok() {
         typed.to_string()
@@ -85,7 +83,7 @@ fn name_for(typed: &str, install_id: u64) -> String {
     }
 }
 
-fn kit_from(s: &Settings) -> Kit {
+pub fn kit_from(s: &Settings) -> Kit {
     Kit {
         jersey: s.jersey,
         helmet: s.helmet_colour,
