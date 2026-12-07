@@ -5,11 +5,19 @@
 //! while Home is showing and a server is set.
 
 use super::me::Me;
-use super::net::{Event, Handle, Params, Phase, ServerUrl, Wake};
+use super::net::{Event, Handle, Params, Phase, RoomAsk, ServerUrl, Wake};
 use super::Status;
 use crate::store::Settings;
-use relay_wire::RoomCount;
+use relay_wire::{RoomCount, RoomInfo};
 use std::path::Path;
+
+/// What the server said to a friend's code.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Reply {
+    Info(RoomInfo),
+    /// The server turned the question down (a `reject` code).
+    Refused(u8),
+}
 
 #[derive(Default)]
 pub struct Lobby {
@@ -18,6 +26,7 @@ pub struct Lobby {
     phase: Option<Phase>,
     connected: bool,
     counts: Option<Vec<RoomCount>>,
+    reply: Option<Reply>,
     operator: String,
     /// Network threads started: none while nobody is looking at Home.
     pub threads_started: u32,
@@ -45,6 +54,7 @@ impl Lobby {
             url: url.clone(),
             me: Me::load(data_dir, settings),
             place: None,
+            ask: RoomAsk::Open,
         };
         self.url = Some(url.text.clone());
         match Handle::spawn(params, wake()) {
@@ -64,6 +74,7 @@ impl Lobby {
         self.phase = None;
         self.connected = false;
         self.counts = None;
+        self.reply = None;
     }
 
     pub fn close(&mut self) {
@@ -94,9 +105,26 @@ impl Lobby {
                     self.operator = operator;
                 }
                 Event::Counts(c) => self.counts = Some(c),
+                Event::Room(info) => self.reply = Some(Reply::Info(info)),
+                Event::Rejected(code) => self.reply = Some(Reply::Refused(code)),
                 _ => {}
             }
         }
+    }
+
+    /// Ask which road a friend's code (plain form) is on. The answer comes
+    /// through `reply`; it is sent as soon as the connection is up.
+    pub fn lookup(&mut self, code: &str) {
+        self.reply = None;
+        if let Some(h) = &self.handle {
+            h.lookup(code);
+        }
+    }
+
+    /// The answer to the last `lookup`, once it has come (taken: it is
+    /// given once).
+    pub fn take_reply(&mut self) -> Option<Reply> {
+        self.reply.take()
     }
 
     /// The counts, only while the connection that made them is up.

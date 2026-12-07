@@ -28,6 +28,7 @@ mod bench;
 mod calendar_screen;
 mod devices_screen;
 mod fork_hud;
+mod group_friend;
 mod group_settings;
 mod history_screen;
 mod home_group;
@@ -270,6 +271,8 @@ pub struct App {
     lobby: crate::group::lobby::Lobby,
     /// This ride was begun with Join on Home, so it connects.
     join_group: bool,
+    /// Riding with a friend: a private room, by code.
+    friend: group_friend::Friend,
     home: home_group::HomeGroup,
     group_status: crate::group::Status,
     group_edit: group_settings::Edit,
@@ -454,6 +457,7 @@ impl App {
             group: Default::default(),
             lobby: Default::default(),
             join_group: false,
+            friend: Default::default(),
             home: Default::default(),
             group_status: crate::group::Status::Off,
             group_edit: Default::default(),
@@ -668,6 +672,7 @@ impl App {
         }
         let swap_way = self.routes[self.route_idx].is_reversed() || id.ends_with(route::REVERSED);
         self.join_group = false;
+        self.friend_clear();
         self.store.settings.route_id = id;
         if swap_way {
             // The routes are made again, this one the way chosen.
@@ -800,6 +805,7 @@ impl App {
     /// Swap in a new ride, keeping whoever you were riding with.
     fn replace_ride(&mut self, mut ride: Ride) {
         self.join_group = false;
+        self.friend_clear();
         ride.companion = self.ride.companion.as_ref().map(ride::Companion::restarted);
         ride.hr_control.target_bpm = self.ride.hr_control.target_bpm;
         self.ride = ride;
@@ -1054,6 +1060,7 @@ impl App {
         self.last_frame = Instant::now();
         self.pump_group();
         self.pump_lobby();
+        self.pump_friend();
         self.step_crowd(dt);
         let s = &self.store.settings;
         let live = Live {
@@ -1381,6 +1388,7 @@ impl App {
             Tab::Settings => self.settings_tab(ui),
         });
         self.modals(&ctx);
+        self.friend_dialog(&ctx);
         self.auto_finish_card(&ctx);
 
         if let Some((msg, at)) = &self.toast {

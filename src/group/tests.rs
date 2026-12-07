@@ -814,6 +814,7 @@ fn a_busy_app_does_not_let_the_queue_grow_without_end() {
             url: server,
             me,
             place: Some(place_of(&route, true)),
+            ask: RoomAsk::Open,
         },
         noop_wake(),
     )
@@ -985,4 +986,128 @@ fn a_server_that_cannot_be_reached_is_never_zero_riding() {
         == Status::Unreachable));
     assert!(lobby.counts().is_none());
     assert_eq!(lobby.status().text(), "Can't reach the server");
+}
+
+/// Wait for an event `want` picks out of what a handle sends.
+fn wait_for<T>(h: &Handle, secs: u64, mut want: impl FnMut(Event) -> Option<T>) -> Option<T> {
+    let end = Instant::now() + Duration::from_secs(secs);
+    while Instant::now() < end {
+        if let Ok(ev) = h.events.recv_timeout(Duration::from_millis(50)) {
+            if let Some(v) = want(ev) {
+                return Some(v);
+            }
+        }
+    }
+    None
+}
+
+#[test]
+fn a_private_ride_gets_a_server_code_and_a_friend_finds_and_joins_it() {
+    let relay = start_relay();
+    let url = net::parse_server(&format!("ws://{}/v1", relay.addr)).unwrap();
+    let route = route::builtin()
+        .into_iter()
+        .find(|r| r.id == "valley-loop")
+        .unwrap();
+    let me = |id: u64, name: &str| me::Me {
+        install_id: id,
+        name: name.into(),
+        kit: Kit::default(),
+    };
+    // The first rider asks for a new private ride: the server makes the code.
+    let host = Handle::spawn(
+        Params {
+            url: url.clone(),
+            me: me(1, "Alex"),
+            place: Some(place_of(&route, true)),
+            ask: RoomAsk::NewPrivate,
+        },
+        noop_wake(),
+    )
+    .unwrap();
+    let code = wait_for(&host, 10, |ev| match ev {
+        Event::Joined { key, .. } => Some(key),
+        _ => None,
+    })
+    .expect("the host never joined");
+    assert_eq!(code.len(), 6, "{code}");
+    assert!(relay_wire::format_code(&code).is_some());
+
+    // A friend looks it up first (any way it was typed), then joins.
+    let looker = Handle::spawn(
+        Params {
+            url: url.clone(),
+            me: me(2, "Blake"),
+            place: None,
+            ask: RoomAsk::Open,
+        },
+        noop_wake(),
+    )
+    .unwrap();
+    looker.lookup(&relay_wire::parse_code(&code.to_uppercase()).unwrap());
+    let info = wait_for(&looker, 10, |ev| match ev {
+        Event::Room(i) => Some(i),
+        _ => None,
+    })
+    .expect("no answer to the lookup");
+    assert!(info.exists);
+    assert_eq!(info.riders, 1);
+    let plan = join::plan(&info, &[]);
+    let join::Plan::Road(road) = plan else {
+        panic!("{plan:?}")
+    };
+    assert_eq!(road.route_id, "valley-loop");
+
+    // A code nobody was issued is the same answer as one that ended.
+    looker.lookup("zzzzzz");
+    let none = wait_for(&looker, 10, |ev| match ev {
+        Event::Room(i) => Some(i),
+        _ => None,
+    })
+    .expect("no answer to the dead code");
+    assert!(!none.exists);
+    assert_eq!(join::plan(&none, &[]), join::Plan::NoRide);
+
+    let friend = Handle::spawn(
+        Params {
+            url: url.clone(),
+            me: me(2, "Blake"),
+            place: Some(place_of(&route, true)),
+            ask: RoomAsk::Private(code.clone()),
+        },
+        noop_wake(),
+    )
+    .unwrap();
+    let in_room = wait_for(&friend, 10, |ev| match ev {
+        Event::Joined { in_room, .. } => Some(in_room),
+        _ => None,
+    })
+    .expect("the friend never joined");
+    assert_eq!(in_room, 2);
+
+    // Someone with a code that is not there is told, and is not retried.
+    let lost = Handle::spawn(
+        Params {
+            url,
+            me: me(3, "Casey"),
+            place: Some(place_of(&route, true)),
+            ask: RoomAsk::Private("zzzzzz".into()),
+        },
+        noop_wake(),
+    )
+    .unwrap();
+    let phase = wait_for(&lost, 10, |ev| match ev {
+        Event::Link {
+            phase: Phase::Refused(c),
+            ..
+        } => Some(c),
+        _ => None,
+    });
+    assert_eq!(phase, Some(relay_wire::reject::NO_SUCH_ROOM));
+    std::thread::sleep(Duration::from_secs(2));
+    assert_eq!(
+        lost.counts().connects,
+        1,
+        "a missing ride is not asked for again"
+    );
 }

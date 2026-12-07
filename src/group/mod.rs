@@ -10,6 +10,7 @@
 //! room counts is `lobby`, which never joins a room.)
 
 pub mod discovery;
+pub mod join;
 pub mod lobby;
 pub mod me;
 pub mod net;
@@ -19,8 +20,10 @@ pub mod sim;
 mod tests;
 
 use crate::route::Route;
+use crate::routegen::RandomRoute;
 use crate::store::Settings;
 use crate::world::Bike;
+pub use net::RoomAsk;
 use net::{Event, Handle, Phase, Sample, ServerUrl, UrlError, Wake};
 use relay_wire::{flag, leave, move_along, Kit, Place, RoutePlace, RouteRef, SnapshotEntry};
 use riders::{Dress, Riders, Update};
@@ -93,6 +96,8 @@ impl Status {
             Status::Refused(code) => match code {
                 relay_wire::reject::SERVER_FULL => "The server is full".into(),
                 relay_wire::reject::ROOM_FULL => "This road is full".into(),
+                relay_wire::reject::NO_SUCH_ROOM => "No ride with that code".into(),
+                relay_wire::reject::WRONG_ROUTE => "That ride is on a different road".into(),
                 relay_wire::reject::RATE_LIMITED => "The server is busy, trying again".into(),
                 relay_wire::reject::UNSUPPORTED_VERSION => {
                     "This server needs a different version".into()
@@ -189,22 +194,87 @@ pub fn sample_for(
     }
 }
 
+/// Where a road came from, which decides how a friend's app can find it.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Origin {
+    /// Ships with the app.
+    BuiltIn,
+    /// A random route: made again from its recipe.
+    Random(RandomRoute),
+    /// Imported from a file: only the fingerprint can match it.
+    Imported,
+}
+
+impl From<bool> for Origin {
+    /// Built in, or imported.
+    fn from(built_in: bool) -> Origin {
+        if built_in {
+            Origin::BuiltIn
+        } else {
+            Origin::Imported
+        }
+    }
+}
+
+/// A recipe's numbers on the wire: the place in each list the app offers.
+fn recipe_ref(spec: &RandomRoute, reversed: bool) -> Option<RouteRef> {
+    use crate::route::{Scenery, Shape};
+    use crate::routegen::Hills;
+    Some(RouteRef::Random {
+        seed: spec.seed,
+        scenery: Scenery::ALL.iter().position(|s| *s == spec.scenery)? as u8,
+        km: u8::try_from(spec.km).ok()?,
+        hills: Hills::ALL.iter().position(|h| *h == spec.hills)? as u8,
+        shape: Shape::ALL.iter().position(|s| *s == spec.shape)? as u8,
+        reversed,
+    })
+}
+
+/// A recipe from the wire, if this app knows every choice in it.
+pub fn recipe_of(r: &RouteRef) -> Option<(RandomRoute, bool)> {
+    use crate::route::{Scenery, Shape};
+    use crate::routegen::Hills;
+    let RouteRef::Random {
+        seed,
+        scenery,
+        km,
+        hills,
+        shape,
+        reversed,
+    } = r
+    else {
+        return None;
+    };
+    Some((
+        RandomRoute {
+            seed: *seed,
+            scenery: *Scenery::ALL.get(*scenery as usize)?,
+            km: *km as u32,
+            hills: *Hills::ALL.get(*hills as usize)?,
+            shape: *Shape::ALL.get(*shape as usize)?,
+        },
+        *reversed,
+    ))
+}
+
 /// The road as a place a relay can find a room by.
-pub fn place_of(route: &Route, built_in: bool) -> Place {
+pub fn place_of(route: &Route, origin: impl Into<Origin>) -> Place {
+    let route_ref = match origin.into() {
+        Origin::BuiltIn => Some(RouteRef::BuiltIn {
+            id: route.base_id().to_string(),
+            reversed: route.is_reversed(),
+        }),
+        Origin::Random(spec) => recipe_ref(&spec, route.is_reversed()),
+        Origin::Imported => None,
+    }
+    .unwrap_or(RouteRef::Imported {
+        fingerprint: route.fingerprint(),
+    });
     Place::Route(RoutePlace {
         fingerprint: route.fingerprint(),
         span_cm: (route.span() * 100.0).round() as u32,
         is_loop: route.is_loop(),
-        route_ref: Some(if built_in {
-            RouteRef::BuiltIn {
-                id: route.base_id().to_string(),
-                reversed: route.is_reversed(),
-            }
-        } else {
-            RouteRef::Imported {
-                fingerprint: route.fingerprint(),
-            }
-        }),
+        route_ref: Some(route_ref),
     })
 }
 
@@ -223,6 +293,7 @@ struct Key {
     url: String,
     route: String,
     name: String,
+    ask: RoomAsk,
 }
 
 /// What the network thread did over a stretch of time (for `--bench`).
@@ -240,6 +311,9 @@ pub struct BenchCounts {
 /// the rider store.
 #[derive(Default)]
 pub struct Link {
+    /// Which room to join: the open road, or a private ride. Set before
+    /// `sync`; a change makes a new connection.
+    pub ask: RoomAsk,
     handle: Option<Handle>,
     key: Option<Key>,
     kit: Kit,
@@ -247,6 +321,8 @@ pub struct Link {
     connected: bool,
     in_room: u16,
     my_slot: Option<u16>,
+    /// The private ride's code, in its plain form, once the server has said.
+    code: String,
     operator: String,
     note: String,
     /// The last time the connection broke, and why (kept for the log).
@@ -262,11 +338,11 @@ impl Link {
     /// Connect, stay connected or disconnect, as `target` says. Called every
     /// frame; it does work only when something changes.
     #[allow(clippy::too_many_arguments)]
-    pub fn sync(
+    pub fn sync<O: Into<Origin>>(
         &mut self,
         target: &Target,
         route: &Route,
-        built_in: impl FnOnce() -> bool,
+        origin: impl FnOnce() -> O,
         settings: &Settings,
         data_dir: &Path,
         sample: Option<Sample>,
@@ -280,13 +356,15 @@ impl Link {
             url: url.text.clone(),
             route: route.id.clone(),
             name: settings.rider_name.clone(),
+            ask: self.ask.clone(),
         };
         if self.key.as_ref() != Some(&key) {
             self.stop();
             let params = net::Params {
                 url: url.clone(),
                 me: me::Me::load(data_dir, settings),
-                place: Some(place_of(route, built_in())),
+                place: Some(place_of(route, origin().into())),
+                ask: self.ask.clone(),
             };
             match Handle::spawn(params, wake()) {
                 Ok(h) => {
@@ -321,6 +399,7 @@ impl Link {
         self.connected = false;
         self.in_room = 0;
         self.my_slot = None;
+        self.code.clear();
         self.roster.clear();
         self.mark = None;
     }
@@ -357,6 +436,12 @@ impl Link {
             Some(Phase::Unreachable) => Status::Unreachable,
             Some(Phase::Refused(c)) => Status::Refused(c),
         }
+    }
+
+    /// The private ride's code in its plain form (`k7m4px`), once the
+    /// server has said; empty on the open road.
+    pub fn code(&self) -> &str {
+        &self.code
     }
 
     /// Who runs the server, once it has said.
@@ -399,9 +484,12 @@ impl Link {
                 your_slot,
                 in_room,
                 riders: roster,
-                ..
+                key,
             } => {
                 self.connected = true;
+                if !key.is_empty() {
+                    self.code = key;
+                }
                 self.note.clear();
                 self.my_slot = Some(your_slot);
                 self.in_room = in_room;
@@ -454,7 +542,7 @@ impl Link {
                 }
             }
             Event::Rtt(ms) => riders.set_round_trip(ms),
-            Event::Counts(_) => {}
+            Event::Counts(_) | Event::Room(_) | Event::Rejected(_) => {}
         }
     }
 

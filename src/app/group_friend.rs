@@ -1,0 +1,495 @@
+//! Riding with a friend by code: Ride with a friend (the server makes a new
+//! private ride and says its code, which is shown big to read out) and Join
+//! a friend (type the code: look it up, show the road and who is on it,
+//! switch to that road, then join). Both use the one connection `group::Link`
+//! makes; this file is only what the rider sees and decides.
+//!
+//! A ride that is under way is never ended by joining: the rider is asked.
+
+use super::*;
+use crate::group::join::{self, HaveRoute, Next, Road};
+use crate::group::lobby::Reply;
+use crate::group::{net, RoomAsk, Status as LinkStatus};
+use std::time::Duration;
+
+/// How long to wait for the server's answer to a code.
+const ANSWER_WITHIN: Duration = Duration::from_secs(8);
+
+/// Where a ride with a friend is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(super) enum Stage {
+    #[default]
+    Off,
+    /// A new private ride, connecting: the code is on Home to read out.
+    Panel,
+    /// Riding (or about to), in a private room.
+    Riding,
+}
+
+/// Looking up a friend's code.
+#[derive(Debug, Clone, Default)]
+enum Look {
+    #[default]
+    Idle,
+    Looking {
+        code: String,
+        since: Instant,
+    },
+    /// The road and the riders on it, to be joined.
+    Found {
+        code: String,
+        road: Road,
+    },
+    Said(String),
+}
+
+/// What waits for the rider's answer to "a ride is under way".
+#[derive(Debug, Clone)]
+enum Pending {
+    New,
+    Look(String),
+    Join(String, Road),
+}
+
+/// What the app keeps about riding with a friend.
+#[derive(Default)]
+pub(super) struct Friend {
+    /// The private room this ride asks for; `None` unless riding with a
+    /// friend. (The open road is `App::join_group`.)
+    pub(super) ask: Option<RoomAsk>,
+    pub(super) stage: Stage,
+    look: Look,
+    pending: Option<Pending>,
+    copied: Option<Instant>,
+}
+
+/// What a refused lookup or join says.
+pub(super) fn refusal_words(code: u8) -> &'static str {
+    use relay_wire::reject;
+    match code {
+        reject::NO_SUCH_ROOM => join::NO_RIDE,
+        reject::ROOM_FULL => "That ride is full",
+        reject::WRONG_ROUTE => "That ride is on a different road",
+        reject::RATE_LIMITED | reject::SERVER_FULL => "The server is busy: try again in a moment",
+        _ => "The server said no",
+    }
+}
+
+impl App {
+    /// A friend ride is over (or never was): the room is let go.
+    pub(super) fn friend_clear(&mut self) {
+        self.friend.ask = None;
+        self.friend.stage = Stage::Off;
+    }
+
+    /// The code screen is up (in place of Home's cards).
+    pub(super) fn friend_showing(&self) -> bool {
+        self.friend.stage == Stage::Panel
+    }
+
+    /// Home shows with no ride under way: a friend ride that was never
+    /// started is let go. (The code screen itself stays until the rider
+    /// starts or cancels.)
+    pub(super) fn friend_left_home(&mut self) {
+        if self.friend.stage != Stage::Panel {
+            self.friend_clear();
+        }
+    }
+
+    fn server_set(&self) -> bool {
+        net::parse_server(&self.store.settings.group_server).is_ok()
+    }
+
+    /// What a friend's code is, if the app is in a private ride: for the
+    /// HUD's corner. Plain form.
+    fn friend_code(&self) -> Option<String> {
+        let code = self.group.code();
+        match (&self.friend.ask, code) {
+            (Some(_), c) if !c.is_empty() => Some(c.to_string()),
+            (Some(RoomAsk::Private(c)), _) => Some(c.clone()),
+            _ => None,
+        }
+    }
+
+    // ------------------------------------------------------------ starting
+
+    /// Ride with a friend: a new private ride on the road chosen now.
+    fn friend_new(&mut self) {
+        if join::start(self.ride_active()) == join::Start::AskFirst {
+            self.friend.pending = Some(Pending::New);
+            return;
+        }
+        self.load_ride(None, None);
+        self.group.stop();
+        self.friend.ask = Some(RoomAsk::NewPrivate);
+        self.friend.stage = Stage::Panel;
+        self.friend.look = Look::Idle;
+    }
+
+    /// Ask the server about a code, or ask the rider first.
+    fn friend_look(&mut self, code: String) {
+        if !self.lobby.active() && join::start(self.ride_active()) == join::Start::AskFirst {
+            // Home is not asking the server (a ride with others is under
+            // way): finish it first, then ask.
+            self.friend.pending = Some(Pending::Look(code));
+            return;
+        }
+        self.lobby.lookup(&code);
+        self.friend.look = Look::Looking {
+            code,
+            since: Instant::now(),
+        };
+    }
+
+    /// Switch to the friend's road and join their ride.
+    fn friend_go(&mut self, code: String, road: Road) {
+        if join::start(self.ride_active()) == join::Start::AskFirst {
+            self.friend.pending = Some(Pending::Join(code, road));
+            return;
+        }
+        if let Some(spec) = road.new_random {
+            if !self.store.random_routes.iter().any(|r| r.id() == spec.id()) {
+                self.store.random_routes.push(spec);
+                self.rebuild_routes();
+                self.mark_dirty();
+            }
+        }
+        self.choose_route(road.route_id);
+        self.home.picked = false;
+        self.load_ride(None, None);
+        self.group.stop();
+        self.friend.ask = Some(RoomAsk::Private(code));
+        self.friend.stage = Stage::Riding;
+        self.friend.look = Look::Idle;
+        self.go_ride();
+    }
+
+    /// Once a frame: take in the server's answer to a code.
+    pub(super) fn pump_friend(&mut self) {
+        let reply = self.lobby.take_reply();
+        let Look::Looking { code, since } = self.friend.look.clone() else {
+            return;
+        };
+        let say = |s: &str| Look::Said(s.to_string());
+        self.friend.look = match reply {
+            Some(Reply::Info(info)) => {
+                let have: Vec<HaveRoute> = self
+                    .routes
+                    .iter()
+                    .map(|r| HaveRoute {
+                        id: r.id.clone(),
+                        fingerprint: r.fingerprint(),
+                    })
+                    .collect();
+                match join::plan(&info, &have).next() {
+                    Next::Say(s) => Look::Said(s),
+                    Next::Show(road) => Look::Found { code, road },
+                }
+            }
+            Some(Reply::Refused(c)) => say(refusal_words(c)),
+            None if since.elapsed() > ANSWER_WITHIN => say("No answer from the server: try again"),
+            None => {
+                self.egui_ctx
+                    .request_repaint_after(Duration::from_millis(500));
+                return;
+            }
+        };
+    }
+
+    // ---------------------------------------------------------- the cards
+
+    /// The road's name as Home shows it.
+    fn friend_road_name(&self, road: &Road) -> String {
+        let name = self
+            .routes
+            .iter()
+            .find(|r| r.id == road.route_id)
+            .map_or(road.name.as_str(), |r| r.name.as_str());
+        self.store
+            .settings
+            .units
+            .route_name(name)
+            .split(" · ")
+            .next()
+            .unwrap_or("")
+            .to_string()
+    }
+
+    /// The body of Home's Join a friend card.
+    pub(super) fn friend_card(&mut self, ui: &mut egui::Ui, w: f32) {
+        let server = self.server_set();
+        let typed = super::home_group::code_state(&self.home.code);
+        if let Look::Found { code, road } = self.friend.look.clone() {
+            let name = self.friend_road_name(&road);
+            ui.label(RichText::new(name).font(theme::semibold(20.0)));
+            let riders = match road.riders {
+                1 => "1 rider on it now".to_string(),
+                n => format!("{n} riders on it now"),
+            };
+            ui.label(RichText::new(riders).color(theme::GOOD));
+            ui.label(RichText::new("You will ride this road with them.").color(theme::TEXT_DIM));
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                if ui.add(egui::Button::new("Join").fill(ACCENT)).clicked() {
+                    self.friend.look = Look::Idle;
+                    self.friend_go(code, road);
+                }
+                if ui.button("Cancel").clicked() {
+                    self.friend.look = Look::Idle;
+                }
+            });
+            return;
+        }
+        ui.label(
+            RichText::new("Type the code your friend read out or texted.").color(theme::TEXT_DIM),
+        );
+        ui.add_space(6.0);
+        let r = ui.add(
+            egui::TextEdit::singleline(&mut self.home.code)
+                .hint_text("K7M-4PX")
+                .font(theme::semibold(20.0))
+                .char_limit(16)
+                .desired_width(w - 32.0),
+        );
+        let looking = matches!(self.friend.look, Look::Looking { .. });
+        match (&self.friend.look, typed.clone()) {
+            (Look::Looking { .. }, _) => {
+                ui.label(RichText::new("Looking for that ride…").color(theme::TEXT_DIM));
+            }
+            (Look::Said(s), _) => {
+                ui.colored_label(theme::WARN, s);
+            }
+            (_, super::home_group::CodeState::Empty) => {}
+            (_, super::home_group::CodeState::Valid(c)) => {
+                ui.colored_label(theme::GOOD, format!("{c}: that looks right"));
+            }
+            (_, super::home_group::CodeState::Invalid) => {
+                ui.colored_label(theme::WARN, "Codes are 6 letters and digits, like K7M-4PX");
+            }
+        }
+        // Typing again clears what was said about the last code.
+        if r.changed() && matches!(self.friend.look, Look::Said(_)) {
+            self.friend.look = Look::Idle;
+        }
+        ui.add_space(6.0);
+        let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        let code = join::typed_code(&self.home.code);
+        ui.horizontal(|ui| {
+            let ok = server && !looking && code.is_some();
+            let join = ui
+                .add_enabled(ok, egui::Button::new("Join").fill(ACCENT))
+                .on_disabled_hover_text(if server {
+                    "Type the six letters and digits first"
+                } else {
+                    "Set a server on Home first"
+                });
+            if (join.clicked() || (enter && ok)) && ok {
+                if let Some(code) = code {
+                    self.friend_look(code);
+                }
+            }
+            if ui
+                .add_enabled(server && !looking, egui::Button::new("Ride with a friend"))
+                .on_hover_text("Start a private ride and get a code to give your friend")
+                .on_disabled_hover_text("Set a server on Home first")
+                .clicked()
+            {
+                self.friend_new();
+            }
+        });
+        if !server {
+            ui.label(RichText::new("Needs a server (below)").color(theme::TEXT_FAINT));
+        }
+    }
+
+    /// Ride with a friend: the code to read out, big.
+    pub(super) fn friend_panel(&mut self, ui: &mut egui::Ui) {
+        let road = self
+            .routes
+            .get(self.route_idx)
+            .map(|r| self.store.settings.units.route_name(&r.name))
+            .unwrap_or_default();
+        let road = road.split(" · ").next().unwrap_or("").to_string();
+        let status = self.group.status();
+        let code = crate::group::join::typed_code(self.group.code())
+            .and_then(|c| relay_wire::format_code(&c));
+        let mut start = false;
+        let mut cancel = false;
+        let mut copy = None;
+        egui::Frame::new()
+            .fill(CARD)
+            .corner_radius(12)
+            .inner_margin(egui::Margin::symmetric(24, 20))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.label(
+                    RichText::new("RIDE WITH A FRIEND")
+                        .font(theme::semibold(12.0))
+                        .color(theme::TEXT_DIM),
+                );
+                ui.add_space(4.0);
+                ui.label(RichText::new(format!("A private ride on {road}")).font(theme::semibold(20.0)));
+                ui.add_space(10.0);
+                match &code {
+                    Some(c) => {
+                        ui.label(
+                            RichText::new(c)
+                                .font(theme::bold(84.0))
+                                .color(theme::TEXT),
+                        );
+                        ui.label(
+                            RichText::new(
+                                "Give your friend this code. They type it under Join a friend on Home.",
+                            )
+                            .color(theme::TEXT_DIM),
+                        );
+                        copy = Some(c.clone());
+                    }
+                    None => {
+                        let (text, colour) = match status {
+                            LinkStatus::Unreachable | LinkStatus::Refused(_) => {
+                                (status.text(), theme::WARN)
+                            }
+                            _ => ("Getting your code…".to_string(), theme::TEXT_DIM),
+                        };
+                        ui.label(RichText::new(text).font(theme::semibold(22.0)).color(colour));
+                    }
+                }
+                ui.add_space(8.0);
+                if code.is_some() {
+                    ui.label(RichText::new(status.text()).color(match status {
+                        LinkStatus::Connected { others } if others > 0 => theme::GOOD,
+                        _ => theme::TEXT_DIM,
+                    }));
+                }
+                ui.add_space(10.0);
+                ui.horizontal(|ui| {
+                    if ui
+                        .add_enabled(code.is_some(), egui::Button::new("Copy"))
+                        .clicked()
+                    {
+                        if let Some(c) = &copy {
+                            ui.ctx().copy_text(c.clone());
+                            self.friend.copied = Some(Instant::now());
+                        }
+                    }
+                    if self
+                        .friend
+                        .copied
+                        .is_some_and(|t| t.elapsed().as_secs_f32() < 2.5)
+                    {
+                        ui.label(RichText::new("Copied").color(theme::GOOD));
+                        ui.ctx().request_repaint_after(Duration::from_millis(600));
+                    }
+                    if ui
+                        .add(egui::Button::new("Start").fill(ACCENT))
+                        .on_hover_text("Open the ride; your friend can join before or after you start")
+                        .clicked()
+                    {
+                        start = true;
+                    }
+                    if ui.button("Cancel").clicked() {
+                        cancel = true;
+                    }
+                });
+            });
+        if start {
+            self.friend.stage = Stage::Riding;
+            self.go_ride();
+        }
+        if cancel {
+            self.friend_clear();
+        }
+    }
+
+    // ------------------------------------------------------ a ride is on
+
+    /// "A ride is under way": keep it, or finish and save it and carry on.
+    pub(super) fn friend_dialog(&mut self, ctx: &egui::Context) {
+        let Some(pending) = self.friend.pending.clone() else {
+            return;
+        };
+        let what = match &pending {
+            Pending::New => "Starting a private ride",
+            Pending::Look(_) | Pending::Join(..) => "Joining your friend",
+        };
+        let mut keep = false;
+        let mut finish = false;
+        egui::Window::new("A ride is under way")
+            .collapsible(false)
+            .resizable(false)
+            .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
+            .show(ctx, |ui| {
+                ui.set_width(420.0);
+                ui.label(format!(
+                    "{what} starts a new ride. Your ride so far can be finished and saved first, or you can keep riding it on your own."
+                ));
+                ui.add_space(10.0);
+                ui.horizontal(|ui| {
+                    if ui
+                        .add(egui::Button::new("Finish and save this ride, then go").fill(ACCENT))
+                        .clicked()
+                    {
+                        finish = true;
+                    }
+                    if ui.button("Keep riding solo").clicked() {
+                        keep = true;
+                    }
+                });
+            });
+        if keep {
+            self.friend.pending = None;
+        } else if finish {
+            self.friend.pending = None;
+            self.finish_ride();
+            if self.ride_active() {
+                // It could not be saved: nothing was ended, nothing starts.
+                return;
+            }
+            match pending {
+                Pending::New => self.friend_new(),
+                Pending::Look(code) => self.friend_look(code),
+                Pending::Join(code, road) => self.friend_go(code, road),
+            }
+        }
+    }
+
+    // -------------------------------------------------------------- HUD
+
+    /// The ride's code, small in the top corner of the HUD, so a friend who
+    /// is late can be given it. Open-road rides show nothing.
+    pub(super) fn paint_friend_code(&self, painter: &egui::Painter, view: Rect) {
+        let Some(code) = self.friend_code().and_then(|c| relay_wire::format_code(&c)) else {
+            return;
+        };
+        let pos = Pos2::new(view.right() - 14.0, view.top() + 6.5);
+        let galley = painter.layout_no_wrap(
+            format!("Ride code {code}"),
+            theme::medium(11.5),
+            theme::HUD_DIM,
+        );
+        let r = Align2::RIGHT_CENTER.anchor_size(pos, galley.size());
+        painter.rect_filled(
+            r.expand2(Vec2::new(6.0, 0.5)),
+            CornerRadius::same(6),
+            Color32::from_black_alpha(110),
+        );
+        painter.galley(r.min, galley, theme::HUD_DIM);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn refusals_have_plain_words() {
+        use relay_wire::reject;
+        assert_eq!(
+            refusal_words(reject::NO_SUCH_ROOM),
+            "No ride with that code"
+        );
+        assert_eq!(refusal_words(reject::ROOM_FULL), "That ride is full");
+        assert!(refusal_words(reject::RATE_LIMITED).contains("busy"));
+    }
+}
