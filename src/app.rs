@@ -27,6 +27,7 @@ use std::time::Instant;
 mod bench;
 mod calendar_screen;
 mod devices_screen;
+mod fork_hud;
 mod history_screen;
 mod home_screen;
 mod hud;

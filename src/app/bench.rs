@@ -85,6 +85,7 @@ impl App {
             c.step(dt, self.ride.route_pos(), self.ride.speed, &mut updates);
             for (u, dress) in updates {
                 self.others.apply(u, dress);
+                self.others.set_name(u.id, &crate::group::sim::name(u.id));
             }
         }
         self.others.step(dt);

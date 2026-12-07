@@ -346,6 +346,9 @@ impl App {
                 }
             }
         }
+        // U-TURN BUTTON GOES HERE (P.10): a large, labelled button beside
+        // Pause/Finish, greyed out with a short reason where U-turns are off.
+        // No button yet.
         match self.ride.mode {
             Mode::Workout => {
                 if self.ride_active()
@@ -622,11 +625,8 @@ impl App {
             self.world.draw(&clip, view, &scene);
         }
         self.hud(&painter, view, &plan, gpu && self.gpu.frosts_glass());
-        self.controls_panel(
-            ui.ctx(),
-            plan.controls.center_top(),
-            Self::hud_middle_width(view),
-        );
+        self.fork_hud_input(ui, &plan);
+        self.controls_panel(ui.ctx(), plan.controls.center_top(), plan.middle);
         if self.ride.state == ride::State::Ready {
             self.tired_banner(ui, true);
         }
