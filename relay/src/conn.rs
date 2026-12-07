@@ -4,8 +4,8 @@ use crate::limits::{client_ip, Bucket, Window};
 use crate::rooms::{enc, reject_code, Ident, JoinErr, Msg, Room, Verdict};
 use crate::{health_reply, lock, Shared};
 use relay_wire::{
-    check_name, feature, parse_code, reject, room, Client, DecodeError, Hello, Join, Place, Reject,
-    RoomInfo, RoutePlace, Server, Welcome, VERSION,
+    check_name, feature, parse_code, reaction, reject, room, Client, DecodeError, Hello, Join,
+    Place, Reject, RoomInfo, RoutePlace, Server, Welcome, VERSION,
 };
 use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::Ordering;
@@ -22,6 +22,9 @@ type Ws = WebSocketStream<TcpStream>;
 
 /// The longest road a place may describe: 1,000 km.
 const MAX_SPAN_CM: u32 = 100_000_000;
+/// Reactions: a burst of 3, then one every 3 s.
+const REACT_BURST: f64 = 3.0;
+const REACT_PER_SEC: f64 = 1.0 / 3.0;
 /// After this many bad States a rider is dropped.
 const MAX_INVALID: u32 = 10;
 /// After this many States over the rate limit a rider is dropped.
@@ -135,6 +138,8 @@ struct Conn {
     rx: Option<mpsc::Receiver<Msg>>,
     joins: Window,
     states: Bucket,
+    /// Reactions: burst 3, then one every 3 s.
+    reactions: Bucket,
     flood: u32,
     kit_at: Option<Instant>,
     list_at: Option<Instant>,
@@ -174,6 +179,7 @@ async fn run(mut ws: Ws, ip: IpAddr, sh: Arc<Shared>) {
         rx: None,
         joins: Window::new(5, Duration::from_secs(60)),
         states: Bucket::new(10.0, 5.0, now),
+        reactions: Bucket::new(REACT_BURST, REACT_PER_SEC, now),
         flood: 0,
         kit_at: None,
         list_at: None,
@@ -392,8 +398,17 @@ async fn on_message(ws: &mut Ws, c: &mut Conn, sh: &Shared, bytes: &[u8]) -> Flo
                 Flow::End { clean: false }
             }
         }
-        // Types this server doesn't read (events, reactions, the reserved
-        // ranges) are ignored, and Welcome's feature mask says so.
+        Client::React { kind, target } => {
+            // Unknown kinds and too many are dropped without a word.
+            if let Some((room, slot)) = &c.member {
+                if reaction::known(kind) && c.reactions.allow(now) {
+                    room.react(*slot, c.id, kind, target, now);
+                }
+            }
+            Flow::Go
+        }
+        // Types this server doesn't read (events, the reserved ranges) are
+        // ignored, and Welcome's feature mask says so.
         Client::Unknown(_) => Flow::Go,
     }
 }
@@ -418,7 +433,7 @@ async fn hello(ws: &mut Ws, c: &mut Conn, sh: &Shared, h: Hello) -> Flow {
     });
     let welcome = Server::Welcome(Welcome {
         version: VERSION,
-        features: feature::V0_1_0,
+        features: feature::V0_2_0,
         state_hz: 2,
         max_room: sh.cfg.max_room.min(u16::MAX as usize) as u16,
         operator: sh.cfg.operator.clone(),

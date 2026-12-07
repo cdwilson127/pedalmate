@@ -106,6 +106,11 @@ impl App {
                 },
             );
         }
+        // `--reactions`: the simulated riders speak, one reaction a second.
+        if args.iter().any(|a| a == "--reactions") && self.crowd.is_some() {
+            self.react.sim = true;
+            note += ", reactions";
+        }
         if self.bots_arg {
             if !note.is_empty() {
                 note += ", ";

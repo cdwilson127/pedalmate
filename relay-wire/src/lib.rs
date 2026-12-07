@@ -57,7 +57,7 @@ pub mod ty {
     // Discovery.
     pub const LIST_ROOMS: u8 = 0x10;
     pub const LOOKUP_ROOM: u8 = 0x11;
-    // Social (reserved; reactions are S.1).
+    // Social.
     pub const REACT: u8 = 0x20;
     // Events (reserved).
     pub const LIST_EVENTS: u8 = 0x30;
@@ -115,6 +115,31 @@ pub mod feature {
     pub const CHAT: u32 = 1 << 11;
     /// What a 0.1.0 server offers.
     pub const V0_1_0: u32 = OPEN_ROAD | ROOM_COUNTS | PRIVATE_ROOMS | KIT | TWO_WAY;
+    /// What a server with reactions offers.
+    pub const V0_2_0: u32 = V0_1_0 | REACTIONS;
+}
+
+/// Reactions (React's `kind`): eight today, kinds up to 63 are reserved. An
+/// app ignores a kind it doesn't know; a server drops one it doesn't know
+/// (0 and anything above `LAST` today).
+pub mod reaction {
+    pub const WAVE: u8 = 1;
+    pub const THUMBS_UP: u8 = 2;
+    pub const THANKS_FOR_THE_PULL: u8 = 3;
+    pub const ON_YOUR_WHEEL: u8 = 4;
+    pub const EASE_UP: u8 = 5;
+    pub const LETS_GO: u8 = 6;
+    pub const NICE_CLIMB: u8 = 7;
+    pub const SEE_YOU: u8 = 8;
+    /// The last kind in use.
+    pub const LAST: u8 = 8;
+    /// `target` for "everyone near".
+    pub const EVERYONE: u16 = 0xFFFF;
+
+    /// Whether `kind` is one of the eight.
+    pub fn known(kind: u8) -> bool {
+        (WAVE..=LAST).contains(&kind)
+    }
 }
 
 /// Room kinds (Join's `room_kind`). 3 and 4 are reserved.

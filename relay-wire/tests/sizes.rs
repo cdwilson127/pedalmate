@@ -11,6 +11,19 @@ fn slen(m: &Server) -> usize {
 }
 
 #[test]
+fn react_is_4_bytes_and_reaction_is_6() {
+    assert_eq!(len(&Client::React { kind: 1, target: 2 }), 4);
+    assert_eq!(
+        slen(&Server::Reaction {
+            slot: 1,
+            kind: 2,
+            target: 3
+        }),
+        6
+    );
+}
+
+#[test]
 fn state_is_15_bytes() {
     assert_eq!(len(&Client::State(state())), 15);
     assert_eq!(len(&Client::State(State::default())), 15);

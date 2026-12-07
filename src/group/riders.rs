@@ -2,6 +2,7 @@
 //! arrive to a smooth position every frame. Fed by anything that can make
 //! an `Update` (the network later; `sim` for the benchmark).
 
+use super::reactions;
 use crate::world::{Bike, Figure, REMOTE};
 use eframe::egui::Color32;
 use std::collections::{BTreeMap, BTreeSet};
@@ -22,6 +23,11 @@ pub const TAG_NEAREST: usize = 6;
 const TAG_FULL: f64 = 15.0;
 const TAG_GONE: f64 = 45.0;
 const TAG_FADE: f64 = 0.4;
+/// A reaction's bubble is full strength within `BUBBLE_FULL` metres of you
+/// and gone by `BUBBLE_GONE`: further out than a name tag, as a wave is
+/// worth seeing from a little way off.
+const BUBBLE_FULL: f64 = 30.0;
+const BUBBLE_GONE: f64 = 120.0;
 
 /// The `n` candidates `(id, metres from you)` nearest to you, either side,
 /// nearest first (ties by id). Sorts `cands` in place.
@@ -34,6 +40,11 @@ fn nearest(cands: &mut [(u32, f64)], n: usize) -> &[(u32, f64)] {
 /// `TAG_FULL`, none from `TAG_GONE`, a straight line between.
 fn distance_alpha(gap: f64) -> f32 {
     ((TAG_GONE - gap.abs()) / (TAG_GONE - TAG_FULL)).clamp(0.0, 1.0) as f32
+}
+
+/// How much of a reaction's bubble shows at `gap` metres from you.
+fn bubble_alpha(gap: f64) -> f32 {
+    ((BUBBLE_GONE - gap.abs()) / (BUBBLE_GONE - BUBBLE_FULL)).clamp(0.0, 1.0) as f32
 }
 
 /// One step of a tag fading in (`on`) or out, `dt` seconds.
@@ -91,6 +102,9 @@ pub struct Listed {
     pub hidden: bool,
     /// A virtual rider, made on this PC.
     pub virt: bool,
+    /// What they just said (a reaction's label, for 5 s), unless reactions
+    /// are off or the rider is hidden.
+    pub reaction: Option<&'static str>,
 }
 
 #[derive(Debug, Clone)]
@@ -110,6 +124,10 @@ struct Rider {
     /// A virtual rider (`bots`): made here, shown where they are, never
     /// let go for being quiet.
     virt: bool,
+    /// Their last reaction (its kind) and when it came (the store's clock).
+    reaction: Option<(u8, f64)>,
+    /// How far in the reaction's bubble has faded (0 to 1).
+    bubble_fade: f32,
 }
 
 impl Rider {
@@ -150,6 +168,8 @@ pub struct Riders {
     me_d: f64,
     /// Scratch for choosing the nearest riders, kept to avoid allocating.
     near: Vec<(u32, f64)>,
+    /// "Show reactions" is off: no bubbles, no list lines.
+    reactions_off: bool,
 }
 
 impl Riders {
@@ -211,6 +231,8 @@ impl Riders {
                         name: name.to_string(),
                         tag_fade: 0.0,
                         virt: true,
+                        reaction: None,
+                        bubble_fade: 0.0,
                     },
                 );
             }
@@ -254,6 +276,47 @@ impl Riders {
         self.hidden.contains(&id)
     }
 
+    /// Whether the rider is here.
+    pub fn contains(&self, id: u32) -> bool {
+        self.riders.contains_key(&id)
+    }
+
+    /// "Show reactions": off, nobody's reactions show (bubbles, list lines).
+    pub fn set_reactions_shown(&mut self, shown: bool) {
+        self.reactions_off = !shown;
+    }
+
+    /// A rider says something. It shows (a bubble for 3 s, their row for
+    /// 5 s) and this returns true, unless the kind is one this version
+    /// doesn't know, the rider isn't here, you hid them, or reactions are
+    /// off.
+    pub fn react(&mut self, id: u32, kind: u8) -> bool {
+        if self.reactions_off || self.hidden.contains(&id) || !reactions::known(kind) {
+            return false;
+        }
+        let now = self.now;
+        match self.riders.get_mut(&id) {
+            Some(r) => {
+                r.reaction = Some((kind, now));
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// The real rider nearest in front of you within 20 m riding your way
+    /// (for "Thanks for the pull"). Virtual riders are not on the relay.
+    pub fn nearest_ahead(&self, me_d: f64, me_back: bool) -> Option<u32> {
+        reactions::nearest_ahead(
+            me_d,
+            me_back,
+            self.riders
+                .iter()
+                .filter(|(_, r)| !r.virt)
+                .map(|(&id, r)| (id, r.shown_d, r.last.back)),
+        )
+    }
+
     /// Change how a rider looks (their kit changed on the way).
     pub fn set_dress(&mut self, id: u32, dress: Dress) {
         if let Some(r) = self.riders.get_mut(&id) {
@@ -283,8 +346,19 @@ impl Riders {
                 jersey: r.dress.jersey,
                 hidden: self.hidden.contains(&id),
                 virt: r.virt,
+                reaction: self.listed_reaction(id, r),
             })
             .collect()
+    }
+
+    /// What a rider's row says for their last reaction, while it is fresh.
+    fn listed_reaction(&self, id: u32, r: &Rider) -> Option<&'static str> {
+        if self.reactions_off || self.hidden.contains(&id) {
+            return None;
+        }
+        r.reaction
+            .filter(|&(_, at)| self.now - at < reactions::LIST_SECS)
+            .and_then(|(kind, _)| reactions::label(kind))
     }
 
     /// Take a message about a rider: the first one puts them on the road.
@@ -314,6 +388,8 @@ impl Riders {
                         name: String::new(),
                         tag_fade: 0.0,
                         virt: false,
+                        reaction: None,
+                        bubble_fade: 0.0,
                     },
                 );
             }
@@ -338,6 +414,10 @@ impl Riders {
         for (&id, r) in self.riders.iter_mut() {
             let on = near.iter().any(|n| n.0 == id);
             r.tag_fade = fade_step(r.tag_fade, on, dt);
+            let saying = r
+                .reaction
+                .is_some_and(|(_, at)| now - at < reactions::BUBBLE_SECS);
+            r.bubble_fade = fade_step(r.bubble_fade, saying, dt);
         }
         let k = 1.0 - (-dt / EASE).exp();
         for r in self.riders.values_mut() {
@@ -394,6 +474,7 @@ impl Riders {
                     kit: r.dress.kit.or(like.kit),
                     paint: r.dress.paint.or(like.paint),
                     bike: r.dress.bike.or(like.bike),
+                    bubble: self.bubble_of(id, r),
                     tag: shown.then(|| {
                         if r.virt {
                             format!("{} (virtual)", r.display_name(id))
@@ -405,6 +486,18 @@ impl Riders {
                 }
             })
             .collect()
+    }
+
+    /// The reaction over a rider: its label and how strongly it shows
+    /// (fading in and out, and with distance from you).
+    fn bubble_of(&self, id: u32, r: &Rider) -> Option<(&'static str, f32)> {
+        if self.reactions_off || self.hidden.contains(&id) {
+            return None;
+        }
+        let alpha = r.bubble_fade * bubble_alpha(r.shown_d - self.me_d);
+        let (kind, _) = r.reaction?;
+        (alpha > 0.004).then_some(())?;
+        Some((reactions::label(kind)?, alpha))
     }
 
     #[cfg(test)]
@@ -545,6 +638,7 @@ mod tests {
             bike: None,
             tag: None,
             tag_alpha: None,
+            bubble: None,
         }
     }
 
@@ -740,5 +834,124 @@ mod tests {
         assert!(matches!(a, Some(v) if (v - 0.25).abs() < 1e-6), "{a:?}");
         run(&mut r, 1.0);
         assert_eq!(r.figures(200.0, &like(), true)[0].tag_alpha, Some(1.0));
+    }
+
+    fn near_me(r: &mut Riders, id: u32, d: f64) {
+        r.apply(update(id, d, 0.0), Dress::default());
+        r.set_me(0.0);
+    }
+
+    fn bubble(r: &Riders, id: u32) -> Option<(&'static str, f32)> {
+        r.figures(200.0, &like(), true)
+            .into_iter()
+            .find(|f| f.key == REMOTE + id)
+            .and_then(|f| f.bubble)
+    }
+
+    fn line(r: &Riders, id: u32) -> Option<&'static str> {
+        r.listing().into_iter().find(|l| l.id == id)?.reaction
+    }
+
+    #[test]
+    fn a_bubble_fades_in_shows_for_three_seconds_and_fades_out() {
+        let mut r = Riders::default();
+        near_me(&mut r, 1, 10.0);
+        assert!(r.react(1, 3));
+        assert_eq!(bubble(&r, 1), None, "not before the first step");
+        run(&mut r, 0.1);
+        let (words, early) = bubble(&r, 1).unwrap();
+        assert_eq!(words, "Thanks for the pull");
+        assert!(early > 0.0 && early < 0.5, "fading in: {early}");
+        run(&mut r, 0.6);
+        assert!((bubble(&r, 1).unwrap().1 - 1.0).abs() < 1e-6);
+        // Still there just before 3 s, gone a moment after the fade.
+        run(&mut r, 1.9);
+        assert!(bubble(&r, 1).is_some());
+        run(&mut r, 0.8);
+        assert_eq!(bubble(&r, 1), None);
+    }
+
+    #[test]
+    fn the_riders_row_keeps_the_words_for_five_seconds() {
+        let mut r = Riders::default();
+        near_me(&mut r, 1, 10.0);
+        assert_eq!(line(&r, 1), None);
+        r.react(1, 1);
+        run(&mut r, 4.8);
+        assert_eq!(line(&r, 1), Some("Wave"));
+        run(&mut r, 0.4);
+        assert_eq!(line(&r, 1), None);
+        // A newer one replaces it, and starts the clock again.
+        r.react(1, 8);
+        assert_eq!(line(&r, 1), Some("See you"));
+    }
+
+    #[test]
+    fn a_kind_this_version_does_not_know_or_a_rider_not_here_shows_nothing() {
+        let mut r = Riders::default();
+        near_me(&mut r, 1, 10.0);
+        for kind in [0u8, 9, 63, 255] {
+            assert!(!r.react(1, kind), "kind {kind}");
+        }
+        assert!(!r.react(2, 1), "nobody with that slot");
+        run(&mut r, 0.5);
+        assert_eq!((bubble(&r, 1), line(&r, 1)), (None, None));
+    }
+
+    #[test]
+    fn a_hidden_rider_is_muted_and_so_is_everyone_when_reactions_are_off() {
+        let mut r = Riders::default();
+        near_me(&mut r, 1, 10.0);
+        near_me(&mut r, 2, 12.0);
+        r.hide(1);
+        assert!(!r.react(1, 1), "hidden: nothing to show");
+        assert!(r.react(2, 1));
+        run(&mut r, 1.0);
+        assert!(bubble(&r, 2).is_some() && line(&r, 2).is_some());
+        // Hiding them afterwards hides what they said.
+        r.hide(2);
+        assert_eq!((bubble(&r, 2), line(&r, 2)), (None, None));
+        r.show(2);
+        assert!(bubble(&r, 2).is_some());
+        // Off hides everything showing and refuses new ones.
+        r.set_reactions_shown(false);
+        assert_eq!((bubble(&r, 2), line(&r, 2)), (None, None));
+        assert!(!r.react(2, 2));
+        r.set_reactions_shown(true);
+        assert!(r.react(2, 2));
+        // Unhidden after a mute: what was said while muted never shows.
+        r.show(1);
+        assert_eq!(line(&r, 1), None);
+    }
+
+    #[test]
+    fn a_bubble_is_gone_by_a_hundred_and_twenty_metres() {
+        let mut r = Riders::default();
+        near_me(&mut r, 1, 10.0);
+        near_me(&mut r, 2, 70.0);
+        near_me(&mut r, 3, 130.0);
+        for id in [1, 2, 3] {
+            r.react(id, 1);
+        }
+        run(&mut r, 1.0);
+        let near = bubble(&r, 1).unwrap().1;
+        let far = bubble(&r, 2).unwrap().1;
+        assert!(near > far && far > 0.0, "{near} {far}");
+        assert_eq!(bubble(&r, 3), None);
+    }
+
+    #[test]
+    fn thanks_looks_for_real_riders_ahead_and_going_your_way() {
+        let mut r = Riders::default();
+        near_me(&mut r, 1, 8.0);
+        r.apply_virtual(update(2, 5.0, 0.0), Dress::default(), "Bot");
+        let mut oncoming = update(3, 3.0, 0.0);
+        oncoming.back = true;
+        r.apply(oncoming, Dress::default());
+        assert_eq!(r.nearest_ahead(0.0, false), Some(1));
+        assert!(r.contains(2) && r.contains(3) && !r.contains(4));
+        r.remove(1);
+        assert_eq!(r.nearest_ahead(0.0, false), None);
+        assert_eq!(r.nearest_ahead(10.0, true), Some(3));
     }
 }

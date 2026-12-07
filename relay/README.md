@@ -138,6 +138,10 @@ hairpin-pass, sakura-lake, criterium), `--layout bunch|spread`,
 `--seconds S`, `--measure-pid <relay pid>`, `--seed N`, `--help`. Plain
 `ws://` only, so test against a relay directly, not through Caddy.
 
+`--reactions` has each bot send a random reaction now and then (one every
+20 to 40 s) and print the ones it receives; with `--react-to NAME` they are
+aimed at the rider called NAME (the app's rider), so the app shows its toast.
+
 ### Numbers, dev PC (not the CX22)
 
 Windows 11 dev PC, relay and bots on the same machine, release builds, one

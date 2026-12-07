@@ -66,6 +66,8 @@ empty road), for this run. `--oncoming N` (with `--riders`) sends N of the
 simulated riders the other way, facing back up the road in the other lane.
 In the ride, U turns round on the road (also the U-turn button and the
 phone remote's).
+`--reactions` (with `--riders`) makes the simulated riders send one
+reaction a second, shown as real ones are.
 `--relay ws://127.0.0.1:9100/v1` rides with that relay for this run
 (not saved; the benchmark then reports the network thread's CPU).
 `--bench 60 --repeat 3` makes three runs in one go and ends with the mean
@@ -201,6 +203,14 @@ the Release workflow run and look again a few minutes later.
   Home's connection), `RoomAsk` (open road, new private ride, or a code: the
   server makes codes) and `src/app/group_friend.rs` (Ride with a friend, Join
   a friend, the ride-under-way question, the HUD's corner code).
+- Reactions (keys 1 to 8, the React button, the phone remote): the eight
+  kinds, their labels, the send limit and the "Thanks for the pull" target
+  are `group/reactions.rs` (pure); the store keeps what is showing per rider
+  (`Riders::react`, bubbles in `Figure::bubble`, the list line in
+  `Listed::reaction`); `src/app/reactions_ui.rs` sends and shows; the relay
+  fans a Reaction out to the sender's 50 nearest, limited to a burst of 3
+  then 1 per 3 s (`relay/src/rooms.rs`, `conn.rs`); `relay-bots --reactions
+  [--react-to NAME]` makes bots speak.
 - `src/gfx/tiers.rs`: which riders are drawn in full, with the coarse body
   (no shadow of their own, one more `body::build` at 3 cm) or not at all
 - `relay-wire/`: protocol v1 (messages, name checks, private codes), no

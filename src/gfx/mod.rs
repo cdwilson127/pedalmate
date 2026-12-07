@@ -1118,8 +1118,13 @@ impl GpuWorld {
                 lamp_pos = add(add(pos, scale(up_r, 1.0)), scale(fwd_r, 0.7));
                 lamp_dir = norm(add(scale(fwd_r, 14.0), scale(up_r, -1.1)));
             }
-            if let Some(t) = &fig.tag {
-                tags.push((add(pos, [0.0, 2.0, 0.0]), t.clone(), fig.tag_alpha));
+            if fig.tag.is_some() || fig.bubble.is_some() {
+                tags.push((
+                    add(pos, [0.0, 2.0, 0.0]),
+                    fig.tag.clone().unwrap_or_default(),
+                    fig.tag_alpha,
+                    fig.bubble,
+                ));
             }
         }
 
@@ -1436,15 +1441,18 @@ impl GpuWorld {
             callback: Arc::new(cb),
         });
 
-        for (p, text, alpha) in tags {
+        for (p, text, alpha, bubble) in tags {
             if let Some((x, y, w)) = project(&vp, p, rect.width(), rect.height()) {
-                crate::world::name_tag(
-                    painter,
-                    Pos2::new(rect.left() + x, rect.top() + y),
-                    &text,
-                    w as f64,
-                    alpha,
-                );
+                let at = Pos2::new(rect.left() + x, rect.top() + y);
+                if !text.is_empty() {
+                    crate::world::name_tag(painter, at, &text, w as f64, alpha);
+                }
+                let tag_alpha = if text.is_empty() {
+                    0.0
+                } else {
+                    alpha.unwrap_or(1.0)
+                };
+                crate::world::tag_bubble(painter, at, tag_alpha, bubble);
             }
         }
     }

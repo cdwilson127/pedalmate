@@ -109,6 +109,14 @@ pub fn all_client() -> Vec<Client> {
         Client::LookupRoom {
             code: "k7m4px".into(),
         },
+        Client::React {
+            kind: reaction::THANKS_FOR_THE_PULL,
+            target: 7,
+        },
+        Client::React {
+            kind: reaction::WAVE,
+            target: reaction::EVERYONE,
+        },
     ]
 }
 
@@ -164,6 +172,11 @@ pub fn all_server() -> Vec<Server> {
             place: Place::None,
             riders: 0,
         }),
+        Server::Reaction {
+            slot: 3,
+            kind: reaction::SEE_YOU,
+            target: reaction::EVERYONE,
+        },
     ]
 }
 

@@ -180,6 +180,11 @@ impl Crowd {
         }
     }
 
+    /// How many riders.
+    pub fn size(&self) -> usize {
+        self.riders.len()
+    }
+
     /// Send `n` of the riders (the first ones) the other way: facing back
     /// up the road, in the other lane (`--oncoming`). They stay where they
     /// are relative to you, so a bunch stays a worst case.

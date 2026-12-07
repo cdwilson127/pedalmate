@@ -114,9 +114,8 @@ fn unknown_types_in_every_reserved_range_are_ignored() {
             assert_eq!(Server::decode(&msg), Ok(Server::Unknown(t)), "{t:#x}");
         }
     }
-    // Reserved social and event types, and gaps, in v1's own ranges.
+    // Reserved event types, and gaps, in v1's own ranges.
     for t in [
-        ty::REACT,
         ty::LIST_EVENTS,
         ty::CREATE_EVENT,
         ty::EDIT_EVENT,
@@ -130,7 +129,6 @@ fn unknown_types_in_every_reserved_range_are_ignored() {
         assert_eq!(Client::decode(&[t, 0, 0]), Ok(Client::Unknown(t)));
     }
     for t in [
-        ty::REACTION,
         ty::EVENT_LIST,
         ty::EVENT_SAVED,
         ty::EVENT_ERROR,
@@ -141,6 +139,47 @@ fn unknown_types_in_every_reserved_range_are_ignored() {
     ] {
         assert_eq!(Server::decode(&[t, 0, 0]), Ok(Server::Unknown(t)));
     }
+}
+
+#[test]
+fn reactions_are_read_with_later_fields_skipped_and_odd_kinds_kept() {
+    // Kind 63 and 200 decode (the app ignores, the relay drops): the wire
+    // does not judge kinds.
+    for kind in [0u8, 9, 63, 200] {
+        let b = Client::React {
+            kind,
+            target: reaction::EVERYONE,
+        }
+        .encode()
+        .unwrap();
+        assert_eq!(
+            Client::decode(&b),
+            Ok(Client::React {
+                kind,
+                target: 0xFFFF
+            })
+        );
+    }
+    // A later version adds fields at the end.
+    let mut b = Client::React { kind: 1, target: 5 }.encode().unwrap();
+    b.extend_from_slice(&[9, 9, 9]);
+    assert_eq!(Client::decode(&b), Ok(Client::React { kind: 1, target: 5 }));
+    let mut b = Server::Reaction {
+        slot: 2,
+        kind: 3,
+        target: 4,
+    }
+    .encode()
+    .unwrap();
+    b.extend_from_slice(&[9, 9, 9]);
+    assert_eq!(
+        Server::decode(&b),
+        Ok(Server::Reaction {
+            slot: 2,
+            kind: 3,
+            target: 4
+        })
+    );
 }
 
 #[test]

@@ -4,8 +4,8 @@
 use futures_util::{SinkExt, StreamExt};
 use relay::{Config, Relay};
 use relay_wire::{
-    feature, flag, format_code, parse_code, reject, room, Client, Hello, Join, Kit, Place,
-    RoomInfo, RoutePlace, RouteRef, Server, State,
+    feature, flag, format_code, parse_code, reaction, reject, room, Client, Hello, Join, Kit,
+    Place, RoomInfo, RoutePlace, RouteRef, Server, State,
 };
 use std::net::SocketAddr;
 use std::time::Duration;
@@ -107,6 +107,36 @@ impl Rider {
         self.send(&Client::State(st(seq, off))).await;
     }
 
+    /// Every Reaction that arrives in the next `ms` milliseconds.
+    async fn reactions_within(&mut self, ms: u64) -> Vec<(u16, u8, u16)> {
+        self.reactions_until(ms, usize::MAX).await
+    }
+
+    /// The Reactions that arrive in the next `ms` milliseconds, returning as
+    /// soon as `want` have.
+    async fn reactions_until(&mut self, ms: u64, want: usize) -> Vec<(u16, u8, u16)> {
+        let end = tokio::time::Instant::now() + Duration::from_millis(ms);
+        let mut got = Vec::new();
+        loop {
+            if got.len() >= want {
+                return got;
+            }
+            let left = end.saturating_duration_since(tokio::time::Instant::now());
+            if left.is_zero() {
+                return got;
+            }
+            match tokio::time::timeout(left, self.ws.next()).await {
+                Ok(Some(Ok(Message::Binary(b)))) => {
+                    if let Server::Reaction { slot, kind, target } = Server::decode(&b).unwrap() {
+                        got.push((slot, kind, target));
+                    }
+                }
+                Ok(Some(Ok(_))) => {}
+                _ => return got,
+            }
+        }
+    }
+
     async fn is_closed(&mut self) -> bool {
         self.next(2).await.is_none()
     }
@@ -183,7 +213,7 @@ fn rejected(s: Server) -> u8 {
 }
 
 #[tokio::test]
-async fn welcome_offers_the_0_1_0_features() {
+async fn welcome_offers_the_features_with_reactions() {
     let addr = start(base()).await;
     let mut a = Rider::connect(addr, "10.0.0.1").await;
     let Server::Welcome(w) = a.hello(1, "Ann").await else {
@@ -193,8 +223,8 @@ async fn welcome_offers_the_0_1_0_features() {
     assert_eq!(w.state_hz, 2);
     assert_eq!(w.max_room, 100);
     assert_eq!(w.operator, "test relay");
-    assert_eq!(w.features, 0b1100_0111); // bits 0, 1, 2, 6, 7
-    assert_eq!(w.features, feature::V0_1_0);
+    assert_eq!(w.features, 0b1100_1111); // bits 0, 1, 2, 3, 6, 7
+    assert_eq!(w.features, feature::V0_2_0);
 }
 
 #[tokio::test]
@@ -949,4 +979,115 @@ fn the_load_bot_knows_the_app_s_built_in_roads() {
         let want = format!("(\"{id}\", {fp:#018x})");
         assert!(src.contains(&want), "{want} is not pinned in src/route.rs");
     }
+}
+
+/// A joined rider with a position, ready to react or be reacted to.
+async fn rider_at(addr: SocketAddr, ip: &str, id: u64, fp: u64, off: u32) -> (Rider, u16) {
+    let mut r = Rider::connect(addr, ip).await;
+    r.welcome(id, &format!("R{id}")).await;
+    let slot = joined(r.join(open(fp)).await).your_slot;
+    r.state(1, off).await;
+    (r, slot)
+}
+
+#[tokio::test]
+async fn reactions_reach_the_fifty_nearest_never_the_sender_or_another_room() {
+    let addr = start(base()).await;
+    let mut riders = Vec::new();
+    let mut slots = Vec::new();
+    for i in 0..60u32 {
+        // Rider i sits at i * 100 m on a 20 km loop.
+        let (r, slot) =
+            rider_at(addr, &format!("10.30.0.{i}"), i as u64 + 1, 120, i * 10_000).await;
+        riders.push(r);
+        slots.push(slot);
+    }
+    // A rider on another road with the same offset as the sender.
+    let (mut other, _) = rider_at(addr, "10.30.1.1", 500, 121, 0).await;
+    tokio::time::sleep(Duration::from_millis(800)).await;
+    riders[0]
+        .send(&Client::React {
+            kind: reaction::WAVE,
+            target: reaction::EVERYONE,
+        })
+        .await;
+    // Riders 1..=50 are the 50 nearest to rider 0.
+    for (i, r) in riders.iter_mut().enumerate().skip(1).take(50) {
+        let got = r.reactions_until(2000, 1).await;
+        assert_eq!(
+            got,
+            vec![(slots[0], reaction::WAVE, reaction::EVERYONE)],
+            "rider {i}"
+        );
+    }
+    for (i, r) in riders.iter_mut().enumerate().skip(51) {
+        assert!(r.reactions_within(300).await.is_empty(), "rider {i}");
+    }
+    assert!(
+        riders[0].reactions_within(300).await.is_empty(),
+        "the sender"
+    );
+    assert!(other.reactions_within(300).await.is_empty(), "another room");
+}
+
+#[tokio::test]
+async fn a_reaction_carries_its_target_and_the_relay_does_not_route_by_it() {
+    let addr = start(base()).await;
+    let (mut a, sa) = rider_at(addr, "10.31.0.1", 1, 122, 0).await;
+    let (mut b, sb) = rider_at(addr, "10.31.0.2", 2, 122, 10_000).await;
+    let (mut c, _) = rider_at(addr, "10.31.0.3", 3, 122, 20_000).await;
+    tokio::time::sleep(Duration::from_millis(800)).await;
+    a.send(&Client::React {
+        kind: reaction::THANKS_FOR_THE_PULL,
+        target: sb,
+    })
+    .await;
+    let want = vec![(sa, reaction::THANKS_FOR_THE_PULL, sb)];
+    assert_eq!(b.reactions_within(500).await, want);
+    assert_eq!(c.reactions_within(500).await, want);
+}
+
+#[tokio::test]
+async fn bad_kinds_are_dropped_and_burst_3_then_one_per_3_s() {
+    let addr = start(base()).await;
+    let (mut a, _) = rider_at(addr, "10.32.0.1", 1, 123, 0).await;
+    let (mut b, _) = rider_at(addr, "10.32.0.2", 2, 123, 10_000).await;
+    tokio::time::sleep(Duration::from_millis(800)).await;
+    // Kinds 0, 9 and 63 are dropped and cost nothing.
+    for kind in [0, 9, 63, 255] {
+        a.send(&Client::React {
+            kind,
+            target: reaction::EVERYONE,
+        })
+        .await;
+    }
+    for _ in 0..5 {
+        a.send(&Client::React {
+            kind: reaction::LETS_GO,
+            target: reaction::EVERYONE,
+        })
+        .await;
+    }
+    // Three of the five get through, then the rest are dropped silently:
+    // the sender is not rejected or closed.
+    let got = b.reactions_within(1000).await;
+    assert_eq!(got.len(), 3, "{got:?}");
+    assert!(got.iter().all(|g| g.1 == reaction::LETS_GO));
+    // One more after the bucket has refilled by a token (3 s).
+    tokio::time::sleep(Duration::from_millis(3000)).await;
+    a.send(&Client::React {
+        kind: reaction::SEE_YOU,
+        target: reaction::EVERYONE,
+    })
+    .await;
+    a.send(&Client::React {
+        kind: reaction::SEE_YOU,
+        target: reaction::EVERYONE,
+    })
+    .await;
+    let got = b.reactions_within(800).await;
+    assert_eq!(got.len(), 1, "{got:?}");
+    // Still connected and still in the room.
+    a.state(2, 1000).await;
+    a.until(|s| matches!(s, Server::Snapshot { .. })).await;
 }

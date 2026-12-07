@@ -56,6 +56,25 @@ fn pinned_bytes() {
     assert_eq!(Client::Ping { echo: 1 }.encode().unwrap(), [4, 1, 0, 0, 0]);
     assert_eq!(Client::ListRooms.encode().unwrap(), [0x10]);
     assert_eq!(
+        Client::React {
+            kind: 3,
+            target: 0x0201
+        }
+        .encode()
+        .unwrap(),
+        [0x20, 3, 0x01, 0x02]
+    );
+    assert_eq!(
+        Server::Reaction {
+            slot: 0x0201,
+            kind: 3,
+            target: 0xFFFF
+        }
+        .encode()
+        .unwrap(),
+        [0xA0, 0x01, 0x02, 3, 0xFF, 0xFF]
+    );
+    assert_eq!(
         Server::Reject(Reject {
             code: 8,
             min_version: 1,
@@ -236,6 +255,13 @@ fn types_and_bits_are_where_the_plan_puts_them() {
     assert_eq!(feature::TWO_WAY, 1 << 7);
     assert_eq!(feature::CHAT, 1 << 11);
     assert_eq!(feature::V0_1_0, 0b1100_0111);
+    assert_eq!(feature::REACTIONS, 1 << 3);
+    assert_eq!(feature::V0_2_0, 0b1100_1111);
+    assert_eq!(
+        [reaction::WAVE, reaction::SEE_YOU, reaction::LAST],
+        [1, 8, 8]
+    );
+    assert!(!reaction::known(0) && reaction::known(8) && !reaction::known(9));
     assert_eq!(reject::WRONG_ROUTE, 8);
     assert_eq!(&MAGIC, b"PMGR");
     assert_eq!(VERSION, 1);

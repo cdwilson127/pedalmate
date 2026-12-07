@@ -130,6 +130,7 @@ fn a_snapshot_puts_named_riders_with_their_kit_on_the_road() {
         bike: None,
         tag: None,
         tag_alpha: None,
+        bubble: None,
     };
     let figs = r.figures(250.0, &like, true);
     let by_key = |k: u32| {
@@ -1408,5 +1409,178 @@ fn like_figure() -> crate::world::Figure {
         bike: None,
         tag: None,
         tag_alpha: None,
+        bubble: None,
     }
+}
+
+// --------------------------------------------------------------- reactions
+
+fn with_riders_5_and_6() -> (Link, Riders) {
+    let (mut l, mut r) = linked();
+    l.apply(
+        joined(
+            3,
+            vec![
+                roster(5, "Sam", [1, 2, 3], 1),
+                roster(6, "Kim", [4, 5, 6], 1),
+            ],
+        ),
+        &mut r,
+        frame(),
+    );
+    l.apply(
+        Event::Snapshot {
+            in_room: 3,
+            riders: vec![entry(5, 100_100), entry(6, 100_200)],
+        },
+        &mut r,
+        frame(),
+    );
+    r.step(0.1);
+    (l, r)
+}
+
+fn said(slot: u16, kind: u8, target: u16) -> Event {
+    Event::Reaction { slot, kind, target }
+}
+
+#[test]
+fn a_reaction_shows_on_the_sender_and_one_aimed_at_you_makes_a_toast() {
+    let (mut l, mut r) = with_riders_5_and_6();
+    // Everyone near: shown, no toast.
+    l.apply(said(5, 1, 0xFFFF), &mut r, frame());
+    // Aimed at someone else: shown, no toast.
+    l.apply(said(6, 2, 5), &mut r, frame());
+    assert!(l.take_aimed().is_empty());
+    let said_by = |r: &Riders, id: u32| {
+        r.listing()
+            .into_iter()
+            .find(|x| x.id == id)
+            .unwrap()
+            .reaction
+    };
+    assert_eq!(said_by(&r, 5), Some("Wave"));
+    assert_eq!(said_by(&r, 6), Some("Thumbs up"));
+    // Aimed at you (slot 0): shown and one toast, once.
+    l.apply(said(5, 3, 0), &mut r, frame());
+    assert_eq!(said_by(&r, 5), Some("Thanks for the pull"));
+    assert_eq!(l.take_aimed(), vec![("Sam".to_string(), 3)]);
+    assert!(l.take_aimed().is_empty());
+}
+
+#[test]
+fn reactions_this_version_cannot_read_or_from_strangers_do_nothing() {
+    let (mut l, mut r) = with_riders_5_and_6();
+    for kind in [0u8, 9, 63, 255] {
+        l.apply(said(5, kind, 0), &mut r, frame());
+    }
+    // Nobody with that slot is on the road.
+    l.apply(said(40, 1, 0), &mut r, frame());
+    // And you never hear yourself.
+    l.apply(said(0, 1, 0), &mut r, frame());
+    assert!(l.take_aimed().is_empty());
+    assert!(r.listing().iter().all(|x| x.reaction.is_none()));
+}
+
+#[test]
+fn a_hidden_rider_or_reactions_off_mean_no_toast_either() {
+    let (mut l, mut r) = with_riders_5_and_6();
+    r.hide(5);
+    l.apply(said(5, 3, 0), &mut r, frame());
+    assert!(l.take_aimed().is_empty());
+    r.show(5);
+    r.set_reactions_shown(false);
+    l.apply(said(6, 3, 0), &mut r, frame());
+    assert!(l.take_aimed().is_empty());
+    r.set_reactions_shown(true);
+    l.apply(said(6, 3, 0), &mut r, frame());
+    assert_eq!(l.take_aimed(), vec![("Kim".to_string(), 3)]);
+}
+
+#[test]
+fn reactions_need_a_connection_and_a_server_that_carries_them() {
+    let l = Link::default();
+    assert!(l.can_react().is_err());
+    let (mut l, mut r) = linked();
+    // A handle with no Joined yet is not a room.
+    assert_eq!(l.can_react(), Err("Ride with others to send reactions"));
+    // Alone in the room: nobody to hear, whatever the server carries.
+    l.apply(joined(1, vec![]), &mut r, frame());
+    assert_eq!(l.can_react(), Err("Ride with others to send reactions"));
+    l.apply(joined(2, vec![]), &mut r, frame());
+    assert_eq!(l.can_react(), Err("This server doesn't carry reactions"));
+    l.apply(
+        Event::Welcome {
+            operator: "x".into(),
+            features: relay_wire::feature::V0_1_0,
+        },
+        &mut r,
+        frame(),
+    );
+    assert!(l.can_react().is_err(), "0.1.0 has no reactions");
+    l.apply(
+        Event::Welcome {
+            operator: "x".into(),
+            features: relay_wire::feature::V0_2_0,
+        },
+        &mut r,
+        frame(),
+    );
+    assert_eq!(l.can_react(), Ok(()));
+    // The other rider leaves: alone again.
+    l.apply(
+        Event::RiderLeft {
+            slot: 5,
+            reason: relay_wire::leave::LEFT,
+        },
+        &mut r,
+        frame(),
+    );
+    assert_eq!(l.can_react(), Err("Ride with others to send reactions"));
+}
+
+#[test]
+fn every_fresh_join_is_counted_so_what_is_remembered_by_slot_can_be_forgotten() {
+    let (mut l, mut r) = linked();
+    let before = l.joins();
+    l.apply(joined(2, vec![]), &mut r, frame());
+    assert_ne!(l.joins(), before);
+    let once = l.joins();
+    l.apply(joined(3, vec![]), &mut r, frame());
+    assert_ne!(l.joins(), once);
+}
+
+#[test]
+fn a_reaction_goes_through_a_relay_to_the_riders_near_and_not_back() {
+    let relay = start_relay();
+    let server = format!("ws://{}/v1", relay.addr);
+    let mut a = App::new("Alex", 1000.0);
+    let mut b = App::new("Blake", 1030.0);
+    let mut c = App::new("Casey", 1050.0);
+    assert!(run_until(&mut [&mut a, &mut b, &mut c], &server, 15, |x| {
+        x[0].names().len() == 2 && x[1].names().len() == 2 && x[2].names().len() == 2
+    }));
+    assert_eq!(a.link.can_react(), Ok(()));
+    let b_slot = b.link.my_slot.unwrap();
+    // Alex thanks Blake: Blake gets a toast, Casey sees it but gets none,
+    // Alex hears nothing.
+    a.link.react(3, b_slot);
+    let (mut b_aimed, mut c_aimed, mut a_aimed) = (Vec::new(), Vec::new(), Vec::new());
+    let said = |a: &App| a.riders.listing().iter().any(|l| l.reaction.is_some());
+    let end = Instant::now() + Duration::from_secs(10);
+    let mut got = false;
+    while Instant::now() < end && !got {
+        for app in [&mut a, &mut b, &mut c] {
+            app.frame(&server);
+        }
+        b_aimed.extend(b.link.take_aimed());
+        c_aimed.extend(c.link.take_aimed());
+        a_aimed.extend(a.link.take_aimed());
+        got = said(&b) && said(&c);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(got, "the reaction never arrived");
+    assert_eq!(b_aimed, vec![("Alex".to_string(), 3)]);
+    assert!(c_aimed.is_empty() && a_aimed.is_empty());
+    assert!(a.riders.listing().iter().all(|l| l.reaction.is_none()));
 }

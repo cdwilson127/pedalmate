@@ -85,6 +85,8 @@ struct Row {
     gap: Option<f64>,
     power: Option<f32>,
     colour: Color32,
+    /// What they just said (their reaction's label), for a few seconds.
+    reaction: Option<&'static str>,
 }
 
 impl Row {
@@ -115,6 +117,7 @@ fn rows_of(me: f64, back: bool, you: Row, others: Vec<Listed>) -> Vec<Row> {
                     oncoming: o.back != back,
                     gap: Some(way * (o.d - me)),
                     power: Some(o.power),
+                    reaction: o.reaction,
                 },
             )
         })
@@ -243,6 +246,7 @@ impl App {
             gap: None,
             power: self.metrics.power3s(),
             colour: Color32::from_rgb(r, g, b),
+            reaction: None,
         };
         rows_of(self.ride.route_pos(), self.ride.going_back, you, others)
     }
@@ -501,6 +505,7 @@ impl App {
         }
         self.hud_map(painter, plan.map);
         self.hud_profile(painter, plan.profile);
+        self.paint_react_sent(painter, plan.profile);
         if let Some(b) = plan.banner {
             Self::paint_banner(painter, b, self.fork_banner_lines(extra.layout));
         }
@@ -1126,7 +1131,17 @@ impl App {
             ),
         };
         let mut right = gap.left() - 8.0;
-        if let Some(p) = row.power {
+        if let Some(said) = row.reaction.filter(|_| !row.you()) {
+            // What they said stands in for their power for a few seconds.
+            let w = painter.text(
+                Pos2::new(right, cy),
+                Align2::RIGHT_CENTER,
+                said,
+                theme::semibold(scale::LABEL),
+                dim(theme::YOU),
+            );
+            right = w.left() - 8.0;
+        } else if let Some(p) = row.power {
             let w = painter.text(
                 Pos2::new(right, cy),
                 Align2::RIGHT_CENTER,
@@ -1197,6 +1212,7 @@ mod tests {
             hidden: false,
             virt: false,
             back: false,
+            reaction: None,
         }
     }
 
@@ -1210,6 +1226,7 @@ mod tests {
             gap: None,
             power: Some(180.0),
             colour: theme::YOU,
+            reaction: None,
         }
     }
 

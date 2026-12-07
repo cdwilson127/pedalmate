@@ -189,6 +189,8 @@ impl App {
                 "end": self.ride_active() && self.ride.at_road_end(&self.routes[self.route_idx]),
                 "back": self.ride.going_back,
             },
+            // The Reactions buttons: on, or off with the reason.
+            "reactions": self.react_phone_state(),
             // The phone has room for the teeth; the gear number and any
             // note go in the caption above.
             "gear": self.gear_status().map(|_| crate::gears::teeth(s.gear)),

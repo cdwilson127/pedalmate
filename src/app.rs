@@ -36,6 +36,7 @@ mod home_screen;
 mod hud;
 mod postcard;
 mod progress_screen;
+mod reactions_ui;
 mod recording;
 mod ride_screen;
 mod segments;
@@ -274,6 +275,8 @@ pub struct App {
     /// The other riders hidden from the 3D world (the phone remote's
     /// Show/Hide riders button): for this run only, never saved.
     riders_hidden: bool,
+    /// Reactions: the bar, the send limit, who was ahead, your last send.
+    react: reactions_ui::ReactState,
     /// How far the camera has turned round you since a U-turn (radians,
     /// see `Camera::rig`), and where it is heading: it swings smoothly.
     cam_swing: f64,
@@ -471,6 +474,7 @@ impl App {
             bots_arg: false,
             bots_declined: false,
             riders_hidden: false,
+            react: Default::default(),
             cam_swing: 0.0,
             cam_goal: 0.0,
             group: Default::default(),
@@ -899,6 +903,7 @@ impl App {
             },
             Action::Riders => self.riders_hidden = !self.riders_hidden,
             Action::UTurn => self.uturn(),
+            Action::React(kind) => self.send_reaction(kind),
             Action::Skip => {
                 if self.ride.mode == Mode::Workout
                     && self.ride_active()
@@ -1136,6 +1141,7 @@ impl App {
         self.pump_lobby();
         self.pump_friend();
         self.step_crowd(dt);
+        self.react_tick();
         let s = &self.store.settings;
         let live = Live {
             power: fresh(&self.metrics.power).unwrap_or(0.0),
@@ -1394,6 +1400,9 @@ impl App {
                 Err(_) => self.import_file(&path, None),
             }
         }
+
+        // Reactions: keys 1 to 8 while riding.
+        self.react_keys(&ctx);
 
         // Keyboard shortcuts while riding.
         if self.tab == Tab::Ride && !ctx.egui_wants_keyboard_input() {
