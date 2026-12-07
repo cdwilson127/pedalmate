@@ -12,6 +12,7 @@ pub(super) enum Icon {
     Play,
     Pause,
     Check,
+    UTurn,
 }
 
 pub(super) fn paint_icon(painter: &egui::Painter, r: Rect, icon: Icon, c: Color32) {
@@ -59,6 +60,23 @@ pub(super) fn paint_icon(painter: &egui::Painter, r: Rect, icon: Icon, c: Color3
                 Pos2::new(x1 - 1.0, y0 + 2.0),
             ];
             painter.add(egui::Shape::line(pts, Stroke::new(w, c)));
+        }
+        Icon::UTurn => {
+            // Up the left side, over the top and down the right, with an
+            // arrowhead pointing down.
+            let pts = vec![
+                Pos2::new(x0 + 3.0, y1 - 1.0),
+                Pos2::new(x0 + 3.0, y0 + 5.0),
+                Pos2::new(cx, y0 + 1.5),
+                Pos2::new(x1 - 3.0, y0 + 5.0),
+                Pos2::new(x1 - 3.0, cy + 1.0),
+            ];
+            painter.add(egui::Shape::line(pts, Stroke::new(w, c)));
+            painter.add(tri(vec![
+                Pos2::new(x1 - 6.5, cy),
+                Pos2::new(x1 + 0.5, cy),
+                Pos2::new(x1 - 3.0, y1),
+            ]));
         }
     }
 }

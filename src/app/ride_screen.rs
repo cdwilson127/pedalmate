@@ -354,11 +354,18 @@ impl App {
         {
             let rule = self.uturn_rule();
             let end = self.ride_active() && self.ride.at_road_end(&self.routes[self.route_idx]);
-            let mut button = egui::Button::new(if end { "Turn round" } else { "U-turn" });
-            if end {
-                button = button.fill(theme::ACCENT);
-            }
-            let resp = ui.add_enabled(rule.is_ok(), button);
+            // An icon alone keeps the toolbar on one line; at the end of the
+            // road it spells itself out.
+            let resp = ui
+                .add_enabled_ui(rule.is_ok(), |ui| {
+                    icon_button(
+                        ui,
+                        Icon::UTurn,
+                        if end { "Turn round" } else { "" },
+                        end.then_some(theme::ACCENT),
+                    )
+                })
+                .inner;
             let resp = match rule {
                 Ok(()) if end => resp.on_hover_text("End of the road: turn round here (U)"),
                 Ok(()) => resp.on_hover_text("Turn round and ride the road the other way (U)"),
@@ -511,8 +518,8 @@ impl App {
                     .show(ui, |ui| {
                         ui.set_max_width(max_w - 24.0);
                         ui.horizontal_wrapped(|ui| {
-                            ui.spacing_mut().item_spacing.x = 5.0;
-                            ui.spacing_mut().slider_width = 50.0;
+                            ui.spacing_mut().item_spacing.x = 4.0;
+                            ui.spacing_mut().slider_width = 44.0;
                             self.ride_controls(ui);
                         });
                     });
