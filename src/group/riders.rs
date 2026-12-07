@@ -95,7 +95,6 @@ impl Riders {
         self.lap = lap;
     }
 
-    #[allow(dead_code)] // for the network
     pub fn set_round_trip(&mut self, ms: f32) {
         self.half_rtt = ms as f64 / 2000.0;
     }
@@ -109,6 +108,23 @@ impl Riders {
         if let Some(r) = self.riders.get_mut(&id).filter(|r| r.name != name) {
             r.name = name.to_string();
         }
+    }
+
+    /// A rider who has left: gone from the road at once.
+    pub fn remove(&mut self, id: u32) {
+        self.riders.remove(&id);
+    }
+
+    /// Change how a rider looks (their kit changed on the way).
+    pub fn set_dress(&mut self, id: u32, dress: Dress) {
+        if let Some(r) = self.riders.get_mut(&id) {
+            r.dress = dress;
+        }
+    }
+
+    /// Everyone gone: the connection was lost, or a new one starts.
+    pub fn clear(&mut self) {
+        self.riders.clear();
     }
 
     /// Who is around, for the riders list: where each is along the road

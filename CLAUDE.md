@@ -60,6 +60,8 @@ For crowds, with `--demo` or `--bench`: `--riders N` (simulated riders, no
 network), `--layout bunch|spread`, `--kit same|mixed`, `--cap N` (most
 riders drawn, you included; the quality's own if left out: Low 6, Medium
 and High 20) and `--quality low|medium|high` (this run only, not saved).
+`--relay ws://127.0.0.1:9100/v1` rides with that relay for this run
+(not saved; the benchmark then reports the network thread's CPU).
 `--bench 60 --repeat 3` makes three runs in one go and ends with the mean
 of their averages and 99th percentiles and the worst frame of all.
 `PEDALMATE_DATA=<dir>` points the app at another data folder (a
@@ -168,11 +170,18 @@ the Release workflow run and look again a few minutes later.
   own, under a studio light (`GpuWorld::draw_preview`)
 - `src/brand.rs`: the app's name, ids, data-folder variable and update
   addresses; `src/migrate.rs`: the first-start offer to copy VeloForge's data
-- `src/group/`: riders around you, no network and no GL: `riders.rs` (the
+- `src/group/`: riders around you and the relay connection, no GL: `riders.rs` (the
   store: updates in, a smooth position per rider out) and `sim.rs`
   (simulated riders for `--riders`)
   and `me.rs` (who I am for riding with others: install id kept in the data
-  folder, name and kit from settings)
+  folder, name and kit from settings); `net.rs` is the network thread
+  (blocking tungstenite on its own thread, rustls with ring, backoff, dead
+  socket and sleep detection) and `mod.rs` has `Link`, which the app drives
+  once a frame: it starts the thread only when group riding is on and a
+  server is set (`Settings::group_enabled`, `group_server`; no default
+  server), maps relay messages into the store, and says `Status`
+  ("Connecting…", "Riding with N", "Reconnecting…"). Settings are in
+  `src/app/group_settings.rs`
 - `src/gfx/tiers.rs`: which riders are drawn in full, with the coarse body
   (no shadow of their own, one more `body::build` at 3 cm) or not at all
 - `relay-wire/`: protocol v1 (messages, name checks, private codes), no

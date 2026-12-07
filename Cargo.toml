@@ -29,6 +29,13 @@ epaint_default_fonts = "0.37"
 rfd = "0.18"
 # The protocol riders' apps speak (also used by the relay server).
 relay-wire = { path = "relay-wire" }
+# Riding together: a blocking WebSocket on its own thread, over TLS from
+# rustls with the ring provider (never aws-lc-rs: the Windows release is a
+# mingw cross-build) and the web's root certificates bundled. (tungstenite's
+# own `rustls-tls-webpki-roots` would bring a second copy of the roots.)
+tungstenite = { version = "0.30", default-features = false, features = ["handshake", "__rustls-tls"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+webpki-roots = "1"
 
 # Keeping the screen awake while riding, over the session bus (already
 # built for Bluetooth: btleplug uses it).
@@ -36,10 +43,14 @@ relay-wire = { path = "relay-wire" }
 dbus = "0.9"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Media_Audio", "Win32_System_Power", "Win32_UI_Shell"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Media_Audio", "Win32_System_Power", "Win32_System_Threading", "Win32_UI_Shell"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 trash = "5"
+
+# The relay, run in-process by the group tests.
+[dev-dependencies]
+relay = { package = "pedalmate-relay", path = "relay" }
 
 [profile.release]
 opt-level = 3

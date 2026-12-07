@@ -25,6 +25,7 @@ pub(super) enum Connection {
     Remote,
     Icu,
     Strava,
+    Group,
 }
 
 impl SettingsPage {
@@ -54,7 +55,7 @@ impl SettingsPage {
 const LABEL_WIDTH: f32 = 220.0;
 
 /// A titled group of settings.
-fn card<R>(ui: &mut egui::Ui, title: &str, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+pub(super) fn card<R>(ui: &mut egui::Ui, title: &str, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
     card_tip(ui, title, "", add)
 }
 
@@ -115,7 +116,12 @@ pub(super) fn weight_value(
 
 /// One setting: its name on the left (with a "?" to hover for `tip`, if
 /// any), the control on the right.
-fn row<R>(ui: &mut egui::Ui, label: &str, tip: &str, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+pub(super) fn row<R>(
+    ui: &mut egui::Ui,
+    label: &str,
+    tip: &str,
+    add: impl FnOnce(&mut egui::Ui) -> R,
+) -> R {
     ui.horizontal_top(|ui| {
         ui.allocate_ui_with_layout(
             Vec2::new(LABEL_WIDTH, 0.0),
@@ -147,8 +153,8 @@ fn zone_list(ui: &mut egui::Ui, rows: impl Iterator<Item = (Color32, String)>) {
 }
 
 impl App {
-    /// The Connections page: the phone remote, intervals.icu and Strava, one
-    /// at a time.
+    /// The Connections page: the phone remote, intervals.icu, Strava and
+    /// group riding, one at a time.
     fn settings_connections(&mut self, ui: &mut egui::Ui) {
         let mut which = self.connection;
         if segmented(
@@ -166,6 +172,11 @@ impl App {
                     "Plans from intervals.icu, and rides to it",
                 ),
                 (Connection::Strava, "Strava", "Rides to Strava"),
+                (
+                    Connection::Group,
+                    "Group riding",
+                    "Ride with others on the same road",
+                ),
             ],
         ) {
             self.connection = which;
@@ -175,6 +186,7 @@ impl App {
             Connection::Remote => self.settings_remote(ui),
             Connection::Icu => self.settings_icu(ui),
             Connection::Strava => self.settings_strava(ui),
+            Connection::Group => self.settings_group(ui),
         }
     }
 

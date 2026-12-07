@@ -97,6 +97,12 @@ pub struct Settings {
     pub gear: usize,
     /// The name other riders see when riding with others (empty: "Rider N").
     pub rider_name: String,
+    /// Ride with others on the same road. Off until turned on: while it is
+    /// off the app makes no connection to any relay.
+    pub group_enabled: bool,
+    /// The relay to ride with (`wss://host` or `host`). Empty: none, and
+    /// nothing connects. No relay is built in.
+    pub group_server: String,
 }
 
 /// What heart rate zones are worked out from.
@@ -172,6 +178,8 @@ impl Default for Settings {
             virtual_shifting: false,
             gear: crate::gears::START_GEAR,
             rider_name: String::new(),
+            group_enabled: false,
+            group_server: String::new(),
         }
     }
 }

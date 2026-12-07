@@ -28,6 +28,7 @@ mod bench;
 mod calendar_screen;
 mod devices_screen;
 mod fork_hud;
+mod group_settings;
 mod history_screen;
 mod home_screen;
 mod hud;
@@ -261,6 +262,13 @@ pub struct App {
     /// `--riders`: simulated riders, and the store they ride through.
     crowd: Option<crate::group::sim::Crowd>,
     others: crate::group::riders::Riders,
+    /// Riding with others over a relay (off until turned on in Settings).
+    group: crate::group::Link,
+    group_status: crate::group::Status,
+    group_edit: group_settings::Edit,
+    /// `--relay ws://host:port/v1`: ride with this server for this run, not
+    /// saved.
+    relay_arg: Option<String>,
     /// The ride finishing by itself (its workout done, or a point-to-point
     /// finish reached): since when, and why.
     auto_finish: Option<(Instant, &'static str)>,
@@ -434,6 +442,10 @@ impl App {
             cap_arg: None,
             crowd: None,
             others: Default::default(),
+            group: Default::default(),
+            group_status: crate::group::Status::Off,
+            group_edit: Default::default(),
+            relay_arg: None,
             auto_finish: None,
             picking: None,
             keep_riding: false,
@@ -1025,6 +1037,7 @@ impl App {
         // integrate in small steps so physics and timing stay accurate.
         let mut dt = self.last_frame.elapsed().as_secs_f64().min(5.0);
         self.last_frame = Instant::now();
+        self.pump_group();
         self.step_crowd(dt);
         let s = &self.store.settings;
         let live = Live {
@@ -1263,6 +1276,8 @@ impl eframe::App for App {
         if self.dirty {
             let _ = self.store.save(&self.paths.state_file());
         }
+        // After the ride is saved: tell the relay, so the slot goes now.
+        self.group.close();
         self.awake.stop();
     }
 }

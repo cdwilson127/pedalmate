@@ -164,10 +164,12 @@ impl App {
         }
     }
 
-    /// Everyone around you, front first (empty when you ride alone).
+    /// Everyone around you, front first (empty when you ride alone and
+    /// group riding is off: with it on, the list stays, so the connection's
+    /// state has somewhere to be said).
     fn fork_rows(&self) -> Vec<Row> {
         let others = self.others.listing();
-        if others.is_empty() {
+        if others.is_empty() && self.group_status_text().is_none() {
             return Vec::new();
         }
         let [r, g, b] = self.store.settings.jersey;
@@ -850,9 +852,12 @@ impl App {
                 Color32::from_white_alpha(18),
             );
         }
-        let title = match layout {
-            Layout::Free => format!("RIDERS · {}", rows.len()),
-            Layout::Workout => format!("Group · {} riding", rows.len()),
+        // Group riding on: what the connection is doing, in words. A count
+        // of riders is only ever said by a live connection.
+        let title = match (self.group_status_text(), layout) {
+            (Some(status), _) => status,
+            (None, Layout::Free) => format!("RIDERS · {}", rows.len()),
+            (None, Layout::Workout) => format!("Group · {} riding", rows.len()),
         };
         painter.text(
             Pos2::new(x0, mid),
