@@ -49,7 +49,8 @@ impl App {
         // A private ride is joined as soon as it is asked for (so the code
         // can be read out), but nothing about the rider is sent until the
         // ride has started.
-        let private = self.friend.ask.is_some() && self.ride.mode == Mode::Route;
+        let private =
+            (self.friend.ask.is_some() || self.near_finding()) && self.ride.mode == Mode::Route;
         let target = group::target(
             self.join_group || private,
             &s.group_server,

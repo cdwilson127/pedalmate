@@ -313,6 +313,12 @@ impl App {
         }
         self.choose_route(id);
         self.home.picked = false;
+        let print = self.routes[self.route_idx].fingerprint();
+        self.friend.near_riders = self
+            .lobby
+            .counts()
+            .and_then(|c| c.iter().find(|r| r.fingerprint == print))
+            .map_or(0, |r| r.riders);
         self.load_ride(None, None);
         self.join_group = true;
         self.go_ride();

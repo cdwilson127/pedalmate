@@ -15,6 +15,18 @@ use std::time::Duration;
 /// How long to wait for the server's answer to a code.
 const ANSWER_WITHIN: Duration = Duration::from_secs(8);
 
+/// How long "Start near the riders" waits for the first positions.
+const NEAR_BUFFER: Duration = Duration::from_secs(4);
+
+/// "Start near the riders" on an open road, while the ride is getting ready.
+#[derive(Debug, Clone, Copy, Default)]
+enum Near {
+    #[default]
+    Idle,
+    /// Connected at the rider's word, waiting for the first positions.
+    Finding { since: Instant },
+}
+
 /// Where a ride with a friend is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(super) enum Stage {
@@ -63,6 +75,12 @@ pub(super) struct Friend {
     copied: Option<Instant>,
     /// The rider to start beside, picked while the ride is getting ready.
     pub(super) beside: Option<join::Beside>,
+    near: Near,
+    /// Riders Home counted on the open road when it was joined: whether
+    /// "Start near the riders" is offered.
+    pub(super) near_riders: u16,
+    /// Where the bunch is, once found: the start takes it.
+    near_spot: Option<f64>,
 }
 
 /// What a refused lookup or join says.
@@ -83,6 +101,15 @@ impl App {
         self.friend.ask = None;
         self.friend.stage = Stage::Off;
         self.friend.beside = None;
+        self.friend.near = Near::Idle;
+        self.friend.near_spot = None;
+    }
+
+    /// Whether the open road is being asked for riders' positions before the
+    /// ride starts (the one time the app connects while Ready on an open
+    /// road).
+    pub(super) fn near_finding(&self) -> bool {
+        matches!(self.friend.near, Near::Finding { .. })
     }
 
     /// The code screen is up (in place of Home's cards).
@@ -170,6 +197,7 @@ impl App {
     /// Once a frame: take in the server's answer to a code.
     pub(super) fn pump_friend(&mut self) {
         self.pump_beside();
+        self.pump_near();
         let reply = self.lobby.take_reply();
         let Look::Looking { code, since } = self.friend.look.clone() else {
             return;
@@ -222,6 +250,32 @@ impl App {
         }
     }
 
+    /// While "Start near the riders" waits: start at the bunch once positions
+    /// arrive, or at the usual place when none do in time.
+    fn pump_near(&mut self) {
+        let Near::Finding { since } = self.friend.near else {
+            return;
+        };
+        if self.ride.state != ride::State::Ready || !self.can_start() {
+            self.friend.near = Near::Idle;
+            return;
+        }
+        let route = &self.routes[self.route_idx];
+        let spots: Vec<f64> = self.others.listing().iter().map(|l| l.d).collect();
+        let spot = join::bunch_spot(&spots, route.length, route.is_loop());
+        if spot.is_none() && since.elapsed() < NEAR_BUFFER {
+            self.egui_ctx
+                .request_repaint_after(Duration::from_millis(200));
+            return;
+        }
+        self.friend.near = Near::Idle;
+        match spot {
+            Some(s) => self.friend.near_spot = Some(s),
+            None => self.notify("No riders found nearby: starting at the usual place"),
+        }
+        self.start_ride();
+    }
+
     /// Where the ride will begin if started now: the picked rider's spot on
     /// this road.
     pub(super) fn beside_spot(&self) -> Option<f64> {
@@ -234,8 +288,12 @@ impl App {
     /// Start a ready ride: beside the rider picked, if there is one, else at
     /// the normal place.
     pub(super) fn start_ride(&mut self) {
+        if self.near_finding() {
+            // The buffer starts the ride itself: no double start.
+            return;
+        }
         if self.ride.state == ride::State::Ready {
-            if let Some(spot) = self.beside_spot() {
+            if let Some(spot) = self.beside_spot().or(self.friend.near_spot.take()) {
                 let route = &self.routes[self.route_idx];
                 let ghost = join::begin_beside(&mut self.ride, spot, route.length, route.is_loop());
                 if ghost {
@@ -256,9 +314,17 @@ impl App {
             return;
         }
         let mut others = self.others.listing();
-        if others.is_empty() {
+        let finding = self.near_finding();
+        let offer = !finding
+            && others.is_empty()
+            && self.join_group
+            && self.friend.ask.is_none()
+            && self.friend.near_riders > 0;
+        if !finding && !offer && others.is_empty() {
             return;
         }
+        let mut near = false;
+        let mut stop_near = false;
         others.sort_by(|a, b| a.name.cmp(&b.name).then(a.id.cmp(&b.id)));
         let picked = self.friend.beside.as_ref().map(|b| b.id);
         let mut choose = None;
@@ -274,6 +340,23 @@ impl App {
                         .font(theme::semibold(12.0))
                         .color(theme::TEXT_DIM),
                 );
+                if finding {
+                    ui.label(RichText::new("Finding riders…").color(theme::TEXT_DIM));
+                    if ui.small_button("Cancel").clicked() {
+                        stop_near = true;
+                    }
+                    return;
+                }
+                if others.is_empty() {
+                    if ui
+                        .add(egui::Button::new("Start near the riders").fill(ACCENT))
+                        .on_hover_text("Join the road now and start where the riders are")
+                        .clicked()
+                    {
+                        near = true;
+                    }
+                    return;
+                }
                 for l in others.iter().take(6) {
                     let on = picked == Some(l.id);
                     let label = format!("Start beside {}", l.name);
@@ -309,6 +392,14 @@ impl App {
                     }
                 }
             });
+        if near {
+            self.friend.near = Near::Finding {
+                since: Instant::now(),
+            };
+        }
+        if stop_near {
+            self.friend.near = Near::Idle;
+        }
         if clear {
             self.friend.beside = None;
         } else if choose.is_some() {

@@ -174,6 +174,13 @@ pub fn plan(info: &RoomInfo, have: &[HaveRoute]) -> Plan {
 /// so the ride is not over before it begins.
 const FINISH_MARGIN: f64 = 5.0;
 
+/// Starting beside a rider puts you this far (metres) behind them, on their
+/// wheel, so you do not appear inside them.
+const GAP_BEHIND: f64 = 4.0;
+
+/// Riders this close (metres, ahead or behind) to a spot are its bunch.
+const BUNCH_RADIUS: f64 = 200.0;
+
 /// The rider picked to start beside (named, so a note can say who left).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Beside {
@@ -181,15 +188,48 @@ pub struct Beside {
     pub name: String,
 }
 
-/// Where on the road to start to be where a rider is: wrapped into the lap
-/// on a loop, kept on the road (and short of the finish line) on a
-/// point-to-point route.
+/// Where on the road to start to be just behind a rider (`GAP_BEHIND`):
+/// wrapped into the lap on a loop, kept on the road (and short of the finish
+/// line) on a point-to-point route.
 pub fn start_beside(rider_d: f64, length: f64, is_loop: bool) -> f64 {
+    let d = rider_d - GAP_BEHIND;
     if is_loop {
-        rider_d.rem_euclid(length)
+        d.rem_euclid(length)
     } else {
-        rider_d.clamp(0.0, (length - FINISH_MARGIN).max(0.0))
+        d.clamp(0.0, (length - FINISH_MARGIN).max(0.0))
     }
+}
+
+/// How far apart two spots on the road are (the short way round a loop).
+fn apart(a: f64, b: f64, length: f64, is_loop: bool) -> f64 {
+    let d = (a - b).abs();
+    if is_loop {
+        let d = d.rem_euclid(length);
+        d.min(length - d)
+    } else {
+        d
+    }
+}
+
+/// The spot of the bunch: the rider's spot with the most riders within
+/// `BUNCH_RADIUS` of it, Ties go to the
+/// one furthest along. `None` when nobody is there.
+pub fn bunch_spot(positions: &[f64], length: f64, is_loop: bool) -> Option<f64> {
+    let spots: Vec<f64> = positions
+        .iter()
+        .map(|&d| if is_loop { d.rem_euclid(length) } else { d })
+        .collect();
+    spots
+        .iter()
+        .map(|&p| {
+            let n = spots
+                .iter()
+                .filter(|&&q| apart(p, q, length, is_loop) <= BUNCH_RADIUS)
+                .count();
+            (n, p)
+        })
+        .max_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)))
+        .map(|(_, p)| p)
 }
 
 /// Whether the rider picked is gone from the room.
@@ -412,18 +452,57 @@ mod tests {
 
     #[test]
     fn start_beside_wraps_on_a_loop() {
-        assert_eq!(start_beside(1234.5, 5000.0, true), 1234.5);
-        assert!((start_beside(5003.0, 5000.0, true) - 3.0).abs() < 1e-9);
-        assert!((start_beside(-4.0, 5000.0, true) - 4996.0).abs() < 1e-9);
-        assert!((start_beside(12_345.0, 5000.0, true) - 2345.0).abs() < 1e-9);
+        assert_eq!(start_beside(1234.5, 5000.0, true), 1230.5);
+        assert!((start_beside(5007.0, 5000.0, true) - 3.0).abs() < 1e-9);
+        assert!((start_beside(2.0, 5000.0, true) - 4998.0).abs() < 1e-9);
+        assert!((start_beside(12_349.0, 5000.0, true) - 2345.0).abs() < 1e-9);
     }
 
     #[test]
     fn start_beside_clamps_on_point_to_point() {
-        assert_eq!(start_beside(2500.0, 8000.0, false), 2500.0);
+        assert_eq!(start_beside(2500.0, 8000.0, false), 2496.0);
         assert_eq!(start_beside(9000.0, 8000.0, false), 8000.0 - FINISH_MARGIN);
         assert_eq!(start_beside(8000.0, 8000.0, false), 8000.0 - FINISH_MARGIN);
         assert_eq!(start_beside(-30.0, 8000.0, false), 0.0);
+        assert_eq!(start_beside(2.0, 8000.0, false), 0.0);
+    }
+
+    #[test]
+    fn a_lone_rider_is_the_bunch() {
+        assert_eq!(bunch_spot(&[], 5000.0, true), None);
+        assert_eq!(bunch_spot(&[1234.0], 5000.0, true), Some(1234.0));
+        assert_eq!(bunch_spot(&[1234.0], 5000.0, false), Some(1234.0));
+    }
+
+    #[test]
+    fn the_bunch_beats_a_straggler() {
+        // Three together near 3000 m, one far ahead, one far behind.
+        let p = [3050.0, 3000.0, 3120.0, 4500.0, 200.0];
+        let spot = bunch_spot(&p, 8000.0, false).unwrap();
+        assert!((3000.0..=3120.0).contains(&spot));
+        // Ties (two and two) go to the one furthest along.
+        assert_eq!(
+            bunch_spot(&[100.0, 120.0, 900.0, 950.0], 8000.0, false),
+            Some(950.0)
+        );
+    }
+
+    #[test]
+    fn a_bunch_across_the_line_on_a_loop_counts_as_one() {
+        // 4990, 4 m and 40 m are all within 200 m round a 5000 m lap.
+        let p = [4990.0, 4.0, 40.0, 2500.0];
+        let spot = bunch_spot(&p, 5000.0, true).unwrap();
+        assert!([4990.0, 4.0, 40.0].contains(&spot));
+        // The same riders on a point-to-point road are two groups.
+        assert_eq!(bunch_spot(&[4990.0, 4.0, 40.0], 8000.0, false), Some(40.0));
+    }
+
+    #[test]
+    fn the_start_behind_the_bunch_is_clamped_on_point_to_point() {
+        let spot = bunch_spot(&[1.0, 2.0], 8000.0, false).unwrap();
+        assert_eq!(start_beside(spot, 8000.0, false), 0.0);
+        let spot = bunch_spot(&[7999.0], 8000.0, false).unwrap();
+        assert_eq!(start_beside(spot, 8000.0, false), 8000.0 - FINISH_MARGIN);
     }
 
     #[test]
@@ -432,9 +511,9 @@ mod tests {
         let mut ride = Ride::new(Mode::Route, None, None);
         assert!(!begin_beside(&mut ride, 3210.0, 5000.0, true));
         ride.start();
-        assert_eq!(ride.start_pos, 3210.0);
+        assert_eq!(ride.start_pos, 3206.0);
         assert_eq!(ride.distance, 0.0);
-        assert_eq!(ride.route_pos(), 3210.0);
+        assert_eq!(ride.route_pos(), 3206.0);
     }
 
     #[test]
