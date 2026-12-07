@@ -109,6 +109,23 @@ pub struct Route {
     open: bool,
 }
 
+/// What a route fingerprint starts with: change it only with the layout.
+#[allow(dead_code)] // for the network
+const FINGERPRINT_TAG: &[u8] = b"pedalmate-route-1";
+
+/// FNV-1a, 64 bits.
+#[allow(dead_code)] // for the network
+struct Fnv(u64);
+
+impl Fnv {
+    fn bytes(&mut self, bytes: &[u8]) {
+        for b in bytes {
+            self.0 ^= *b as u64;
+            self.0 = self.0.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    }
+}
+
 /// After a route's id: the route ridden the other way.
 pub const REVERSED: &str = "~reversed";
 
@@ -304,6 +321,29 @@ impl Route {
     /// Centreline points, one every `STEP` metres.
     pub fn points(&self) -> &[RoutePt] {
         &self.pts
+    }
+
+    /// A number that names this road, the same on every computer: riders
+    /// whose routes have the same fingerprint are on the same road. FNV-1a
+    /// 64 over a version tag, the shape, the loop flag, the span in metres,
+    /// the number of course points, and every tenth course point (every
+    /// 50 m) as x, z and elevation in decimetres. (Headings are left out:
+    /// they come from trigonometry that can differ in the last digit.)
+    #[allow(dead_code)] // for the network
+    pub fn fingerprint(&self) -> u64 {
+        let mut h = Fnv(0xcbf2_9ce4_8422_2325);
+        h.bytes(FINGERPRINT_TAG);
+        h.bytes(&[matches!(self.shape(), Shape::PointToPoint) as u8]);
+        h.bytes(&[self.is_loop() as u8]);
+        h.bytes(&(self.span().round() as u32).to_le_bytes());
+        let course = self.course_points();
+        h.bytes(&(course.len() as u32).to_le_bytes());
+        for p in course.iter().step_by(10) {
+            for v in [p.x, p.z, p.ele] {
+                h.bytes(&((v * 10.0).round() as i32).to_le_bytes());
+            }
+        }
+        h.0
     }
 
     /// Whether the route ends where it starts (a loop rather than point to point).
@@ -1014,6 +1054,96 @@ pub fn parse_gpx(xml: &str, id: &str, name: &str) -> Result<GpxRoute> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// FNV-1a 64 itself, so the hash is the one the protocol names (test
+    /// vectors from the FNV authors).
+    #[test]
+    fn fnv_1a_is_fnv_1a() {
+        let h = |s: &str| {
+            let mut f = Fnv(0xcbf2_9ce4_8422_2325);
+            f.bytes(s.as_bytes());
+            f.0
+        };
+        assert_eq!(h(""), 0xcbf2_9ce4_8422_2325);
+        assert_eq!(h("a"), 0xaf63_dc4c_8601_ec8c);
+        assert_eq!(h("foobar"), 0x8594_4171_f739_67e8);
+    }
+
+    /// The three random recipes the fingerprint test pins.
+    fn pinned_recipes() -> [crate::routegen::RandomRoute; 3] {
+        use crate::routegen::{Hills, RandomRoute};
+        [
+            RandomRoute {
+                seed: 1,
+                scenery: Scenery::Hills,
+                km: 20,
+                hills: Hills::Rolling,
+                shape: Shape::Loop,
+            },
+            RandomRoute {
+                seed: 0xDEAD_BEEF_1234_5678,
+                scenery: Scenery::Alpine,
+                km: 35,
+                hills: Hills::Mountains,
+                shape: Shape::PointToPoint,
+            },
+            RandomRoute {
+                seed: 987_654_321,
+                scenery: Scenery::Coast,
+                km: 12,
+                hills: Hills::Flat,
+                shape: Shape::Loop,
+            },
+        ]
+    }
+
+    /// Every system must hash the same road the same way: these values are
+    /// the same on Linux, Windows and macOS (CI runs this test on all
+    /// three). If one changes, riders on different versions would stop
+    /// sharing rooms: change `FINGERPRINT_TAG` along with it.
+    #[test]
+    fn fingerprints_are_pinned() {
+        let got: Vec<(String, u64)> = builtin()
+            .iter()
+            .map(|r| (r.id.clone(), r.fingerprint()))
+            .chain(
+                pinned_recipes()
+                    .iter()
+                    .map(|r| (r.id(), r.route().fingerprint())),
+            )
+            .collect();
+        let want: [(&str, u64); 10] = [
+            ("valley-loop", 0x5802261edb5330f3),
+            ("lakeside", 0x33d2f7c3b2a9d8d2),
+            ("col-loop", 0x0df87f2d17278ec3),
+            ("island-coast", 0x82ddc170a147d018),
+            ("hairpin-pass", 0x9f47be989cfabdf0),
+            ("sakura-lake", 0x89ae4e155225ee7c),
+            ("criterium", 0x3c11582d50519c13),
+            // Random recipes: a rolling loop, an alpine point to point
+            // and a flat coastal loop.
+            ("random-0000000000000001", 0xda45e4e5e0b50f04),
+            ("random-deadbeef12345678", 0x6927e4bbf2509190),
+            ("random-000000003ade68b1", 0x7cc9bdf41e54ddff),
+        ];
+        assert_eq!(got.len(), want.len(), "routes added: pin them too");
+        for ((id, f), (wid, wf)) in got.iter().zip(want) {
+            assert_eq!(id, wid);
+            assert_eq!(*f, wf, "{id}: got {f:#018x}");
+        }
+    }
+
+    /// A road's fingerprint tells roads apart, and ridden the other way it
+    /// is another road.
+    #[test]
+    fn fingerprints_tell_roads_apart() {
+        let mut seen = std::collections::HashSet::new();
+        for r in builtin() {
+            assert!(seen.insert(r.fingerprint()), "{}", r.id);
+            assert_eq!(r.fingerprint(), r.fingerprint());
+            assert_ne!(r.fingerprint(), r.reversed().fingerprint(), "{}", r.id);
+        }
+    }
 
     /// `Scenery::ALL` lists every scenery, once each. The menus and the tests
     /// go through `ALL`, so a scenery left out of it would be missing from

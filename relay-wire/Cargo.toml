@@ -1,0 +1,12 @@
+[package]
+name = "relay-wire"
+version = "0.1.0"
+edition = "2021"
+description = "The language PedalMate apps and relays speak to ride together: messages, checks and codes. No dependencies."
+license = "MIT"
+repository = "https://github.com/cdwilson127/pedalmate"
+publish = false
+
+# No dependencies, on purpose: the app and the relay both build on this, and
+# anyone can read all of it.
+[dependencies]

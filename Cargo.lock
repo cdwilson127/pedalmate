@@ -2196,6 +2196,7 @@ dependencies = [
  "futures",
  "getrandom 0.3.4",
  "qrcode",
+ "relay-wire",
  "rfd",
  "roxmltree",
  "serde",
@@ -2477,6 +2478,10 @@ dependencies = [
  "libredox",
  "thiserror 2.0.21",
 ]
+
+[[package]]
+name = "relay-wire"
+version = "0.1.0"
 
 [[package]]
 name = "renderdoc-sys"

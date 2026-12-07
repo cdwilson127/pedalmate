@@ -6,6 +6,9 @@ description = "Indoor cycling with smart trainer control, workouts, plans and a 
 license = "MIT"
 repository = "https://github.com/cdwilson127/pedalmate"
 
+[workspace]
+members = ["relay-wire"]
+
 [dependencies]
 eframe = { version = "0.37", default-features = false, features = ["clipboard", "default_fonts", "glow", "links", "persistence", "system_fonts", "wayland", "x11"] }
 btleplug = "0.13"
@@ -24,6 +27,8 @@ getrandom = "0.3"
 epaint_default_fonts = "0.37"
 # The system's own file dialog (on Linux through the desktop portal).
 rfd = "0.18"
+# The protocol riders' apps speak (also used by the relay server).
+relay-wire = { path = "relay-wire" }
 
 # Keeping the screen awake while riding, over the session bus (already
 # built for Bluetooth: btleplug uses it).
