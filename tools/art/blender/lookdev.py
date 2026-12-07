@@ -217,14 +217,22 @@ def toon(nt, colour, bsdf):
     e[1].position, e[1].color = 0.12, (0.78, 0.76, 0.80, 1)
     e3 = e.new(0.45)
     e3.color = (1.05, 1.0, 0.92, 1)
-    nt.links.new(s2r.outputs['Color'], ramp.inputs['Fac'])
+    # the light reaching a surface runs to about 4 in full sun: scale it so
+    # the bands fall at shade, half light and full light
+    lum = n.new('ShaderNodeRGBToBW')
+    nt.links.new(s2r.outputs['Color'], lum.inputs['Color'])
+    scale = n.new('ShaderNodeMath')
+    scale.operation = 'MULTIPLY'
+    scale.inputs[1].default_value = 0.22 if TIME == 'day' else 0.32
+    nt.links.new(lum.outputs['Val'], scale.inputs[0])
+    nt.links.new(scale.outputs[0], ramp.inputs['Fac'])
     mul = n.new('ShaderNodeMix')
     mul.data_type = 'RGBA'
     mul.blend_type = 'MULTIPLY'
     mul.inputs['Factor'].default_value = 1.0
     if colour is not None:
         hsv = n.new('ShaderNodeHueSaturation')
-        hsv.inputs['Saturation'].default_value = 1.25
+        hsv.inputs['Saturation'].default_value = 1.1
         nt.links.new(colour, hsv.inputs['Color'])
         nt.links.new(hsv.outputs['Color'], mul.inputs['A'])
     else:
@@ -300,9 +308,9 @@ LEAF_PNG = None
 
 def leaf_material():
     p = tex_path('leaves', 'albedo')
-    if p and not REAL:
-        # stylised: the painted leaf clump laid over the leaf blobs
-        return material('leaves', None, rough=1, tile=1.6, bump=0)
+    if not REAL:
+        # stylised: flat green blobs; the toon light does the shaping
+        return flat('leaves-flat', (0.16, 0.42, 0.1))
     if p:
         return material('leaves', None, rough=0.7, alpha_tex=p, two_sided=True, bump=0)
     return flat('leaves-flat', (0.12, 0.3, 0.07))
@@ -338,7 +346,7 @@ def tree(seed, lod, bark, leaves):
             grow(base, nd.normalized(), length * rnd.uniform(0.55, 0.7), r * 0.55, level + 1)
 
     grow(Vector((0, 0, -0.3)), Vector((0, 0, 1)), rnd.uniform(5.5, 7.5), 0.32, 0)
-    keep = tips if lod == 0 else tips[::2]
+    keep = (tips if lod == 0 else tips[::2]) if REAL else tips[::3 + 2 * lod]
     for end, d in keep:
         if REAL:
             for _ in range(5 if lod == 0 else 4):
@@ -351,7 +359,7 @@ def tree(seed, lod, bark, leaves):
                 for loop, t in zip(f.loops, ((0, 0), (1, 0), (1, 1), (0, 1))):
                     loop[uv].uv = t
         else:
-            ret = bmesh.ops.create_icosphere(bm, subdivisions=(2, 1)[lod], radius=rnd.uniform(1.3, 1.9))
+            ret = bmesh.ops.create_icosphere(bm, subdivisions=(2, 1)[lod], radius=rnd.uniform(1.9, 2.6))
             c = end + Vector((0, 0, 0.4))
             for v in ret['verts']:
                 v.co = c + Vector((v.co.x, v.co.y, v.co.z * 0.8)) * (1 + 0.18 * noise.noise(v.co * 1.7 + Vector((seed, 0, 0))))
@@ -563,6 +571,8 @@ def setup_render():
         ls = vl.freestyle_settings.linesets[0] if vl.freestyle_settings.linesets else vl.freestyle_settings.linesets.new('lines')
         ls.select_by_visibility = True
         ls.select_silhouette, ls.select_border, ls.select_crease = True, False, False
+        if ls.linestyle is None:
+            ls.linestyle = bpy.data.linestyles.new('lines')
         ls.linestyle.color = (0.08, 0.1, 0.14)
         ls.linestyle.alpha = 0.75
         if hasattr(vl.freestyle_settings, 'crease_angle'):
@@ -605,11 +615,11 @@ def setup_world():
         nt.links.new(sep.outputs['Z'], ramp.inputs['Fac'])
         e = ramp.color_ramp.elements
         if TIME == 'day':
-            e[0].position, e[0].color = 0.5, (0.86, 0.9, 0.95, 1)
-            e[1].position, e[1].color = 0.75, (0.32, 0.55, 0.92, 1)
+            e[0].position, e[0].color = 0.0, (0.86, 0.9, 0.95, 1)
+            e[1].position, e[1].color = 0.4, (0.32, 0.55, 0.92, 1)
         else:
-            e[0].position, e[0].color = 0.5, (1.0, 0.62, 0.38, 1)
-            e[1].position, e[1].color = 0.72, (0.36, 0.38, 0.72, 1)
+            e[0].position, e[0].color = 0.0, (1.0, 0.62, 0.38, 1)
+            e[1].position, e[1].color = 0.35, (0.36, 0.38, 0.72, 1)
         nt.links.new(ramp.outputs['Color'], bg.inputs['Color'])
         bg.inputs['Strength'].default_value = 1.0
     sun =bpy.data.objects.new('sun', bpy.data.lights.new('sun', 'SUN'))
@@ -719,8 +729,12 @@ def build_land(pal):
     for v in near.data.vertices:
         x, y = v.co.x, v.co.y
         d = abs(x - road_x(y))
-        if -10 < y < 160 and 4.2 < d < 60:
-            vg.add([v.index], max(0.0, 1 - (y + abs(x - road_x(y)) * 0.6) / 200), 'REPLACE')
+        if -110 < y < 170 and 4.2 < d < 60:
+            # thins out towards every edge of the patch, so no edge shows
+            def ramp(a, b, t):
+                return max(0.0, min(1.0, (t - a) / (b - a)))
+            w = ramp(-110, -60, y) * (1 - ramp(110, 170, y)) * (1 - ramp(30, 60, d))
+            vg.add([v.index], w * max(0.25, 1 - max(0.0, y) / 220), 'REPLACE')
     return near
 
 
@@ -800,9 +814,10 @@ def camera():
     sc.collection.objects.link(cam)
     sc.camera = cam
     if VIEW == 'wide':
-        y = -60.0
-        pos = Vector((road_x(y) - 25, y, road_z(y) + 14))
-        look = Vector((road_x(260), 260, road_z(260) + 8))
+        # over the road, high enough to see the fields, walls and hills
+        y = -70.0
+        pos = Vector((road_x(y), y, road_z(y) + 26))
+        look = Vector((road_x(230), 230, road_z(230) + 2))
         cam.data.lens = 24
     else:
         y = 0.0
