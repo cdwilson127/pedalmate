@@ -99,6 +99,8 @@ pub struct Settings {
     /// The virtual gear you are in (an index into `gears::GEARS`), kept
     /// from ride to ride.
     pub gear: usize,
+    /// The name other riders see when riding with others (empty: "Rider N").
+    pub rider_name: String,
 }
 
 /// What heart rate zones are worked out from.
@@ -175,6 +177,7 @@ impl Default for Settings {
             random_route: Default::default(),
             virtual_shifting: false,
             gear: crate::gears::START_GEAR,
+            rider_name: String::new(),
         }
     }
 }

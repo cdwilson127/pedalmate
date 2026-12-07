@@ -27,10 +27,14 @@ up to its 1.15.0.
 
 ```bash
 cargo build --release
-cargo test --release
-cargo clippy --release --all-targets   # must be free of warnings and errors
-cargo fmt --check
+cargo test --release --workspace
+cargo clippy --release --workspace --all-targets   # must be free of warnings and errors
+cargo fmt --all --check
 ```
+
+The repo is a Cargo workspace: the app is the root package, and `relay-wire/`
+(the protocol riders' apps speak: no dependencies, std only) is a member.
+`--workspace` runs both; plain `cargo build` builds the app alone.
 
 CI (`.github/workflows/ci.yml`) runs on every push to any branch, on Linux,
 Windows and macOS. Changes to `*.md` and `docs/` don't run it.
@@ -167,7 +171,11 @@ the Release workflow run and look again a few minutes later.
 - `src/group/`: riders around you, no network and no GL: `riders.rs` (the
   store: updates in, a smooth position per rider out) and `sim.rs`
   (simulated riders for `--riders`)
+  and `me.rs` (who I am for riding with others: install id kept in the data
+  folder, name and kit from settings)
 - `src/gfx/tiers.rs`: which riders are drawn in full, with the coarse body
   (no shadow of their own, one more `body::build` at 3 cm) or not at all
+- `relay-wire/`: protocol v1 (messages, name checks, private codes), no
+  dependencies; `src/route.rs` has the route fingerprint
 - `src/store.rs`: saved settings and data
 - `packaging/`: installers and the release notes' Download section
