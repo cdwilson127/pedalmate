@@ -194,7 +194,7 @@ pub struct Summary {
 }
 
 /// Rides start just past the start/finish arch.
-const START_OFFSET: f64 = 12.0;
+pub const START_OFFSET: f64 = 12.0;
 
 /// Speed after `dt` seconds of riding at `power` watts on a `grade` percent
 /// road: drive force against gravity, rolling resistance and aero drag.
@@ -373,6 +373,9 @@ pub struct Ride {
     /// Workout time skipped with "skip step" (the workout clock runs ahead
     /// of moving time by this much).
     pub skipped: f64,
+    /// Where on the road the ride began, in metres along the route. Not
+    /// ridden: `distance` counts only what was.
+    pub start_pos: f64,
     pub distance: f64,
     pub speed: f64,
     pub ascent: f64,
@@ -438,6 +441,7 @@ impl Ride {
             started: None,
             elapsed: 0.0,
             skipped: 0.0,
+            start_pos: START_OFFSET,
             distance: 0.0,
             speed: 0.0,
             ascent: 0.0,
@@ -526,9 +530,9 @@ impl Ride {
         self.skipped = t - self.elapsed;
     }
 
-    /// Position along the route (distance ridden plus the start offset).
+    /// Position along the route (where the ride began plus distance ridden).
     pub fn route_pos(&self) -> f64 {
-        self.distance + START_OFFSET
+        self.start_pos + self.distance
     }
 
     /// The companion's distance ridden, in metres.
@@ -622,7 +626,7 @@ impl Ride {
                 self.distance += self.speed * dt;
                 let companion_speed = match &mut self.companion {
                     Some(Companion::Pacer(p)) => {
-                        let g = route.grade(p.distance + START_OFFSET);
+                        let g = route.grade(self.start_pos + p.distance);
                         // The pacer drafts behind you as well.
                         let saving = if phys.drafting {
                             draft_saving(-gap)
@@ -1204,6 +1208,98 @@ mod tests {
         assert!(ride.ascent > 45.0 && ride.ascent < 60.0, "{}", ride.ascent);
         let top = r.at(r.length).ele;
         assert!(r.at(ride.route_pos()).ele < top, "past the top, lower down");
+    }
+
+    /// A free ride at 36 km/h from `start_pos`, for `secs` seconds.
+    fn ridden_from(r: &route::Route, start_pos: Option<f64>, secs: usize) -> Ride {
+        let mut ride = Ride::new(Mode::Route, None, None);
+        if let Some(p) = start_pos {
+            ride.start_pos = p;
+        }
+        ride.start();
+        let live = Live {
+            power: 250.0,
+            cadence: Some(90.0),
+            hr: None,
+            speed_kmh: Some(36.0),
+        };
+        for _ in 0..secs * 10 {
+            ride.update(0.1, live, r, phys(), 250.0, 0.5, true);
+        }
+        ride
+    }
+
+    fn climb() -> route::Route {
+        let mut xml = String::from(r#"<gpx><trk><trkseg>"#);
+        for i in 0..100 {
+            xml += &format!(
+                r#"<trkpt lat="{}" lon="7.0"><ele>{}</ele></trkpt>"#,
+                45.0 + i as f64 * 0.0001,
+                100.0 + i as f64 * 0.55
+            );
+        }
+        xml += "</trkseg></trk></gpx>";
+        route::parse_gpx(&xml, "climb", "Climb").unwrap().to_route()
+    }
+
+    #[test]
+    fn starting_at_the_line_is_as_before() {
+        let r = &route::builtin()[0];
+        let ride = ridden_from(r, None, 30);
+        assert_eq!(ride.start_pos, START_OFFSET);
+        assert!((ride.route_pos() - (ride.distance + 12.0)).abs() < 1e-9);
+    }
+
+    #[test]
+    fn starting_partway_records_only_what_was_ridden() {
+        let r = climb();
+        let from = r.length / 2.0;
+        let ride = ridden_from(&r, Some(from), 10);
+        // 36 km/h for 10 s is about 100 m, none of the 500 m before it.
+        assert!(
+            ride.distance > 50.0 && ride.distance < 150.0,
+            "{}",
+            ride.distance
+        );
+        assert!((ride.route_pos() - from - ride.distance).abs() < 1e-9);
+        let last = ride.samples.last().unwrap();
+        assert!(last.distance <= ride.distance && ride.samples[0].distance < 20.0);
+        let tcx = crate::activity::parse_tcx(&ride.to_tcx()).unwrap();
+        assert!(tcx.samples.last().unwrap().distance < 150.0);
+        // About 0.55 m of climb per 10 m of road: the half ridden is under
+        // 9 m, not the whole 27 m below it.
+        assert!(ride.ascent > 3.0 && ride.ascent < 9.0, "{}", ride.ascent);
+        // The same ride from the bottom climbs the same for the same road.
+        let low = ridden_from(&r, Some(START_OFFSET), 10);
+        assert!((low.ascent - ride.ascent).abs() < 2.0);
+    }
+
+    #[test]
+    fn a_loop_started_partway_crosses_the_line() {
+        let r = &route::builtin()[0];
+        assert_eq!(r.shape(), route::Shape::Loop);
+        let ride = ridden_from(r, Some(r.length - 50.0), 20);
+        assert!(ride.route_pos() > r.length, "went over the line");
+        assert!(
+            r.along(ride.route_pos()) < ride.distance,
+            "back near the start"
+        );
+        assert!(
+            ride.distance > 150.0 && ride.distance < 250.0,
+            "{}",
+            ride.distance
+        );
+    }
+
+    #[test]
+    fn a_reversed_route_started_partway_counts_from_its_new_start() {
+        let r = climb().reversed();
+        let from = 300.0;
+        let ride = ridden_from(&r, Some(from), 10);
+        assert!(ride.distance < 150.0, "{}", ride.distance);
+        assert!((ride.route_pos() - from - ride.distance).abs() < 1e-9);
+        // Reversed, the road runs downhill from there.
+        assert_eq!(ride.ascent, 0.0);
     }
 
     #[test]
