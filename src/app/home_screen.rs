@@ -1,7 +1,6 @@
 //! The Home tab: today's workout, this week's plan and what's coming up.
 
 use super::*;
-use chrono::Timelike;
 
 /// Where a planned workout stands.
 #[derive(Clone, Copy, PartialEq)]
@@ -169,7 +168,7 @@ impl App {
                         .iter()
                         .find(|(p, _)| p.date == today && !p.done && !p.skipped)
                         .or_else(|| plan.iter().find(|(p, _)| p.date == today));
-                    self.hero(ui, todays);
+                    self.home_entry(ui, todays);
                     ui.add_space(16.0);
 
                     // The week in figures.
@@ -211,7 +210,7 @@ impl App {
 
     /// Open the ride, starting it straight away when a trainer is ready to
     /// ride (otherwise the Ride tab says what is missing).
-    fn go_ride(&mut self) {
+    pub(super) fn go_ride(&mut self) {
         self.tab = Tab::Ride;
         if self.ride.state == ride::State::Ready
             && self.can_start()
@@ -238,160 +237,6 @@ impl App {
             "{what} · {}",
             units.route_name(&self.routes[self.route_idx].name)
         )
-    }
-
-    /// The card at the top: a postcard of the route, painted for the time
-    /// of day, with a greeting, today's workout (and its profile) or a free
-    /// ride, the route's figures, and a button to start.
-    fn hero(&mut self, ui: &mut egui::Ui, todays: Option<&(PlannedWorkout, Workout)>) {
-        let hour = Local::now().hour();
-        let greeting = match hour {
-            5..=11 => "Good morning",
-            12..=17 => "Good afternoon",
-            _ => "Good evening",
-        };
-        let done = todays.is_some_and(|(p, _)| p.done);
-        let height = if todays.is_some() { 262.0 } else { 232.0 };
-        let (rect, _) =
-            ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::hover());
-        if !ui.is_rect_visible(rect) {
-            return;
-        }
-        let route = &self.routes[self.route_idx];
-        let units = self.store.settings.units;
-        postcard::paint(
-            ui.painter(),
-            rect,
-            route,
-            postcard::Light::at_hour(hour),
-            ui.visuals().panel_fill,
-        );
-        let p = ui.painter();
-        let white = |a: u8| Color32::from_white_alpha(a);
-        let left = rect.left() + 28.0;
-        let room = (rect.width() - 230.0).max(160.0);
-
-        let (caption, title, line) = match todays {
-            Some((p, w)) => {
-                let (ifac, tss) = w.load();
-                (
-                    if p.done {
-                        "Done today"
-                    } else {
-                        "Planned for today"
-                    },
-                    w.name.clone(),
-                    format!(
-                        "{} · {:.0} TSS · IF {:.2} · {}",
-                        fmt_dur(w.duration()),
-                        tss,
-                        ifac,
-                        w.category.label()
-                    ),
-                )
-            }
-            None => (
-                "Nothing planned today",
-                "Free ride".to_string(),
-                "Ride the road at your own pace: the trainer follows its climbs.".to_string(),
-            ),
-        };
-        let mut y = rect.top() + 24.0;
-        let g = one_line(
-            p,
-            format!("{greeting}  ·  {caption}").to_uppercase(),
-            theme::semibold(12.0),
-            if done { theme::GOOD } else { white(190) },
-            room,
-        );
-        y += g.size().y;
-        p.galley(Pos2::new(left, y - g.size().y), g, white(190));
-        y += 6.0;
-        let g = one_line(p, title, theme::semibold(34.0), white(255), room);
-        p.galley(Pos2::new(left, y), g.clone(), white(255));
-        y += g.size().y + 2.0;
-        let g = one_line(p, line, theme::regular(14.5), white(215), room);
-        p.galley(Pos2::new(left, y), g.clone(), white(215));
-        y += g.size().y + 14.0;
-
-        // The route: its name, length and climbing (as its name gives them,
-        // "Col Loop · 14 km, 420 m climb", so they match it everywhere), and
-        // its scenery.
-        let full = units.route_name(&route.name);
-        let mut chips: Vec<String> = match full.split_once(" · ") {
-            Some((name, figures)) => std::iter::once(name.to_string())
-                .chain(figures.split(", ").map(str::to_string))
-                .collect(),
-            None => vec![
-                full.clone(),
-                units.fmt_distance(route.length, 1),
-                format!("{} climb", units.fmt_height(route.ascent)),
-            ],
-        };
-        chips.push(route.scenery.label().to_string());
-        let mut x = left;
-        for (i, text) in chips.into_iter().enumerate() {
-            let font = if i == 0 {
-                theme::semibold(13.0)
-            } else {
-                theme::medium(13.0)
-            };
-            let g = p.layout_no_wrap(text, font, white(235));
-            let r = Rect::from_min_size(
-                Pos2::new(x, y),
-                Vec2::new(g.size().x + 22.0, g.size().y + 10.0),
-            );
-            if r.right() > rect.left() + room + 28.0 {
-                break;
-            }
-            p.rect_filled(r, CornerRadius::same(255), Color32::from_black_alpha(95));
-            p.rect_stroke(
-                r,
-                CornerRadius::same(255),
-                Stroke::new(1.0, white(28)),
-                egui::StrokeKind::Inside,
-            );
-            p.galley(Pos2::new(r.left() + 11.0, r.top() + 5.0), g, white(235));
-            x = r.right() + 8.0;
-        }
-
-        // Today's workout, step by step.
-        if let Some((_, w)) = todays {
-            let r = Rect::from_min_size(
-                Pos2::new(left, rect.bottom() - 74.0),
-                Vec2::new((rect.width() * 0.5).min(560.0).min(room), 52.0),
-            );
-            charts::workout_profile(
-                p,
-                r,
-                &w.segments(),
-                self.store.settings.ftp,
-                1.0,
-                None,
-                &[],
-                Some(Color32::from_black_alpha(110)),
-            );
-        }
-
-        // Start.
-        let label = if todays.is_some() && !done {
-            "Start workout"
-        } else {
-            "Ride"
-        };
-        let size = Vec2::new(if label == "Ride" { 150.0 } else { 196.0 }, 58.0);
-        let r = Rect::from_min_size(rect.right_bottom() - size - Vec2::new(24.0, 24.0), size);
-        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(r));
-        if big_play_button(&mut child, label, size)
-            .on_hover_text("Open the ride and start it")
-            .clicked()
-        {
-            match todays {
-                Some((p, w)) if !done => self.load_ride(Some(w.id.clone()), Some(p.date)),
-                _ => self.load_ride(None, None),
-            }
-            self.go_ride();
-        }
     }
 
     /// A row of the "Coming up" list: a date badge, the workout's name and

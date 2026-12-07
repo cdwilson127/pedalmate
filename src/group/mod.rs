@@ -3,10 +3,14 @@
 //! and the connection itself (`net`, and `Link` here, which the app drives
 //! once a frame). Nothing here touches the graphics card.
 //!
-//! Group riding is off until it is turned on in Settings, and until a server
-//! is set. While it is off `Link` never starts the network thread: no socket
-//! is opened, no name is resolved, nothing is sent.
+//! A ride is solo until the rider presses Join on Home (or starts Ride now on
+//! a road with people on it), and nothing connects until a server is set.
+//! While a ride is solo `Link` never starts the network thread: no socket
+//! is opened, no name is resolved, nothing is sent. (Home's own look at the
+//! room counts is `lobby`, which never joins a room.)
 
+pub mod discovery;
+pub mod lobby;
 pub mod me;
 pub mod net;
 pub mod riders;
@@ -29,23 +33,24 @@ use std::time::Instant;
 /// What the settings and the ride ask for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Target {
-    /// Group riding is off (or nothing is being ridden): no connection.
+    /// A solo ride (or nothing is being ridden): no connection.
     Off,
-    /// On, but no server is set.
+    /// Joining, but no server is set.
     NoServer,
-    /// On, but the server's address is no good.
+    /// Joining, but the server's address is no good.
     BadServer(UrlError),
     /// Ride with this server.
     Ride(ServerUrl),
 }
 
-/// Whether to be connected now. `relay_arg` is the benchmark's `--relay`,
-/// which stands in for the setting for one run. Only a route ride joins a
-/// road (a workout has no road to share).
-pub fn target(enabled: bool, server: &str, relay_arg: Option<&str>, riding_route: bool) -> Target {
+/// Whether to be connected now. `joined` is whether the rider chose to ride
+/// with others on this ride (Join on Home); `relay_arg` is the benchmark's
+/// `--relay`, which stands in for that for one run. Only a route ride joins
+/// a road (a workout has no road to share).
+pub fn target(joined: bool, server: &str, relay_arg: Option<&str>, riding_route: bool) -> Target {
     let (on, server) = match relay_arg {
         Some(a) => (true, a),
-        None => (enabled, server),
+        None => (joined, server),
     };
     if !on || !riding_route {
         return Target::Off;
@@ -281,7 +286,7 @@ impl Link {
             let params = net::Params {
                 url: url.clone(),
                 me: me::Me::load(data_dir, settings),
-                place: place_of(route, built_in()),
+                place: Some(place_of(route, built_in())),
             };
             match Handle::spawn(params, wake()) {
                 Ok(h) => {
@@ -449,6 +454,7 @@ impl Link {
                 }
             }
             Event::Rtt(ms) => riders.set_round_trip(ms),
+            Event::Counts(_) => {}
         }
     }
 

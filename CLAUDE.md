@@ -177,10 +177,14 @@ the Release workflow run and look again a few minutes later.
   folder, name and kit from settings); `net.rs` is the network thread
   (blocking tungstenite on its own thread, rustls with ring, backoff, dead
   socket and sleep detection) and `mod.rs` has `Link`, which the app drives
-  once a frame: it starts the thread only when group riding is on and a
-  server is set (`Settings::group_enabled`, `group_server`; no default
-  server), maps relay messages into the store, and says `Status`
-  ("Connecting…", "Riding with N", "Reconnecting…"). Settings are in
+  once a frame: it starts the thread only for a ride the rider joined
+  (Join on Home: `App::join_group`) and when a server is set
+  (`Settings::group_server`; no default server), maps relay messages into
+  the store, and says `Status` ("Connecting…", "Riding with N",
+  "Reconnecting…"). `lobby.rs` is Home's look at the room counts (Hello +
+  ListRooms, no room joined, only while Home shows); `discovery.rs` is the
+  road of the day, the busiest road and the totals (pure). Home's cards and
+  the Ride with others panel are `src/app/home_group.rs`; Settings are in
   `src/app/group_settings.rs`
 - `src/gfx/tiers.rs`: which riders are drawn in full, with the coarse body
   (no shadow of their own, one more `body::build` at 3 cm) or not at all

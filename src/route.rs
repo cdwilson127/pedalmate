@@ -127,6 +127,18 @@ impl Fnv {
 /// After a route's id: the route ridden the other way.
 pub const REVERSED: &str = "~reversed";
 
+/// The built-in roads, in the order `builtin()` makes them (the first
+/// routes the app lists). Home's route of the day is picked from these.
+pub const BUILTIN_IDS: [&str; 7] = [
+    "valley-loop",
+    "lakeside",
+    "col-loop",
+    "island-coast",
+    "hairpin-pass",
+    "sakura-lake",
+    "criterium",
+];
+
 /// A route's name ridden the other way; a name ending in the climb (as
 /// "… · 12 km, 600 m climb") gives `ascent` there, when it is known.
 pub fn reversed_name(name: &str, ascent: Option<f64>) -> String {
@@ -1132,6 +1144,12 @@ mod tests {
 
     /// A road's fingerprint tells roads apart, and ridden the other way it
     /// is another road.
+    #[test]
+    fn builtin_ids_list_the_builtin_roads_in_order() {
+        let ids: Vec<String> = builtin().iter().map(|r| r.id.clone()).collect();
+        assert_eq!(ids, BUILTIN_IDS);
+    }
+
     #[test]
     fn fingerprints_tell_roads_apart() {
         let mut seen = std::collections::HashSet::new();
