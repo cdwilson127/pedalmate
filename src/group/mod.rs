@@ -117,19 +117,27 @@ impl Status {
 // ---------------------------------------------------------------- mapping
 
 /// How a kit on the wire looks to the rider store.
+///
+/// A club this app knows is drawn in the club's colours, whatever colours
+/// came with it, so a club looks the same everywhere; an unknown club is
+/// drawn in the colours sent.
 pub fn dress_of(kit: Option<Kit>) -> Dress {
     match kit {
         None => Dress::default(),
-        Some(k) => Dress {
-            jersey: Some(k.jersey),
-            kit: Some([k.helmet, k.gloves, k.socks, k.shoes]),
-            paint: Some(k.frame),
-            bike: Some(if k.bike == 1 {
-                Bike::Aero
-            } else {
-                Bike::Classic
-            }),
-        },
+        Some(sent) => {
+            let k = relay_wire::worn(sent);
+            Dress {
+                jersey: Some(k.jersey),
+                kit: Some([k.helmet, k.gloves, k.socks, k.shoes]),
+                paint: Some(k.frame),
+                bike: Some(if k.bike == 1 {
+                    Bike::Aero
+                } else {
+                    Bike::Classic
+                }),
+                club: sent.club,
+            }
+        }
     }
 }
 

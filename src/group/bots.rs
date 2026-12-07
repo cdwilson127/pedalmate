@@ -107,6 +107,7 @@ impl Bots {
                     } else {
                         Bike::Aero
                     }),
+                    club: 0,
                 },
                 d: 0.0,
                 speed: 0.0,

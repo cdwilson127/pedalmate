@@ -17,7 +17,8 @@ pub struct Kit {
     pub frame: [u8; 3],
     /// 0 classic, 1 aero. Anything else: draw the classic.
     pub bike: u8,
-    /// 0 none. Reserved: an unknown club is drawn in the rider's own colours.
+    /// 0 none. A club this app knows (`clubs.rs`) is drawn in its colours;
+    /// an unknown one in the colours sent.
     pub club: u16,
 }
 

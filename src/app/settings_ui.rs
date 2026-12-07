@@ -142,6 +142,82 @@ pub(super) fn row<R>(
     .inner
 }
 
+/// The club kit chooser: "None (my own colours)" and each club with a small
+/// swatch of its kit (jersey, helmet, socks). Sets `club` (0: none); true
+/// when it changed.
+fn club_chooser(ui: &mut egui::Ui, club: &mut u16) -> bool {
+    let before = *club;
+    ui.spacing_mut().item_spacing = Vec2::new(8.0, 6.0);
+    ui.horizontal_wrapped(|ui| {
+        let own = (0u16, "None (my own colours)", None);
+        let clubs = relay_wire::CLUBS.iter().map(|c| (c.id, c.name, Some(c)));
+        for (id, name, kit) in std::iter::once(own).chain(clubs) {
+            let (rect, resp) = ui.allocate_exact_size(Vec2::new(236.0, 30.0), Sense::click());
+            let on = *club == id || (id == 0 && relay_wire::club_of(*club).is_none());
+            let painter = ui.painter();
+            let fill = if on {
+                theme::ACCENT.gamma_multiply(0.22)
+            } else if resp.hovered() {
+                Color32::from_white_alpha(14)
+            } else {
+                Color32::from_white_alpha(6)
+            };
+            painter.rect_filled(rect, CornerRadius::same(6), fill);
+            if on {
+                painter.rect_stroke(
+                    rect,
+                    CornerRadius::same(6),
+                    Stroke::new(1.5, theme::ACCENT),
+                    egui::StrokeKind::Inside,
+                );
+            }
+            let swatch = Rect::from_min_size(rect.min + Vec2::new(8.0, 6.0), Vec2::new(36.0, 18.0));
+            match kit {
+                Some(c) => {
+                    let rgb = |c: [u8; 3]| Color32::from_rgb(c[0], c[1], c[2]);
+                    painter.rect_filled(swatch, CornerRadius::same(4), rgb(c.jersey));
+                    // The helmet and socks beside the jersey, as seen from
+                    // behind they are what tells clubs apart.
+                    for (x, col) in [(22.0, c.helmet), (29.0, c.socks)] {
+                        let r = Rect::from_min_size(
+                            swatch.min + Vec2::new(x, 0.0),
+                            Vec2::new(7.0, swatch.height()),
+                        );
+                        painter.rect_filled(r, CornerRadius::ZERO, rgb(col));
+                    }
+                    painter.rect_stroke(
+                        swatch,
+                        CornerRadius::same(4),
+                        Stroke::new(1.0, Color32::from_white_alpha(70)),
+                        egui::StrokeKind::Inside,
+                    );
+                }
+                None => {
+                    painter.text(
+                        swatch.center(),
+                        Align2::CENTER_CENTER,
+                        "–",
+                        theme::regular(14.0),
+                        theme::TEXT_DIM,
+                    );
+                }
+            }
+            painter.text(
+                Pos2::new(swatch.right() + 10.0, rect.center().y),
+                Align2::LEFT_CENTER,
+                name,
+                theme::regular(13.5),
+                if on { theme::TEXT } else { theme::TEXT_DIM },
+            );
+            if resp.clicked() {
+                *club = id;
+            }
+            resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+        }
+    });
+    *club != before
+}
+
 fn zone_list(ui: &mut egui::Ui, rows: impl Iterator<Item = (Color32, String)>) {
     for (color, text) in rows {
         ui.horizontal(|ui| {
@@ -195,7 +271,18 @@ impl App {
         card(ui, "Preview", |ui| self.rider_preview(ui));
         let s = &mut self.store.settings;
         let mut changed = false;
+        card(ui, "Club kit", |ui| {
+            changed |= club_chooser(ui, &mut s.club);
+        });
         card(ui, "Your kit", |ui| {
+            if relay_wire::club_of(s.club).is_some() {
+                ui.label(
+                    RichText::new(
+                        "A club kit is on, so these colours are kept for later.                          Pick \"None\" above to ride in them.",
+                    )
+                    .color(theme::TEXT_DIM),
+                );
+            }
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = 18.0;
                 for (name, colour) in [
@@ -276,17 +363,14 @@ impl App {
         }
         let painter = ui.painter_at(rect);
         let s = &self.store.settings;
+        // What you wear on the road: your club's kit if you chose one.
+        let worn = crate::group::me::kit_from(s);
         if s.gpu_3d && self.gpu_capable && self.gpu.error().is_none() {
             let look = crate::gfx::Preview {
-                jersey: s.jersey,
-                kit: [
-                    s.helmet_colour,
-                    s.glove_colour,
-                    s.sock_colour,
-                    s.shoe_colour,
-                ],
-                bike: s.aero_bike.then_some(s.bike_colour),
-                bottle: s.bottle_colour,
+                jersey: worn.jersey,
+                kit: [worn.helmet, worn.gloves, worn.socks, worn.shoes],
+                bike: s.aero_bike.then_some(worn.frame),
+                bottle: worn.bottle,
                 yaw: self.preview_yaw,
                 time: ui.input(|i| i.time),
             };

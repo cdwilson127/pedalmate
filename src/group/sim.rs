@@ -5,6 +5,7 @@
 use super::riders::{Dress, Update};
 use super::two_way::{lane_of, Side};
 use crate::world::Bike;
+use relay_wire::CLUBS;
 
 /// How the crowd is placed (`--layout`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -148,16 +149,27 @@ impl Crowd {
                 };
                 let dress = match kits {
                     Kits::Same => Dress::default(),
-                    Kits::Mixed => Dress {
-                        jersey: Some(dice.pick(&COLOURS)),
-                        kit: Some([0; 4].map(|_| dice.pick(&COLOURS))),
-                        paint: Some(dice.pick(&COLOURS)),
-                        bike: Some(if dice.next() < 0.33 {
-                            Bike::Classic
+                    Kits::Mixed => {
+                        let dress = Dress {
+                            jersey: Some(dice.pick(&COLOURS)),
+                            kit: Some([0; 4].map(|_| dice.pick(&COLOURS))),
+                            paint: Some(dice.pick(&COLOURS)),
+                            bike: Some(if dice.next() < 0.33 {
+                                Bike::Classic
+                            } else {
+                                Bike::Aero
+                            }),
+                            club: 0,
+                        };
+                        // About a third wear a club's kit, as they would
+                        // arrive from the relay.
+                        if dice.next() < 0.33 {
+                            let bike = u8::from(dress.bike == Some(Bike::Aero));
+                            super::dress_of(Some(dice.pick(&CLUBS).kit(bike)))
                         } else {
-                            Bike::Aero
-                        }),
-                    },
+                            dress
+                        }
+                    }
                 };
                 Sim {
                     id: i as u32,
@@ -272,6 +284,25 @@ mod tests {
         assert!(out.iter().any(|(_, d)| d.bike == Some(Bike::Classic)));
         assert!(out.iter().any(|(_, d)| d.bike == Some(Bike::Aero)));
         assert!(same.iter().all(|(_, d)| *d == Dress::default()));
+    }
+
+    #[test]
+    fn mixed_kits_hand_some_riders_a_club() {
+        let mut out = Vec::new();
+        Crowd::new(30, Layout::Bunch, Kits::Mixed).step(0.1, 0.0, 8.0, &mut out);
+        let clubbed: Vec<_> = out.iter().filter(|(_, d)| d.club != 0).collect();
+        assert!(
+            (5..=20).contains(&clubbed.len()),
+            "about a third of 30: {}",
+            clubbed.len()
+        );
+        for (_, d) in clubbed {
+            let club = relay_wire::club_of(d.club).expect("a known club");
+            assert_eq!(d.jersey, Some(club.jersey), "{}", club.name);
+        }
+        let mut same = Vec::new();
+        Crowd::new(30, Layout::Bunch, Kits::Same).step(0.1, 0.0, 8.0, &mut same);
+        assert!(same.iter().all(|(_, d)| d.club == 0));
     }
 
     #[test]

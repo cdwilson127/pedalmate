@@ -537,6 +537,8 @@ impl App {
         mut dt: f64,
         camera: crate::world::Camera,
     ) -> Scene<'a> {
+        // Your club's colours, if you chose a club kit.
+        let worn = crate::group::me::kit_from(s);
         if let Some(d) = still {
             dt = 0.0;
             for r in &mut riders {
@@ -553,8 +555,8 @@ impl App {
             },
             camera,
             dt,
-            bike: s.aero_bike.then_some(s.bike_colour),
-            bottle: s.bottle_colour,
+            bike: s.aero_bike.then_some(worn.frame),
+            bottle: worn.bottle,
             cap: None,
             swing: 0.0,
         }
@@ -709,7 +711,8 @@ impl App {
 
     /// You, and whoever you ride with, for the 3D views.
     pub(super) fn scene_riders(&self) -> Vec<Figure> {
-        let [r, g, b] = self.store.settings.jersey;
+        let worn = crate::group::me::kit_from(&self.store.settings);
+        let [r, g, b] = worn.jersey;
         // Whoever is behind moves into the other's line to draft: from
         // 15 m back, but never on top of them when level.
         // Your lane is on your side of the road (which side is a setting);
@@ -745,12 +748,7 @@ impl App {
             effort: self.ride.effort,
             pedalling: self.ride.pedalling,
             jersey: Color32::from_rgb(r, g, b),
-            kit: Some([
-                self.store.settings.helmet_colour,
-                self.store.settings.glove_colour,
-                self.store.settings.sock_colour,
-                self.store.settings.shoe_colour,
-            ]),
+            kit: Some([worn.helmet, worn.gloves, worn.socks, worn.shoes]),
             paint: None,
             bike: None,
             tag: None,

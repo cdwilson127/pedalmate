@@ -10,12 +10,14 @@
 //! - Nothing here assumes a particular app: no app versions, no platform.
 
 mod blocks;
+mod clubs;
 mod code;
 mod msg;
 mod names;
 mod reader;
 
 pub use blocks::{Auth, Kit, Place, RoutePlace, RouteRef};
+pub use clubs::{club_of, worn, Club, CLUBS, SHORT_MAX};
 pub use code::{format_code, generate_code, parse_code, CODE_ALPHABET, CODE_LEN};
 pub use msg::{
     Client, Hello, Join, Reject, RoomCount, RoomInfo, Roster, RosterEntry, Server, SnapshotEntry,
