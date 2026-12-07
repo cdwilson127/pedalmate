@@ -37,6 +37,7 @@ mod recording;
 mod ride_screen;
 mod segments;
 mod settings_ui;
+mod status_hud;
 mod sync;
 mod widgets;
 mod windows;
@@ -274,6 +275,8 @@ pub struct App {
     last_route_pos: f64,
     /// When this frame's `logic` started and the last `ui` ended.
     frame_marks: (Option<Instant>, Option<Instant>),
+    /// Frames as they are drawn, for the frames-a-second readout.
+    fps_meter: status_hud::FpsMeter,
     /// `VELOFORGE_STILL=metres`, for comparing screenshots: the 3D view
     /// holds the rider at that distance with its clock stopped.
     still: Option<f64>,
@@ -440,6 +443,7 @@ impl App {
             awake: Default::default(),
             last_route_pos: 0.0,
             frame_marks: (None, None),
+            fps_meter: Default::default(),
             still: std::env::var("VELOFORGE_STILL")
                 .ok()
                 .and_then(|v| v.parse().ok()),
@@ -1252,6 +1256,7 @@ impl eframe::App for App {
             self.gpu.mark_frame(&ctx.layer_painter(top), true);
         }
         self.frame_marks.1 = Some(Instant::now());
+        self.fps_meter.tick(Instant::now());
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
