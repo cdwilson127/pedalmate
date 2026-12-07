@@ -1103,7 +1103,7 @@ impl GpuWorld {
                 lamp_dir = norm(add(scale(fwd_r, 14.0), scale(up_r, -1.1)));
             }
             if let Some(t) = &fig.tag {
-                tags.push((add(pos, [0.0, 2.0, 0.0]), t.clone()));
+                tags.push((add(pos, [0.0, 2.0, 0.0]), t.clone(), fig.tag_alpha));
             }
         }
 
@@ -1416,13 +1416,14 @@ impl GpuWorld {
             callback: Arc::new(cb),
         });
 
-        for (p, text) in tags {
+        for (p, text, alpha) in tags {
             if let Some((x, y, w)) = project(&vp, p, rect.width(), rect.height()) {
                 crate::world::name_tag(
                     painter,
                     Pos2::new(rect.left() + x, rect.top() + y),
                     &text,
                     w as f64,
+                    alpha,
                 );
             }
         }

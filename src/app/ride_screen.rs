@@ -709,6 +709,7 @@ impl App {
             paint: None,
             bike: None,
             tag: None,
+            tag_alpha: None,
         }];
         if let Some(gap) = self.ride.companion_gap() {
             let (jersey, tag) = match &self.ride.companion {
@@ -734,6 +735,7 @@ impl App {
                 paint: Some([jersey.r(), jersey.g(), jersey.b()]),
                 bike: None,
                 tag: Some(tag),
+                tag_alpha: None,
             });
         }
         // The phone remote's Show/Hide riders button hides the others; your
