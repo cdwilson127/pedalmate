@@ -266,10 +266,11 @@ pub struct App {
     /// `--riders`: simulated riders, and the store they ride through.
     crowd: Option<crate::group::sim::Crowd>,
     others: crate::group::riders::Riders,
-    /// This ride's three virtual riders, if chosen (or `--bots 3`).
+    /// This ride's virtual riders, if chosen (the card's three, the Fill
+    /// setting's, or `--bots N`).
     bots: Option<crate::group::bots::Bots>,
-    /// `--bots 3`: every ride has them.
-    bots_arg: bool,
+    /// `--bots N`: every ride has N of them.
+    bots_arg: Option<usize>,
     /// "Ride on my own" was chosen for this ride.
     bots_declined: bool,
     /// The other riders hidden from the 3D world (the phone remote's
@@ -471,7 +472,7 @@ impl App {
             crowd: None,
             others: Default::default(),
             bots: None,
-            bots_arg: false,
+            bots_arg: None,
             bots_declined: false,
             riders_hidden: false,
             react: Default::default(),

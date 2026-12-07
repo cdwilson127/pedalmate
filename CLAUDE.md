@@ -63,7 +63,8 @@ a third of the riders a club kit), `--cap N` (most
 riders drawn, you included; the quality's own if left out: Low 6, Medium
 and High 20) and `--quality low|medium|high` (this run only, not saved).
 `--bots 3` rides with the three virtual riders (what the card offers on an
-empty road), for this run. `--oncoming N` (with `--riders`) sends N of the
+empty road), for this run; `--bots N` (1 to 10, not 3) rides with N
+mixed-ability virtual riders whatever real riders are about. `--oncoming N` (with `--riders`) sends N of the
 simulated riders the other way, facing back up the road in the other lane.
 In the ride, U turns round on the road (also the U-turn button and the
 phone remote's).
@@ -181,8 +182,11 @@ the Release workflow run and look again a few minutes later.
   addresses; `src/migrate.rs`: the first-start offer to copy VeloForge's data
 - `src/group/`: riders around you and the relay connection, no GL: `riders.rs` (the
   store: updates in, a smooth position per rider out) and `sim.rs`
-  (simulated riders for `--riders`) and `bots.rs` (the three virtual
-  riders: made here, kept in the store flagged `virt`, never sent or counted)
+  (simulated riders for `--riders`) and `bots.rs` (virtual riders: the
+  card's three, and the mixed-ability ones that fill the road to the
+  Settings `virtual_riders` target, rolling in from behind and sitting up
+  as real riders arrive; made here, kept in the store flagged `virt`,
+  never sent or counted)
   and `two_way.rs` (riding either way and turning round: the forward road
   is the room's place and offsets are measured on it, the reversed flag
   says which way you ride, lanes by keep-left/right, the U-turn rule per

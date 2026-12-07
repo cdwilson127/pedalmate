@@ -116,6 +116,8 @@ pub struct Settings {
     /// `Some(false)` the right; unset follows the computer's region.
     #[serde(default)]
     pub keep_left: Option<bool>,
+    /// Virtual riders on an empty road: ask, never, or fill it to a number.
+    pub virtual_riders: VirtualRiders,
 }
 
 impl Settings {
@@ -136,6 +138,55 @@ pub enum HrBasis {
     #[default]
     Max,
     Threshold,
+}
+
+/// What to do about riding on a road with few or no other riders.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum VirtualRiders {
+    /// Offer three virtual riders on an empty road (the card).
+    #[default]
+    Ask,
+    /// No card and no virtual riders.
+    Never,
+    /// Keep the road at 3 riders (real ones first), no card.
+    Fill3,
+    Fill5,
+    Fill10,
+}
+
+impl VirtualRiders {
+    pub const ALL: [VirtualRiders; 5] = [
+        VirtualRiders::Ask,
+        VirtualRiders::Never,
+        VirtualRiders::Fill3,
+        VirtualRiders::Fill5,
+        VirtualRiders::Fill10,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            VirtualRiders::Ask => "Ask me",
+            VirtualRiders::Never => "Never",
+            VirtualRiders::Fill3 => "Fill to 3",
+            VirtualRiders::Fill5 => "Fill to 5",
+            VirtualRiders::Fill10 => "Fill to 10",
+        }
+    }
+
+    /// The number of riders to keep the road at, in the Fill choices.
+    pub fn fill_target(self) -> Option<usize> {
+        match self {
+            VirtualRiders::Fill3 => Some(3),
+            VirtualRiders::Fill5 => Some(5),
+            VirtualRiders::Fill10 => Some(10),
+            VirtualRiders::Ask | VirtualRiders::Never => None,
+        }
+    }
+
+    /// Whether the Empty road card is offered.
+    pub fn asks(self) -> bool {
+        self == VirtualRiders::Ask
+    }
 }
 
 impl Settings {
@@ -210,6 +261,7 @@ impl Default for Settings {
             show_names: true,
             show_reactions: true,
             keep_left: None,
+            virtual_riders: VirtualRiders::Ask,
         }
     }
 }
@@ -460,6 +512,37 @@ mod tests {
         assert_eq!(old.settings.club, 0);
         assert_eq!(old.settings.jersey, [1, 2, 3]);
         assert_eq!(Settings::default().club, 0);
+    }
+
+    /// Virtual riders on an empty road is saved; a state.json from before
+    /// it reads as Ask me, today's card.
+    #[test]
+    fn virtual_riders_is_saved_and_an_old_file_reads_as_ask_me() {
+        let mut store = Store::default();
+        for choice in VirtualRiders::ALL {
+            store.settings.virtual_riders = choice;
+            let text = serde_json::to_string(&store).unwrap();
+            let back: Store = serde_json::from_str(&text).unwrap();
+            assert_eq!(back.settings.virtual_riders, choice);
+        }
+        let mut v = serde_json::to_value(&store).unwrap();
+        v["settings"]
+            .as_object_mut()
+            .unwrap()
+            .remove("virtual_riders");
+        let old: Store = serde_json::from_value(v).expect("an old file reads");
+        assert_eq!(old.settings.virtual_riders, VirtualRiders::Ask);
+        assert_eq!(Settings::default().virtual_riders, VirtualRiders::Ask);
+    }
+
+    /// Only Ask me shows the card; the Fill choices have a target and Never
+    /// has none.
+    #[test]
+    fn only_ask_me_shows_the_card() {
+        let asks: Vec<_> = VirtualRiders::ALL.iter().map(|c| c.asks()).collect();
+        assert_eq!(asks, [true, false, false, false, false]);
+        let targets: Vec<_> = VirtualRiders::ALL.iter().map(|c| c.fill_target()).collect();
+        assert_eq!(targets, [None, None, Some(3), Some(5), Some(10)]);
     }
 
     /// Anything else that cannot be read loses only itself: one setting,
