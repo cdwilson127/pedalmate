@@ -1251,6 +1251,7 @@ impl eframe::App for App {
             self.gpu.mark_frame(&ctx.layer_painter(top), true);
         }
         self.frame_marks.1 = Some(Instant::now());
+        self.still_shot(&ctx);
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {

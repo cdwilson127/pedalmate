@@ -5,6 +5,7 @@
 use super::fields;
 use super::flora::{Cover, Palette, Spot};
 use super::mountains;
+use super::profile::Density;
 use crate::route::{Route, STEP};
 use crate::scenery::{Buildings, LandShape, Planting, Water};
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -1249,8 +1250,16 @@ impl RouteGeo {
         (pts, ground, edge_normals)
     }
 
-    /// Build a square window of terrain centred on (cx, cz).
-    pub fn build_window(&self, cx: f64, cz: f64, size: f64, n: usize) -> TerrainData {
+    /// Build a square window of terrain centred on (cx, cz), its trees,
+    /// bushes and rocks as dense as `density` asks.
+    pub fn build_window(
+        &self,
+        cx: f64,
+        cz: f64,
+        size: f64,
+        n: usize,
+        density: Density,
+    ) -> TerrainData {
         let cell = size / (n - 1) as f64;
         // Snap to the grid so overlapping windows produce identical vertices.
         let ox = (cx / cell).round() * cell;
@@ -1393,7 +1402,7 @@ impl RouteGeo {
                 hd + (hc - hd) * (1.0 - fx) + (hb - hd) * (1.0 - fz)
             }
         };
-        let (instances, shadows) = self.scatter(ox, oz, x0, z0, size, &ground);
+        let (instances, shadows) = self.scatter(ox, oz, x0, z0, size, &ground, &density);
         TerrainData {
             tiles,
             ox,
@@ -1407,6 +1416,7 @@ impl RouteGeo {
             water_level: self.water_level,
             snow_level: self.snow_level(),
             sea: self.route.scenery.spec().water == Water::Sea,
+            density,
         }
     }
 
@@ -2430,6 +2440,7 @@ impl RouteGeo {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn scatter(
         &self,
         ox: f64,
@@ -2438,6 +2449,7 @@ impl RouteGeo {
         z0: f64,
         size: f64,
         ground: &dyn Fn(f64, f64) -> f64,
+        density: &Density,
     ) -> ([Vec<f32>; KINDS], Vec<f32>) {
         let mut out: [Vec<f32>; KINDS] = Default::default();
         let mut shadows = Vec::new();
@@ -2521,66 +2533,69 @@ impl RouteGeo {
                     // Japan's open land is left open: its trees are planted
                     // (`japanese_woods`, `japanese_roadside`).
                     Some(Cover::Tree) if japan => {}
-                    Some(Cover::Tree) => {
-                        let t = palette.tree(&spot, || rng.next());
-                        let tall = 0.7 + 0.6 * rng.next() + smp.forest * 0.3;
-                        let height = t.height * tall;
-                        let width = height * t.width * (0.85 + 0.3 * rng.next());
-                        // Each tree has its own shade of green, some a little yellower.
-                        let tint = 0.78 + 0.44 * rng.next() as f32;
-                        let warm = (rng.next() as f32).powi(2) * t.warm;
-                        let rot = rng.next() * std::f64::consts::TAU;
-                        let foot = lowest(ground, x, z, TREE_FOOT * width) as f32;
-                        out[t.kind].extend_from_slice(&[
-                            rx,
-                            foot - 0.2,
-                            rz,
-                            rot as f32,
-                            width as f32,
-                            height as f32,
-                            tint * (0.95 + 0.4 * warm),
-                            tint * (1.0 + 0.08 * warm),
-                            tint * (0.9 - 0.3 * warm),
-                        ]);
-                        shadows.extend_from_slice(&[rx, gh + 0.08, rz, width as f32 * 0.5]);
-                    }
-                    Some(Cover::Bush) => {
-                        let height = 1.2 + 1.8 * rng.next();
-                        let width = height * (1.2 + 0.8 * rng.next());
-                        let tint = 0.8 + 0.4 * rng.next() as f32;
-                        let rot = rng.next() * std::f64::consts::TAU;
-                        let foot = lowest(ground, x, z, BUSH_FOOT * width) as f32;
-                        out[BUSH].extend_from_slice(&[
-                            rx,
-                            foot - 0.15,
-                            rz,
-                            rot as f32,
-                            width as f32,
-                            height as f32,
-                            tint,
-                            tint,
-                            tint * 0.9,
-                        ]);
-                        shadows.extend_from_slice(&[rx, gh + 0.08, rz, width as f32 * 0.55]);
-                    }
-                    Some(Cover::Rock) => {
-                        let size = 1.0 + 3.5 * rng.next().powi(2);
-                        let g = 0.8 + 0.3 * rng.next() as f32;
-                        let rot = rng.next() * std::f64::consts::TAU;
-                        let foot = lowest(ground, x, z, ROCK_FOOT * size) as f32;
-                        out[ROCK].extend_from_slice(&[
-                            rx,
-                            foot - size as f32 * 0.25,
-                            rz,
-                            rot as f32,
-                            size as f32,
-                            size as f32 * 0.7,
-                            g,
-                            g,
-                            g,
-                        ]);
-                    }
+                    Some(c) => plant_cover(
+                        c,
+                        &palette,
+                        &spot,
+                        (x, z),
+                        (rx, rz),
+                        gh,
+                        &mut rng,
+                        ground,
+                        &mut out,
+                        &mut shadows,
+                    ),
                     None => {}
+                }
+            }
+        }
+        // Denser land cover (`Density`, Ultra): more places tried in each
+        // cell, each kept as its cover asks, with the same checks and the
+        // same planting as above. Everything placed above stays as it is.
+        // (Japan's woods and roadside are planted by hand: as they are.)
+        let tries = (density.most() - 1.0).max(0.0).ceil() as u64;
+        for k in 0..if japan { 0 } else { tries } {
+            for gj in gj0..gj0 + cells {
+                for gi in gi0..gi0 + cells {
+                    let mut rng = Rng(hash2(gi, gj, s + 1777 + 7919 * k));
+                    let x = (gi as f64 + rng.next()) * cell;
+                    let z = (gj as f64 + rng.next()) * cell;
+                    let smp = self.sample(x, z);
+                    if smp.water
+                        || smp.dist < 9.5
+                        || !self.room_to_stand(x, z, 3.0, ground)
+                        || farms.iter().any(|b| {
+                            (x - b.x).powi(2) + (z - b.z).powi(2) < (b.reach + 2.0).powi(2)
+                        })
+                        || self.in_field(x, z, &smp, ground)
+                    {
+                        continue;
+                    }
+                    let spot = Spot {
+                        forest: smp.forest,
+                        dist: smp.dist,
+                    };
+                    let Some(c) = palette.cover(&spot, rng.next()) else {
+                        continue;
+                    };
+                    // This try's share of the cover's extra.
+                    let extra = density.of(c, &spot) - 1.0 - k as f64;
+                    if rng.next() >= extra.clamp(0.0, 1.0) {
+                        continue;
+                    }
+                    let gh = ground(x, z) as f32;
+                    plant_cover(
+                        c,
+                        &palette,
+                        &spot,
+                        (x, z),
+                        rel(x, z),
+                        gh,
+                        &mut rng,
+                        ground,
+                        &mut out,
+                        &mut shadows,
+                    );
                 }
             }
         }
@@ -2605,6 +2620,84 @@ impl RouteGeo {
             shadows.extend_from_slice(&[rx, gh + 0.08, rz, b.reach as f32 * 0.8]);
         }
         (out, shadows)
+    }
+}
+
+/// Plant what `cover` says on (`x`, `z`): a tree, a bush or a rock, sized,
+/// turned and tinted from `rng`, standing on the ground as drawn.
+#[allow(clippy::too_many_arguments)]
+fn plant_cover(
+    cover: Cover,
+    palette: &Palette,
+    spot: &Spot,
+    (x, z): (f64, f64),
+    (rx, rz): (f32, f32),
+    gh: f32,
+    rng: &mut Rng,
+    ground: &dyn Fn(f64, f64) -> f64,
+    out: &mut [Vec<f32>; KINDS],
+    shadows: &mut Vec<f32>,
+) {
+    match cover {
+        Cover::Tree => {
+            let t = palette.tree(spot, || rng.next());
+            let tall = 0.7 + 0.6 * rng.next() + spot.forest * 0.3;
+            let height = t.height * tall;
+            let width = height * t.width * (0.85 + 0.3 * rng.next());
+            // Each tree has its own shade of green, some a little yellower.
+            let tint = 0.78 + 0.44 * rng.next() as f32;
+            let warm = (rng.next() as f32).powi(2) * t.warm;
+            let rot = rng.next() * std::f64::consts::TAU;
+            let foot = lowest(ground, x, z, TREE_FOOT * width) as f32;
+            out[t.kind].extend_from_slice(&[
+                rx,
+                foot - 0.2,
+                rz,
+                rot as f32,
+                width as f32,
+                height as f32,
+                tint * (0.95 + 0.4 * warm),
+                tint * (1.0 + 0.08 * warm),
+                tint * (0.9 - 0.3 * warm),
+            ]);
+            shadows.extend_from_slice(&[rx, gh + 0.08, rz, width as f32 * 0.5]);
+        }
+        Cover::Bush => {
+            let height = 1.2 + 1.8 * rng.next();
+            let width = height * (1.2 + 0.8 * rng.next());
+            let tint = 0.8 + 0.4 * rng.next() as f32;
+            let rot = rng.next() * std::f64::consts::TAU;
+            let foot = lowest(ground, x, z, BUSH_FOOT * width) as f32;
+            out[BUSH].extend_from_slice(&[
+                rx,
+                foot - 0.15,
+                rz,
+                rot as f32,
+                width as f32,
+                height as f32,
+                tint,
+                tint,
+                tint * 0.9,
+            ]);
+            shadows.extend_from_slice(&[rx, gh + 0.08, rz, width as f32 * 0.55]);
+        }
+        Cover::Rock => {
+            let size = 1.0 + 3.5 * rng.next().powi(2);
+            let g = 0.8 + 0.3 * rng.next() as f32;
+            let rot = rng.next() * std::f64::consts::TAU;
+            let foot = lowest(ground, x, z, ROCK_FOOT * size) as f32;
+            out[ROCK].extend_from_slice(&[
+                rx,
+                foot - size as f32 * 0.25,
+                rz,
+                rot as f32,
+                size as f32,
+                size as f32 * 0.7,
+                g,
+                g,
+                g,
+            ]);
+        }
     }
 }
 
@@ -2750,6 +2843,8 @@ pub struct TerrainData {
     pub snow_level: f64,
     /// Water reaching to the horizon (the sea).
     pub sea: bool,
+    /// How densely its trees, bushes and rocks were placed.
+    pub density: Density,
 }
 
 impl TerrainData {
@@ -2783,6 +2878,7 @@ struct Request {
     route: Arc<Route>,
     cx: f64,
     cz: f64,
+    density: Density,
 }
 
 /// Builds terrain windows off the UI thread.
@@ -2832,7 +2928,8 @@ impl Worker {
                             g
                         }
                     };
-                    let data = g.build_window(req.cx, req.cz, WINDOW_SIZE, WINDOW_VERTS);
+                    let data =
+                        g.build_window(req.cx, req.cz, WINDOW_SIZE, WINDOW_VERTS, req.density);
                     if done_tx.send(Built::Window(Box::new(data))).is_err() {
                         break;
                     }
@@ -2856,8 +2953,13 @@ impl Worker {
         Worker { tx, rx }
     }
 
-    pub fn request(&self, route: Arc<Route>, cx: f64, cz: f64) {
-        let _ = self.tx.send(Request { route, cx, cz });
+    pub fn request(&self, route: Arc<Route>, cx: f64, cz: f64, density: Density) {
+        let _ = self.tx.send(Request {
+            route,
+            cx,
+            cz,
+            density,
+        });
     }
 }
 
@@ -2880,7 +2982,7 @@ mod tests {
         let mut checked = 0;
         for at in [800.0, 4200.0, 9000.0, 12500.0] {
             let p = r.at(at);
-            let w = g.build_window(p.x, p.z, WINDOW_SIZE, WINDOW_VERTS);
+            let w = g.build_window(p.x, p.z, WINDOW_SIZE, WINDOW_VERTS, Density::ONE);
             let ground = |x: f64, z: f64| w.ground(x, z).unwrap_or_else(|| g.sample(x, z).h);
             for (kind, list) in w.instances.iter().enumerate() {
                 for i in list.chunks(INSTANCE_STRIDE) {
@@ -2917,7 +3019,7 @@ mod tests {
         assert!(g.views.len() >= 5, "{} views", g.views.len());
         let mut checked = 0;
         for b in g.views.iter().map(|v| v.at) {
-            let w = g.build_window(b[0], b[1], WINDOW_SIZE, WINDOW_VERTS);
+            let w = g.build_window(b[0], b[1], WINDOW_SIZE, WINDOW_VERTS, Density::ONE);
             for (kind, list) in w.instances.iter().enumerate() {
                 if !is(kind, Group::Tree) {
                     continue;
@@ -2943,8 +3045,8 @@ mod tests {
             .unwrap();
         let g = RouteGeo::new(&r);
         let (a, b) = (r.at(1000.0), r.at(1700.0));
-        let wa = g.build_window(a.x, a.z, WINDOW_SIZE, WINDOW_VERTS);
-        let wb = g.build_window(b.x, b.z, WINDOW_SIZE, WINDOW_VERTS);
+        let wa = g.build_window(a.x, a.z, WINDOW_SIZE, WINDOW_VERTS, Density::ONE);
+        let wb = g.build_window(b.x, b.z, WINDOW_SIZE, WINDOW_VERTS, Density::ONE);
         // Well inside both windows.
         let half = WINDOW_SIZE / 2.0 - 60.0;
         let inside =
@@ -3069,7 +3171,7 @@ mod tests {
             assert_eq!(far.verts.len(), FAR_VERTS * FAR_VERTS * TERRAIN_STRIDE);
             assert!(far.verts.iter().all(|v| v.is_finite()));
             // Its heights are the land's own, so it meets the window.
-            let w = g.build_window(p.x, p.z, WINDOW_SIZE, WINDOW_VERTS);
+            let w = g.build_window(p.x, p.z, WINDOW_SIZE, WINDOW_VERTS, Density::ONE);
             let near = drawn(&w);
             let cell = FAR_SIZE / (FAR_VERTS - 1) as f64;
             for k in 0..FAR_VERTS {
@@ -3092,7 +3194,7 @@ mod tests {
         let r = Arc::new(route::builtin()[0].clone());
         let w = Worker::spawn();
         let p = r.at(100.0);
-        w.request(r.clone(), p.x, p.z);
+        w.request(r.clone(), p.x, p.z, Density::ONE);
         let (mut window, mut far) = (false, false);
         // Both come in about a second, but on a busy machine (a CI runner
         // building land in many tests at once) much later: this checks they
@@ -3204,7 +3306,7 @@ mod tests {
             .unwrap();
         let g = RouteGeo::new(&r);
         let p = r.at(2500.0);
-        let w = g.build_window(p.x, p.z, WINDOW_SIZE, WINDOW_VERTS);
+        let w = g.build_window(p.x, p.z, WINDOW_SIZE, WINDOW_VERTS, Density::ONE);
         let ground = drawn(&w);
         let mut checked = 0;
         let mut on_slopes = 0;
@@ -3297,7 +3399,7 @@ mod tests {
             let (mut bales, mut checked) = (0, 0);
             for at in [1500.0, 9000.0] {
                 let p = r.at(at);
-                let w = g.build_window(p.x, p.z, WINDOW_SIZE, WINDOW_VERTS);
+                let w = g.build_window(p.x, p.z, WINDOW_SIZE, WINDOW_VERTS, Density::ONE);
                 let ground = drawn(&w);
                 let world = |inst: &[f32]| (inst[0] as f64 + w.ox, w.oz - inst[2] as f64);
                 // Not buildings (on levelled ground) or walls (following
@@ -3464,7 +3566,7 @@ mod tests {
         let r = &route::builtin()[0];
         let g = RouteGeo::new(r);
         let p = r.at(500.0);
-        let w = g.build_window(p.x, p.z, WINDOW_SIZE, WINDOW_VERTS);
+        let w = g.build_window(p.x, p.z, WINDOW_SIZE, WINDOW_VERTS, Density::ONE);
         let ground = drawn(&w);
         for k in 0..50 {
             let (x, z) = (p.x + k as f64 * 13.7 - 300.0, p.z + k as f64 * 7.3 - 150.0);
@@ -3484,7 +3586,7 @@ mod tests {
             let (mut checked, mut worst) = (0, f64::MIN);
             for at in [r.length * 0.3, r.length * 0.7] {
                 let p = r.at(at);
-                let w = g.build_window(p.x, p.z, WINDOW_SIZE, WINDOW_VERTS);
+                let w = g.build_window(p.x, p.z, WINDOW_SIZE, WINDOW_VERTS, Density::ONE);
                 let ground = drawn(&w);
                 let half = WINDOW_SIZE / 2.0 - 20.0;
                 let mut d = 0.0;
@@ -3536,7 +3638,7 @@ mod tests {
             let mut n = 0;
             for at in [2000.0, 9000.0] {
                 let p = r.at(at);
-                let w = g.build_window(p.x, p.z, WINDOW_SIZE, WINDOW_VERTS);
+                let w = g.build_window(p.x, p.z, WINDOW_SIZE, WINDOW_VERTS, Density::ONE);
                 for inst in w.instances[WALL].chunks(INSTANCE_STRIDE) {
                     let (x, z) = (inst[0] as f64 + w.ox, w.oz - inst[2] as f64);
                     let near = g.nearest(x, z);
@@ -3555,7 +3657,7 @@ mod tests {
         let (mut walls, mut joined, mut bales) = (0, 0, 0);
         for at in [1500.0, 5000.0, 9000.0] {
             let p = r.at(at);
-            let w = g.build_window(p.x, p.z, WINDOW_SIZE, WINDOW_VERTS);
+            let w = g.build_window(p.x, p.z, WINDOW_SIZE, WINDOW_VERTS, Density::ONE);
             let world = |inst: &[f32]| (inst[0] as f64 + w.ox, w.oz - inst[2] as f64);
             let pieces: Vec<(f64, f64)> = w.instances[WALL]
                 .chunks(INSTANCE_STRIDE)
@@ -3611,7 +3713,7 @@ mod tests {
         let r = &route::builtin()[0];
         let geo = RouteGeo::new(r);
         let p = r.at(100.0);
-        let w = geo.build_window(p.x, p.z, 600.0, 61);
+        let w = geo.build_window(p.x, p.z, 600.0, 61, Density::ONE);
         assert_eq!(w.verts.len(), 61 * 61 * TERRAIN_STRIDE);
         assert_eq!(w.indices.len(), 60 * 60 * 6);
         let (pines, broad) = (
@@ -3653,7 +3755,7 @@ mod survey {
         let mut c = 0.0;
         while c < r.length {
             let p = r.at(c);
-            let w = geo.build_window(p.x, p.z, WINDOW_SIZE, WINDOW_VERTS);
+            let w = geo.build_window(p.x, p.z, WINDOW_SIZE, WINDOW_VERTS, Density::ONE);
             let (mut over, mut over_at, mut gap, mut gap_at) = (f64::MIN, 0.0, f64::MIN, 0.0);
             let mut d = (c - 400.0).max(0.0);
             while d < (c + 400.0).min(r.length) {
@@ -3714,7 +3816,7 @@ mod survey {
         if let Ok(at) = std::env::var("VELOFORGE_AT") {
             let d: f64 = at.parse().unwrap();
             let q = r.at(d);
-            let w = geo.build_window(q.x, q.z, WINDOW_SIZE, WINDOW_VERTS);
+            let w = geo.build_window(q.x, q.z, WINDOW_SIZE, WINDOW_VERTS, Density::ONE);
             let cell = WINDOW_SIZE / (WINDOW_VERTS - 1) as f64;
             println!("road at {d}: ele {:.1} heading {:.2}", q.ele, q.heading);
             for k in -6..=6 {
@@ -3858,7 +3960,7 @@ mod survey_many {
         let mut c = 0.0;
         while c < r.length {
             let p = r.at(c);
-            let w = geo.build_window(p.x, p.z, WINDOW_SIZE, WINDOW_VERTS);
+            let w = geo.build_window(p.x, p.z, WINDOW_SIZE, WINDOW_VERTS, Density::ONE);
             let mut d = c;
             while d < (c + 800.0).min(r.length) {
                 let q = r.at(d);

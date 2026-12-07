@@ -509,9 +509,16 @@ impl App {
     ) -> Scene<'a> {
         if let Some(d) = still {
             dt = 0.0;
+            // Saving a picture (`VELOFORGE_SHOT`): the rider's pace and
+            // pose held too, so the camera stands in the same place in
+            // every picture of the spot.
+            let shot = std::env::var_os("VELOFORGE_SHOT").is_some();
             for r in &mut riders {
                 r.d = d;
                 r.crank = 0.0;
+                if shot {
+                    (r.speed, r.effort, r.pedalling) = (8.0, 0.7, true);
+                }
             }
         }
         Scene {

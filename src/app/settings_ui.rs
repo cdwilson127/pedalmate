@@ -676,7 +676,9 @@ impl App {
             changed |= row(
                 ui,
                 "Detail",
-                "High: sharp shadows, thick grass, smooth edges. Medium halves all three. \
+                "Ultra, for strong graphics cards: hills shade the land out to the horizon, \
+                 shadows reach further, and there are more trees in full detail and thicker \
+                 grass. High: sharp shadows, thick grass, smooth edges. Medium halves all three. \
                  Low drops shadows and grass, for older graphics cards (and, with Resolution \
                  on Automatic, draws the world at a lower resolution).",
                 |ui| {
@@ -697,8 +699,8 @@ impl App {
                 ui,
                 "Resolution",
                 "How sharply the 3D world is drawn. Lower is much lighter work for the \
-                 graphics card; the numbers and panels stay sharp. Automatic: full on High and \
-                 Medium detail, two thirds on Low.",
+                 graphics card; the numbers and panels stay sharp. Automatic: full on Ultra, High \
+                 and Medium detail, two thirds on Low.",
                 |ui| {
                     ui.add_enabled_ui(s.gpu_3d, |ui| {
                         ui.horizontal(|ui| {

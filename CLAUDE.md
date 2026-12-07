@@ -55,7 +55,8 @@ or random; e.g. `--bench 60 --route alpe --km 5`), with `--demo` or
 For crowds, with `--demo` or `--bench`: `--riders N` (simulated riders, no
 network), `--layout bunch|spread`, `--kit same|mixed`, `--cap N` (most
 riders drawn, you included; the quality's own if left out: Low 6, Medium
-and High 20) and `--quality low|medium|high` (this run only, not saved).
+and High 20) and `--quality low|medium|high|ultra` (this run only, not saved; Ultra
+is never the default).
 `--bench 60 --repeat 3` makes three runs in one go and ends with the mean
 of their averages and 99th percentiles and the worst frame of all.
 `PEDALMATE_DATA=<dir>` points the app at another data folder (a

@@ -20,7 +20,10 @@ mod math;
 mod mesh;
 mod preview;
 pub use preview::Preview;
+mod profile;
+pub use profile::{Density, Profile};
 pub(crate) mod mountains;
+mod relief;
 mod shaders;
 mod terrain;
 mod tiers;
@@ -47,12 +50,15 @@ pub enum Quality {
     Medium,
     #[default]
     High,
+    /// More than High, for strong graphics cards: never the default.
+    Ultra,
 }
 
 impl Quality {
-    pub const ALL: [Quality; 3] = [Quality::High, Quality::Medium, Quality::Low];
+    pub const ALL: [Quality; 4] = [Quality::Ultra, Quality::High, Quality::Medium, Quality::Low];
     pub fn label(self) -> &'static str {
         match self {
+            Quality::Ultra => "Ultra",
             Quality::High => "High",
             Quality::Medium => "Medium",
             Quality::Low => "Low",
@@ -61,37 +67,22 @@ impl Quality {
     /// How many riders are drawn, and how many of them in full detail.
     /// Past the cap nobody else is drawn.
     fn crowd(self, cap: Option<usize>) -> tiers::Limits {
-        let (full, cap_default) = match self {
-            Quality::Low => (2, 6),
-            Quality::Medium | Quality::High => (6, 20),
-        };
+        let p = self.profile();
         tiers::Limits {
-            full,
+            full: p.crowd_full,
             range: 150.0,
-            cap: cap.unwrap_or(cap_default).max(1),
+            cap: cap.unwrap_or(p.crowd_cap).max(1),
         }
     }
     fn msaa(self) -> i32 {
-        match self {
-            Quality::High => 4,
-            Quality::Medium => 2,
-            Quality::Low => 0,
-        }
+        self.profile().msaa
     }
     fn shadow_res(self) -> i32 {
-        match self {
-            Quality::High => 2048,
-            Quality::Medium => 1024,
-            Quality::Low => 0,
-        }
+        self.profile().shadow_res
     }
-    /// The share of the view's width and height the world is drawn at. The
-    /// work grows with the number of pixels, so 2/3 is under half of it.
+    /// The share of the view's width and height the world is drawn at.
     pub fn render_scale(self) -> f32 {
-        match self {
-            Quality::High | Quality::Medium => 1.0,
-            Quality::Low => 2.0 / 3.0,
-        }
+        self.profile().render_scale
     }
     /// Where trees change from their full meshes to cards (metres; every
     /// tree's own is shifted by up to `LOD_JITTER` either way).
@@ -107,33 +98,20 @@ impl Quality {
         if let Some(card) = card_at {
             return TreeLod { card };
         }
-        match self {
-            Quality::High => TreeLod { card: 300.0 },
-            Quality::Medium => TreeLod { card: 200.0 },
-            Quality::Low => TreeLod { card: 150.0 },
+        TreeLod {
+            card: self.profile().tree_card,
         }
     }
     /// Levels of the blur pyramid (bloom and the frosted glass).
     fn blur_levels(self) -> usize {
-        match self {
-            Quality::High => 6,
-            Quality::Medium => 5,
-            Quality::Low => 4,
-        }
+        self.profile().blur_levels
     }
-    /// Samples along each light shaft.
+    /// Samples along each light shaft (0: none).
     fn ray_samples(self) -> i32 {
-        match self {
-            Quality::High => 28,
-            _ => 16,
-        }
+        self.profile().ray_samples
     }
     fn grass(self) -> usize {
-        match self {
-            Quality::High => 30_000,
-            Quality::Medium => 13_000,
-            Quality::Low => 0,
-        }
+        self.profile().grass
     }
 }
 
@@ -339,10 +317,6 @@ fn look(s: Scenery, sky: Sky) -> Look {
     l
 }
 
-/// The shadow cascades: how far ahead of the camera each is centred, and its
-/// half-width (metres).
-const CASCADES: [(f32, f32); 2] = [(26.0, 40.0), (185.0, 230.0)];
-
 /// Whether something standing at `foot`, `h` tall and `r` across, casts its
 /// shadow into the cascade drawn with `light_vp`: whether, seen from the sun,
 /// any of it lies inside the cascade's square (`r_unit`: one metre across in
@@ -358,8 +332,15 @@ fn casts_into(light_vp: &M4, foot: V3, h: f32, r: f32, r_unit: f32) -> bool {
 }
 
 /// View-projection matrices of the two shadow cascades around the camera,
-/// and the world size of one shadow texel in each.
-fn shadow_cascades(eye: V3, fwd: V3, sun: V3, res: f32) -> ([M4; 2], [f32; 2]) {
+/// and the world size of one shadow texel in each. `cascades`: how far ahead
+/// of the camera each is centred, and its half-width (metres).
+fn shadow_cascades(
+    eye: V3,
+    fwd: V3,
+    sun: V3,
+    res: f32,
+    cascades: [(f32, f32); 2],
+) -> ([M4; 2], [f32; 2]) {
     let flat = norm([fwd[0], 0.0, fwd[2]]);
     let up = if sun[1].abs() > 0.95 {
         [1.0, 0.0, 0.0]
@@ -370,7 +351,7 @@ fn shadow_cascades(eye: V3, fwd: V3, sun: V3, res: f32) -> ([M4; 2], [f32; 2]) {
     let view = look_at(sun, [0.0; 3], up);
     let mut vps = [[0.0; 16]; 2];
     let mut texels = [0.0; 2];
-    for (k, (ahead, radius)) in CASCADES.into_iter().enumerate() {
+    for (k, (ahead, radius)) in cascades.into_iter().enumerate() {
         let c = add(eye, scale(flat, ahead));
         let lc = transform(&view, [c[0], c[1], c[2], 1.0]);
         // Move in whole texels so shadow edges do not crawl as you ride.
@@ -470,6 +451,7 @@ struct CurrentTerrain {
     oz: f64,
     water: Option<f64>,
     snow: f64,
+    density: Density,
 }
 
 /// CPU side, owned by the app.
@@ -810,12 +792,14 @@ impl GpuWorld {
 
         // --- terrain windows --------------------------------------------
         let ahead = look_ahead(cx, cz, self.yaw);
+        let density = quality.profile().density;
         let needs = match &self.terrain {
             None => true,
-            Some(t) => needs_new_window(ahead, (t.ox, t.oz)),
+            Some(t) => needs_new_window(ahead, (t.ox, t.oz)) || t.density != density,
         };
         if needs && !self.pending {
-            self.worker.request(route_arc.clone(), ahead.0, ahead.1);
+            self.worker
+                .request(route_arc.clone(), ahead.0, ahead.1, density);
             self.pending = true;
         }
         let mut upload = None;
@@ -837,6 +821,7 @@ impl GpuWorld {
                 oz: t.oz,
                 water: t.water_level,
                 snow: t.snow_level,
+                density: t.density,
             });
         }
         let origin = match &self.terrain {
@@ -1352,8 +1337,13 @@ impl GpuWorld {
             ),
             None => (-1.0e9, 1.0e9),
         };
-        let (light_vp, shadow_texels) =
-            shadow_cascades(eye, fwd, look.sun_dir, quality.shadow_res() as f32);
+        let (light_vp, shadow_texels) = shadow_cascades(
+            eye,
+            fwd,
+            look.sun_dir,
+            quality.shadow_res() as f32,
+            quality.profile().cascades,
+        );
         let frame = FrameData {
             light_vp,
             shadow_texels,
@@ -1655,6 +1645,10 @@ struct GlState {
     cards: Vec<Buffers>,
     /// Random values for the ground's and road's noise (see `NOISE_TEX`).
     noise_tex: Option<glow::Texture>,
+    /// The relief map (`relief::map`) and the centre of the distant land it
+    /// was made for, when the quality shades the land's relief.
+    relief_tex: Option<glow::Texture>,
+    relief_at: Option<(f64, f64)>,
     /// Card shadows of trees out of view that would be cards in it.
     shadow_cards: Vec<Buffers>,
     card_tex: Option<Vec<[glow::Texture; 3]>>,
@@ -2024,17 +2018,20 @@ struct Reach {
     thin: f32,
     d: f32,
     dist: f32,
+    /// How far out anything is drawn (`Profile::far_cull`).
+    far: f32,
 }
 
 /// The share of distant trees kept at `dist` metres: all of them up to
-/// `THIN_FROM`, then fewer, down to 40% at the far edge.
-fn keep_share(dist: f32) -> f32 {
-    1.0 - 0.6 * ((dist - THIN_FROM) / (FAR_CULL - THIN_FROM)).clamp(0.0, 1.0)
+/// `thin_from`, then fewer, `thin_by` fewer at the far edge (High: 40%
+/// kept there).
+fn keep_share(dist: f32, p: &Profile) -> f32 {
+    1.0 - p.thin_by * ((dist - p.thin_from) / (p.far_cull - p.thin_from)).clamp(0.0, 1.0)
 }
 
 /// The level of detail for a tree first seen (back in view, or new).
 fn first_level(r: &Reach) -> u8 {
-    if r.thin > 0.0 || r.dist > FAR_CULL - 60.0 {
+    if r.thin > 0.0 || r.dist > r.far - 60.0 {
         THINNED
     } else if r.d < r.to_card {
         FULL
@@ -2052,8 +2049,8 @@ fn next_level(level: u8, r: &Reach) -> u8 {
         l = match l {
             FULL if r.d > r.to_card + LOD_SLACK => CARD,
             CARD if r.d < r.to_card - LOD_SLACK => FULL,
-            CARD if r.thin > THIN_SLACK || r.dist > FAR_CULL - 40.0 => THINNED,
-            THINNED if r.thin < -THIN_SLACK && r.dist < FAR_CULL - 80.0 => CARD,
+            CARD if r.thin > THIN_SLACK || r.dist > r.far - 40.0 => THINNED,
+            THINNED if r.thin < -THIN_SLACK && r.dist < r.far - 80.0 => CARD,
             _ => return l,
         };
     }
@@ -2073,16 +2070,11 @@ const UNIT_CARD_ALBEDO: u32 = 9;
 const UNIT_CARD_NORMAL: u32 = 10;
 const UNIT_CARD_DEPTH: u32 = 11;
 const UNIT_NOISE: u32 = 12;
+const UNIT_RELIEF: u32 = 13;
 /// Width and height of the noise texture (texels): its pattern repeats
 /// every this many cells of the finest noise, 24 m of tarmac grain.
 const NOISE_SIZE: usize = 1024;
 
-/// Objects further than this are hidden in the haze anyway.
-const FAR_CULL: f32 = 1600.0;
-/// Distant forest thins out from here on.
-const THIN_FROM: f32 = 400.0;
-/// Bushes and rocks are too small to see beyond this.
-const SMALL_CULL: f32 = 600.0;
 /// Things this close, and further by the length of their shadow, are kept
 /// even out of view: their shadows may fall into it.
 const KEEP_AROUND: f32 = 150.0;
@@ -2091,13 +2083,11 @@ const KEEP_AROUND: f32 = 150.0;
 /// a 25 degree slope, 6 times on a 30 degree one.
 const SLOPE_SHADOW: f32 = 6.0;
 
-/// Side of the square of grass that follows the camera, in metres.
-const GRASS_PATCH: f32 = 60.0;
-/// The sparse grass that reaches beyond the dense patch (and grows under
-/// it): the size of the patch it is spread over (centred with the dense
-/// one), and its tufts as a share of the dense patch's. The dense patch
-/// gives up `GRASS_DENSE_SHARE` of its tufts to make room for it.
-const GRASS_RING: f32 = 104.0;
+/// The grass: a dense square patch that follows the camera, and sparse grass
+/// beyond it (and under it) over a larger square centred with it (their
+/// sides: `Profile::grass_patch`, `grass_ring`). The sparse grass has this
+/// share of the dense patch's tufts; the dense patch gives up
+/// `GRASS_DENSE_SHARE` of its tufts to make room for it.
 const GRASS_RING_SHARE: f32 = 0.55;
 const GRASS_DENSE_SHARE: f32 = 0.87;
 
@@ -2479,6 +2469,7 @@ impl GlState {
                 }
             }
             let total = quality.grass();
+            let (patch, ring_side) = (quality.profile().grass_patch, quality.profile().grass_ring);
             let variants = [
                 (mesh::grass_tuft(6, 0, false, 1), 0.46),
                 (mesh::grass_tuft(7, 0, false, 2), 0.3),
@@ -2501,8 +2492,8 @@ impl GlState {
                 let mut seeds = Vec::with_capacity(n * 4);
                 for _ in 0..n {
                     seeds.extend_from_slice(&[
-                        next() * GRASS_PATCH,
-                        next() * GRASS_PATCH,
+                        next() * patch,
+                        next() * patch,
                         next() * std::f32::consts::TAU,
                         next(),
                     ]);
@@ -2531,8 +2522,8 @@ impl GlState {
                 let mut seeds = Vec::with_capacity(n * 4);
                 for _ in 0..n {
                     seeds.extend_from_slice(&[
-                        next() * GRASS_RING,
-                        next() * GRASS_RING,
+                        next() * ring_side,
+                        next() * ring_side,
                         next() * std::f32::consts::TAU,
                         next(),
                     ]);
@@ -2613,6 +2604,7 @@ impl GlState {
         let reach_x = len([m[0], m[4], m[8]]);
         let reach_y = len([m[1], m[5], m[9]]);
         let lod = f.quality.tree_lod();
+        let profile = f.quality.profile();
         let cards = self.card_tex.is_some();
         // Dissolves take real time, whatever the frame rate.
         let now = self
@@ -2689,8 +2681,8 @@ impl GlState {
             for inst in list.as_chunks::<INSTANCE_STRIDE>().0 {
                 let rel = sub([inst[0], inst[1], inst[2]], f.cam);
                 let dist = len(rel);
-                if dist > FAR_CULL
-                    || (small && dist > SMALL_CULL)
+                if dist > profile.far_cull
+                    || (small && dist > profile.small_cull)
                     || object.draw_to.is_some_and(|d| dist > d)
                 {
                     continue;
@@ -2747,9 +2739,10 @@ impl GlState {
                     // trees look the same, and masses of tiny trees are slow
                     // to draw. Which trees stay depends only on where they
                     // stand in the world; with some slack, so none flickers.
-                    thin: unit_hash((key.1, key.0 ^ 0x5bd1)) - keep_share(dist),
+                    thin: unit_hash((key.1, key.0 ^ 0x5bd1)) - keep_share(dist, &profile),
                     d,
                     dist,
+                    far: profile.far_cull,
                 };
                 let st = states.entry(key).or_insert_with(|| {
                     let l = first_level(&reach);
@@ -2770,7 +2763,7 @@ impl GlState {
                 let progress = ((now - st.since) / LOD_FADE_SECS).clamp(0.0, 1.0);
                 // Without cards, distant trees switch to the simple meshes.
                 let fading = progress < 1.0 && st.from != st.level && cards;
-                let keep = keep_share(dist);
+                let keep = keep_share(dist, &profile);
                 let mut grown = *inst;
                 let g = keep.sqrt().recip();
                 for k in [4, 5] {
@@ -2814,7 +2807,7 @@ impl GlState {
         // the near cascade, then the rest, so that cascade draws only the
         // first run (see `shadowed`).
         let near_vp = f.light_vp[0];
-        let r_unit = 1.0 / CASCADES[0].1;
+        let r_unit = 1.0 / f.quality.profile().cascades[0].1;
         let order = |list: &mut Vec<f32>, stride: usize, split: bool| -> [i32; 2] {
             let mut order: Vec<(bool, f32, usize)> = list
                 .chunks_exact(stride)
@@ -3095,6 +3088,47 @@ impl GlState {
             gl.bind_buffer(glow::ARRAY_BUFFER, None);
         }
         self.far_origin = origin;
+        Ok(())
+    }
+
+    /// Make the relief map for the distant land drawn now, if it has not
+    /// been made for it yet.
+    unsafe fn ensure_relief(&mut self, gl: &glow::Context) -> Result<(), String> {
+        let Some(far) = self.far_data.clone() else {
+            return Ok(());
+        };
+        if self.relief_at == Some((far.ox, far.oz)) {
+            return Ok(());
+        }
+        let heights = relief::map(&far);
+        unsafe {
+            if self.relief_tex.is_none() {
+                self.relief_tex = Some(gl.create_texture()?);
+            }
+            gl.active_texture(glow::TEXTURE0 + UNIT_RELIEF);
+            gl.bind_texture(glow::TEXTURE_2D, self.relief_tex);
+            gl.tex_image_2d(
+                glow::TEXTURE_2D,
+                0,
+                glow::R32F as i32,
+                relief::SIZE as i32,
+                relief::SIZE as i32,
+                0,
+                glow::RED,
+                glow::FLOAT,
+                glow::PixelUnpackData::Slice(Some(bytes(&heights))),
+            );
+            for (k, v) in [
+                (glow::TEXTURE_MIN_FILTER, glow::LINEAR),
+                (glow::TEXTURE_MAG_FILTER, glow::LINEAR),
+                (glow::TEXTURE_WRAP_S, glow::CLAMP_TO_EDGE),
+                (glow::TEXTURE_WRAP_T, glow::CLAMP_TO_EDGE),
+            ] {
+                gl.tex_parameter_i32(glow::TEXTURE_2D, k, v as i32);
+            }
+            gl.active_texture(glow::TEXTURE0);
+        }
+        self.relief_at = Some((far.ox, far.oz));
         Ok(())
     }
 
@@ -3555,7 +3589,7 @@ impl GlState {
                 p.v3(gl, name, v);
             }
             for (name, v) in [
-                ("u_fog", l.fog),
+                ("u_fog", l.fog * f.quality.profile().haze),
                 ("u_exposure", l.exposure),
                 ("u_desat", l.desat),
                 ("u_fog_falloff", l.fog_falloff),
@@ -3580,13 +3614,35 @@ impl GlState {
             p.v3(gl, "u_cloud_box", self.cloud_box);
             p.i1(gl, "u_ground", UNIT_GROUND as i32);
             p.i1(gl, "u_noise", UNIT_NOISE as i32);
+            // The relief map, centred on the distant land it was made for.
+            let relief = f.quality.profile().relief;
+            let map = self
+                .relief_at
+                .filter(|_| self.relief_tex.is_some() && relief != profile::Relief::NONE);
+            p.i1(gl, "u_relief_map", UNIT_RELIEF as i32);
+            match map {
+                Some((ox, oz)) => gl.uniform_4_f32(
+                    p.loc(gl, "u_relief_box"),
+                    (ox - f.origin.0) as f32,
+                    -(oz - f.origin.1) as f32,
+                    relief::HALF,
+                    1.0,
+                ),
+                None => gl.uniform_4_f32(p.loc(gl, "u_relief_box"), 0.0, 0.0, 0.0, 0.0),
+            }
+            p.f1(gl, "u_relief", relief.shade);
+            p.f1(
+                gl,
+                "u_relief_sun",
+                if relief.far_shadows { 1.0 } else { 0.0 },
+            );
             let ground = self.ground_map.is_some() && self.ground_min.is_some();
             p.f1(
                 gl,
                 "u_ground_half",
                 if ground { self.height_map[0] } else { 0.0 },
             );
-            let strength = if f.quality == Quality::Low {
+            let strength = if f.quality.shadow_res() == 0 {
                 0.0
             } else {
                 l.shadow
@@ -4146,6 +4202,12 @@ impl GlState {
                     return;
                 }
             }
+            if f.quality.profile().relief != profile::Relief::NONE {
+                if let Err(e) = self.ensure_relief(gl) {
+                    self.error = Some(e);
+                    return;
+                }
+            }
             // Whatever egui was drawing into is where the finished frame goes.
             let screen = gl.get_parameter_framebuffer(glow::DRAW_FRAMEBUFFER_BINDING);
             let view = info.viewport_in_pixels();
@@ -4200,7 +4262,7 @@ impl GlState {
             self.time_stage(gl, 0);
             self.cloud_pass(gl, f);
             self.ground_pass(gl, f);
-            let shadows = f.quality != Quality::Low && f.look.shadow > 0.0;
+            let shadows = f.quality.shadow_res() > 0 && f.look.shadow > 0.0;
             if shadows {
                 self.shadow_pass(gl, f);
             }
@@ -4218,6 +4280,10 @@ impl GlState {
             gl.bind_texture(glow::TEXTURE_2D, self.ground_map.as_ref().map(|m| m.tex));
             gl.active_texture(glow::TEXTURE0 + UNIT_NOISE);
             gl.bind_texture(glow::TEXTURE_2D, self.noise_tex);
+            if self.relief_tex.is_some() {
+                gl.active_texture(glow::TEXTURE0 + UNIT_RELIEF);
+                gl.bind_texture(glow::TEXTURE_2D, self.relief_tex);
+            }
             gl.active_texture(glow::TEXTURE0);
 
             // --- the scene ---------------------------------------------------
@@ -4295,7 +4361,8 @@ impl GlState {
                 self.common(gl, "grass", f);
                 let p = self.programs.get_mut("grass").unwrap();
                 let flat = norm([f.fwd[0], 0.0, f.fwd[2]]);
-                let ahead = GRASS_PATCH * 0.3;
+                let profile = f.quality.profile();
+                let ahead = profile.grass_patch * 0.3;
                 p.f2(
                     gl,
                     "u_centre",
@@ -4311,8 +4378,8 @@ impl GlState {
                 // shader's (x, -z) frame, split into whole patches and the
                 // rest, so it stays exact in single precision.
                 for (patch, outer, set) in [
-                    (GRASS_PATCH, 0.0, &self.grass),
-                    (GRASS_RING, 1.0, &self.grass_ring),
+                    (profile.grass_patch, 0.0, &self.grass),
+                    (profile.grass_ring, 1.0, &self.grass_ring),
                 ] {
                     let (shift, lap) = grass_anchor(f.origin, patch as f64);
                     p.f1(gl, "u_patch", patch);
@@ -4533,7 +4600,11 @@ impl GlState {
             p.f1(
                 gl,
                 "u_cheap",
-                if f.quality == Quality::High { 0.0 } else { 1.0 },
+                if f.quality.profile().cheap_blur {
+                    1.0
+                } else {
+                    0.0
+                },
             );
             let (mut src, mut sw, mut sh) = (t.color_tex, t.w, t.h);
             for (i, d) in t.down.iter().take(levels).enumerate() {
@@ -4580,7 +4651,7 @@ impl GlState {
             );
             let mut rays = 0.0;
             let mut sun_uv = [0.5, 0.5];
-            if sun_clip[3] > 0.0 && t.hdr && f.quality != Quality::Low {
+            if sun_clip[3] > 0.0 && t.hdr && f.quality.ray_samples() > 0 {
                 let (x, y) = (sun_clip[0] / sun_clip[3], sun_clip[1] / sun_clip[3]);
                 let off = x.abs().max(y.abs());
                 rays = f.look.rays * (1.0 - ((off - 0.9) / 0.8).clamp(0.0, 1.0));
@@ -4790,7 +4861,7 @@ mod tests {
             // The window of near land (more coarsely than the app's, to keep
             // the page small); everything from its centre, as the app draws.
             const WIN: usize = 129;
-            let win = geo.build_window(ahead.0, ahead.1, terrain::WINDOW_SIZE, WIN);
+            let win = geo.build_window(ahead.0, ahead.1, terrain::WINDOW_SIZE, WIN, Density::ONE);
             let rel = |p: [f64; 3]| [(p[0] - win.ox) as f32, p[1] as f32, -(p[2] - win.oz) as f32];
             let road: Vec<f32> = r
                 .points()
@@ -4964,9 +5035,10 @@ mod tests {
     fn trees_cast_into_the_near_cascade_only_where_their_shadow_falls_in_it() {
         let eye = [0.0, 1.6, 0.0];
         let fwd = [0.0, 0.0, 1.0];
-        let r_unit = 1.0 / CASCADES[0].1;
+        let cascades = Quality::High.profile().cascades;
+        let r_unit = 1.0 / cascades[0].1;
         let tree = |sun: V3, at: V3| {
-            let (vps, _) = shadow_cascades(eye, fwd, norm(sun), 2048.0);
+            let (vps, _) = shadow_cascades(eye, fwd, norm(sun), 2048.0, cascades);
             casts_into(&vps[0], at, 26.0, 8.0, r_unit)
         };
         // Overhead sun: only trees around the rider.
@@ -5023,11 +5095,14 @@ mod tests {
 
     #[test]
     fn trees_change_level_with_slack_and_never_flicker() {
+        let high = Quality::High.profile();
+        const FAR_CULL: f32 = 1600.0;
         let at = |d: f32, thin: f32| Reach {
             to_card: 100.0,
             thin,
             d,
             dist: d,
+            far: FAR_CULL,
         };
         assert_eq!(first_level(&at(30.0, -0.5)), FULL);
         assert_eq!(first_level(&at(200.0, -0.5)), CARD);
@@ -5059,8 +5134,8 @@ mod tests {
         assert!(shifts.iter().all(|&h| (0.0..1.0).contains(&h)));
         let mean = shifts.iter().sum::<f32>() / shifts.len() as f32;
         assert!((mean - 0.5).abs() < 0.05, "mean {mean}");
-        assert!((keep_share(100.0) - 1.0).abs() < 1e-6);
-        assert!((keep_share(FAR_CULL) - 0.4).abs() < 1e-6);
+        assert!((keep_share(100.0, &high) - 1.0).abs() < 1e-6);
+        assert!((keep_share(FAR_CULL, &high) - 0.4).abs() < 1e-6);
     }
 
     #[test]
@@ -5089,7 +5164,7 @@ mod tests {
     /// The grass shader's layout, in f32 as on the GPU: a tuft's world
     /// spot (x, -z) and its per-lap random value.
     fn tuft(seed: (f32, f32), cam_world: (f64, f64), origin: (f64, f64)) -> (f64, f64, f32) {
-        let patch = GRASS_PATCH;
+        let patch = Quality::High.profile().grass_patch;
         let fract = |v: f32| v - v.floor();
         let hash12 = |x: f32, y: f32| {
             let mut p = [fract(x * 0.1031), fract(y * 0.1031), fract(x * 0.1031)];
@@ -5294,7 +5369,8 @@ mod tests {
         let eye = [10.0, 3.0, -20.0];
         let fwd = norm([0.3, -0.1, -1.0]);
         for sun in [dir(2.3, 0.62), dir(2.3, 0.105), dir(1.1, 0.7)] {
-            let (vps, texels) = shadow_cascades(eye, fwd, sun, 2048.0);
+            let cascades = Quality::High.profile().cascades;
+            let (vps, texels) = shadow_cascades(eye, fwd, sun, 2048.0, cascades);
             assert!(texels[0] < texels[1]);
             // A point on the road 20 m ahead is inside the near cascade, one
             // 250 m ahead inside the far one.

@@ -24,7 +24,7 @@ fn arg_value<T>(
 
 impl App {
     /// The command-line switches that shape a benchmark run (and a demo ride):
-    /// `--quality low|medium|high` (this run only, not saved), `--cap N`,
+    /// `--quality low|medium|high|ultra` (this run only, not saved), `--cap N`,
     /// `--riders N`, `--layout bunch|spread`, `--kit same|mixed` and, for
     /// `--bench`, `--repeat N`.
     pub(super) fn run_args(&mut self, args: &[String]) {
@@ -36,9 +36,10 @@ impl App {
                 "low" => Some(crate::gfx::Quality::Low),
                 "medium" => Some(crate::gfx::Quality::Medium),
                 "high" => Some(crate::gfx::Quality::High),
+                "ultra" => Some(crate::gfx::Quality::Ultra),
                 _ => None,
             },
-            "use low, medium or high",
+            "use low, medium, high or ultra",
         );
         self.cap_arg = arg_value(args, "--cap", positive, "use a number of riders, 1 or more");
         let layout = arg_value(args, "--layout", Layout::parse, "use bunch or spread");
@@ -600,6 +601,53 @@ impl Bench {
             );
         }
         out
+    }
+}
+
+impl App {
+    /// `VELOFORGE_SHOT=<file.ppm>` (with `VELOFORGE_STILL`): once the land
+    /// and the trees have settled, save the window as a picture and quit,
+    /// for comparing pictures of the same spot (qualities, changes).
+    pub(super) fn still_shot(&mut self, ctx: &egui::Context) {
+        static SHOT: std::sync::OnceLock<Option<(String, Instant)>> = std::sync::OnceLock::new();
+        let Some((path, start)) = SHOT
+            .get_or_init(|| {
+                std::env::var("VELOFORGE_SHOT")
+                    .ok()
+                    .map(|p| (p, Instant::now()))
+            })
+            .as_ref()
+        else {
+            return;
+        };
+        ctx.request_repaint();
+        static ASKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        // Twelve seconds: the land window and the distant land built, and
+        // the trees' level-of-detail fades done.
+        if start.elapsed().as_secs_f32() > 12.0
+            && !ASKED.swap(true, std::sync::atomic::Ordering::Relaxed)
+        {
+            let path = path.clone();
+            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(
+                egui::ScreenshotCallback::new(move |image| {
+                    let [w, h] = image.size;
+                    let mut out = format!(
+                        "P6
+{w} {h}
+255
+"
+                    )
+                    .into_bytes();
+                    for p in &image.pixels {
+                        out.extend_from_slice(&[p.r(), p.g(), p.b()]);
+                    }
+                    if let Err(e) = std::fs::write(&path, out) {
+                        eprintln!("pedalmate: {path}: {e}");
+                    }
+                    std::process::exit(0);
+                }),
+            ));
+        }
     }
 }
 

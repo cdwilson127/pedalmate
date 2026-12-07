@@ -272,7 +272,51 @@ float sun_shadow_fast(vec3 p) {
     }
     return mix(1.0, vis, u_sm.x);
 }
-float sun_vis(vec3 p, vec3 n) { return sun_shadow(p, n) * cloud_shadow(p); }
+// The relief map (`relief.rs`): the land's heights out to the horizon,
+// centred at `u_relief_box.xy` and `u_relief_box.z` metres across each way
+// (`w` 0 when there is none); `u_relief` how strongly hollows are shaded,
+// `u_relief_sun` whether hills cast shadows from it (`Profile::relief`).
+uniform sampler2D u_relief_map;
+uniform vec4 u_relief_box;
+uniform float u_relief;
+uniform float u_relief_sun;
+float relief_height(vec2 xz) {
+    return texture(u_relief_map, (xz - u_relief_box.xy) / (2.0 * u_relief_box.z) + 0.5).r;
+}
+// Sunlight reaching `p` past the hills and mountains between it and the
+// sun, far beyond the shadow maps: stepping towards the sun over the map,
+// further each step, with slack for its coarse grid. Soft edged, as the
+// sun is not a point.
+float relief_shadow(vec3 p) {
+    if (u_relief_sun <= 0.0 || u_relief_box.w <= 0.0) return 1.0;
+    float fl = length(u_sun.xz);
+    if (fl < 1.0e-3 || u_sun.y <= 0.0) return 1.0;
+    vec2 dir = u_sun.xz / fl;
+    float rise = u_sun.y / fl;
+    float vis = 1.0;
+    float t = 50.0;
+    for (int i = 0; i < 26; i++) {
+        float above = p.y + rise * t - relief_height(p.xz + dir * t) + 6.0 + 0.004 * t;
+        vis = min(vis, clamp(0.5 + above / (0.022 * t), 0.0, 1.0));
+        t *= 1.27;
+        if (t > 15000.0 || vis <= 0.0) break;
+    }
+    return vis;
+}
+// Shading by the shape of the land round `p`: below 1 in valleys and
+// hollows (the sky's light reaches less of them), above 1 on ridges.
+float relief_ao(vec3 p) {
+    if (u_relief <= 0.0 || u_relief_box.w <= 0.0) return 1.0;
+    float s = 0.0;
+    for (int k = 0; k < 8; k++) {
+        float a = float(k) * 0.7853982 + 0.39;
+        vec2 o = vec2(cos(a), sin(a));
+        s += relief_height(p.xz + o * 110.0) * 0.6 + relief_height(p.xz + o * 330.0) * 0.4;
+    }
+    float hollow = s / 8.0 - p.y;
+    return clamp(1.0 - u_relief * hollow * 0.01, 0.3, 1.35);
+}
+float sun_vis(vec3 p, vec3 n) { return sun_shadow(p, n) * cloud_shadow(p) * relief_shadow(p); }
 
 // Sky light from above, light bounced off the ground from below.
 vec3 ambient(vec3 n) {
@@ -625,7 +669,7 @@ void main() {
     col *= 1.0 - 0.22 * u_wet;
 
     vec3 nb = normalize(n + vec3(n2 - 0.5, 0.0, n3 - 0.5) * 0.45 * detail + rib_dir * (ribs - 0.5) * 1.2 * rock);
-    float ao = 1.0 - 0.5 * smoothstep(0.3, 0.8, v_forest);
+    float ao = (1.0 - 0.5 * smoothstep(0.3, 0.8, v_forest)) * relief_ao(v_pos);
     float vis = sun_vis(v_pos, n);
     vec3 lit = shade(col, nb, ao, vis) + col * lamp_light(v_pos, n);
     // Snow glitters towards the sun.
@@ -1463,7 +1507,7 @@ void main() {
     vec3 col = mix(far_meadow(grass_albedo(patchy)), stone, rock);
     col = mix(col, vec3(0.025, 0.05, 0.022) * (0.8 + 0.4 * patchy), forest);
     col = mix(col, vec3(0.86, 0.89, 0.95), snow);
-    frag = out_col(mountain_haze(shade(col, n, v_mat.w, 1.0), v_pos));
+    frag = out_col(mountain_haze(shade(col, n, v_mat.w * relief_ao(v_pos), relief_shadow(v_pos)), v_pos));
 }
 "#;
 
