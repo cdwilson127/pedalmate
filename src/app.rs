@@ -569,7 +569,7 @@ impl App {
                     );
                     std::process::exit(2);
                 }
-                app.ride.distance = km * 1000.0;
+                app.ride.start_pos = km * 1000.0 + ride::START_OFFSET;
                 if let Some(b) = &mut app.bench {
                     b.from_km = km;
                 }

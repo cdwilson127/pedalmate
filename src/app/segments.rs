@@ -214,6 +214,12 @@ impl App {
     }
 
     pub(super) fn load_ghost(&mut self, h: &ride::Summary) {
+        // A ghost began at the start line: from anywhere else it would be
+        // shown the wrong stretch of road.
+        if self.ride.start_pos != ride::START_OFFSET {
+            self.notify("A ghost needs a ride from the start line");
+            return;
+        }
         let label = Self::ghost_label(h);
         let ghost = std::fs::read_to_string(&h.file)
             .ok()
