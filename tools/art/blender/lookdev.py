@@ -548,7 +548,7 @@ def setup_render():
     sc.render.resolution_x, sc.render.resolution_y = W, H
     sc.render.resolution_percentage = 100
     sc.view_settings.view_transform = 'AgX' if REAL else 'Standard'
-    sc.view_settings.exposure = -0.9 if REAL else -0.3
+    sc.view_settings.exposure = (-0.9 if REAL else -0.3) + (0.5 if TIME == 'sunset' else 0.0)
     try:
         sc.view_settings.look = 'AgX - Medium High Contrast' if REAL else 'None'
     except TypeError:
@@ -570,7 +570,7 @@ def setup_render():
 
 
 def sun_angles():
-    return {'day': (math.radians(42), math.radians(150)), 'sunset': (math.radians(7), math.radians(255))}[TIME]
+    return {'day': (math.radians(42), math.radians(150)), 'sunset': (math.radians(6), math.radians(118))}[TIME]
 
 
 def setup_world():
@@ -590,7 +590,7 @@ def setup_world():
                 break
             except TypeError:
                 continue
-        for k, v in (('sun_elevation', elev), ('sun_rotation', rot), ('sun_disc', True),
+        for k, v in (('sun_elevation', elev), ('sun_rotation', (math.pi / 2 - rot) % (2 * math.pi)), ('sun_disc', True),
                      ('altitude', 300.0), ('air_density', 1.0), ('aerosol_density', 1.6), ('dust_density', 1.6),
                      ('ozone_density', 1.0)):
             if hasattr(sky, k):
@@ -623,7 +623,9 @@ def setup_world():
         sun.data.energy = 3.5 if REAL else 2.6
         sun.data.color = (1.0, 0.62, 0.36)
     if hasattr(sun.data, 'shadow_maximum_resolution'):
-        sun.data.shadow_maximum_resolution = 0.01
+        # a low sun casts long shadows over kilometres of land: coarser shadow
+        # pages keep one frame's work short enough for the graphics driver
+        sun.data.shadow_maximum_resolution = 0.01 if TIME == 'day' else 0.06
 
 
 def haze():
@@ -709,8 +711,9 @@ def build_land(pal):
         return obj_from_bm(name, bm, (mat,))
 
     near = grid('land-near', -450, 450, -200, 1100, 3.0, pal['grass'])
-    grid('land-far', -3000, 3000, -1500, 4500, 40.0, pal['hills'],
+    far = grid('land-far', -3000, 3000, -1500, 4500, 40.0, pal['hills'],
          hole=lambda x, y: -440 < x < 440 and -190 < y < 1090)
+    far.visible_shadow = False
     # grass where the camera can see it: near the road ahead, not on it
     vg = near.vertex_groups.new(name='grass')
     for v in near.data.vertices:
@@ -747,6 +750,9 @@ def place_instances(src, where):
     for i, (loc, rz, s) in enumerate(where):
         o = bpy.data.objects.new(f'{src.name}.{i}', src.data)
         o.location, o.rotation_euler, o.scale = loc, (0, 0, rz), (s, s, s)
+        # far off, shadows are lost in the haze: only things near the road
+        # cast them (a low sun over everything was too much for one frame)
+        o.visible_shadow = math.hypot(loc.x - road_x(0.0), loc.y - 60.0) < 320
         bpy.context.scene.collection.objects.link(o)
 
 
