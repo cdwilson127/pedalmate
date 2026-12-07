@@ -1,0 +1,9 @@
+# Writes today's rider (full and coarse body), the classic bike and the
+# 17-bone skeleton to JSON for the rider look-dev scenes. Not part of the app.
+[package]
+name = "rider-export"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[workspace]
