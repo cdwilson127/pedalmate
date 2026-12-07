@@ -1,0 +1,34 @@
+{
+  "model": {
+    "name": "FLUX.2 [klein] 4B (distilled, fp8)",
+    "licence": "Apache-2.0",
+    "card": "https://huggingface.co/black-forest-labs/FLUX.2-klein-4B",
+    "files": {
+      "diffusion_models": "https://huggingface.co/black-forest-labs/FLUX.2-klein-4b-fp8/resolve/main/flux-2-klein-4b-fp8.safetensors",
+      "text_encoders": "https://huggingface.co/Comfy-Org/flux2-klein-4B/resolve/main/split_files/text_encoders/qwen_3_4b.safetensors",
+      "vae": "https://huggingface.co/Comfy-Org/flux2-dev/resolve/main/split_files/vae/flux2-vae.safetensors"
+    },
+    "sha256": {
+      "flux-2-klein-4b-fp8.safetensors": "97ED34FE0567E436200F2FAEE3939B88F2B5D99F8AF2A4DC16532C4245C0CCB6",
+      "qwen_3_4b.safetensors": "6C671498573AC2F7A5501502CCCE8D2B08EA6CA2F661C458E708F36B36EDFC5A",
+      "flux2-vae.safetensors": "D64F3A68E1CC4F9F4E29B6E0DA38A0204FE9A49F2D4053F0EC1FA1CA02F9C4B5"
+    },
+    "steps": 4,
+    "cfg": 1.0,
+    "size": 1024
+  },
+  "styles": {
+    "real": "top-down orthographic photograph of a surface filling the entire frame edge to edge, flat even overcast light, no shadows, no perspective, no objects, sharp, high detail: ",
+    "stylised": "stylised hand-painted game texture of a surface filling the entire frame edge to edge, painterly strokes, simple shapes, rich colour, top-down, even light, no outlines, no objects, no border: "
+  },
+  "materials": {
+    "ground": {"seed": 101, "tile": true, "what": "dense short pasture grass seen from directly above, a little clover, a few dry blades"},
+    "rock": {"seed": 202, "tile": true, "what": "rough natural weathered grey rock face with pale lichen spots, no joints, no tiles, no slabs"},
+    "asphalt": {"seed": 303, "tile": true, "what": "worn country road asphalt, fine grey aggregate, a few small cracks, no road markings"},
+    "bark": {"seed": 404, "tile": true, "what": "close-up of oak bark, deep vertical furrows, grey brown, bark fills the whole frame, no trunk edges"},
+    "leaves": {"seed": 505, "tile": false, "prompt": {
+      "real": "a dense cluster of fresh green oak leaves on a thin twig, botanical photograph, isolated on a pure white background, even light",
+      "stylised": "a round clump of many small hand-painted stylised green leaves, game asset, flat colours, isolated on a pure white background"
+    }}
+  }
+}

@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PedalMate look-dev: near-real or stylised</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@500;700;800&display=swap" rel="stylesheet">
+<style>
+/* VOICE: a photo editor's light table: the pictures do the talking.
+   IDEA: one scene, two styles: drag across each print to wipe from near-real to stylised.
+   COLOUR and TYPE: dark ground so the renders glow, ink #eef1f4, one yellow accent; Manrope. */
+:root{color-scheme:dark;--bg:#0d1114;--ink:#eef1f4;--mute:#9aa5b1;--line:#26303a;--hi:#ffd84a}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Manrope,system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(20px,3vw,44px) clamp(12px,2vw,28px);max-width:2600px;margin:0 auto}
+.text{max-width:1100px}
+h1{font-size:clamp(30px,4vw,48px);line-height:1.05;margin:0 0 12px;font-weight:800;text-wrap:balance}
+h2{font-size:26px;line-height:1.2;margin:40px 0 8px;font-weight:800}
+p,li{max-width:75ch}
+p{margin:0 0 12px}
+.lede{font-size:18px;color:var(--mute)}
+ul{padding-left:20px;margin:0 0 12px}
+table{border-collapse:collapse;margin:8px 0 16px}td,th{padding:6px 18px 6px 0;border-bottom:1px solid var(--line);text-align:left;font-variant-numeric:tabular-nums}
+th.n,td.n{text-align:right;white-space:nowrap}
+.small{font-size:14px;color:var(--mute)}
+.cmp{position:relative;margin:26px 0 4px;width:100%;overflow:hidden;border-radius:6px;background:#000;--x:50%;user-select:none}
+.cmp img{position:absolute;inset:0;width:100%;height:100%;display:block}
+.cmp .top{position:absolute;inset:0;clip-path:inset(0 0 0 var(--x))}
+.cmp .bar{position:absolute;top:0;bottom:0;left:var(--x);width:3px;margin-left:-1px;background:var(--hi);pointer-events:none;box-shadow:0 0 8px #0008}
+.cmp .bar::after{content:"◀ ▶";position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);background:var(--hi);color:#101418;font-size:13px;font-weight:800;padding:6px 9px;border-radius:20px;white-space:nowrap}
+.cmp input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:ew-resize;margin:0}
+.tag{position:absolute;top:12px;padding:4px 10px;border-radius:4px;background:#000a;font-weight:800;font-size:14px;pointer-events:none}
+.tag.l{left:12px}.tag.r{right:12px;color:var(--hi)}
+.cap{color:var(--mute);font-size:15px;margin:6px 0 0}
+.pair{display:grid;grid-template-columns:repeat(auto-fit,minmax(420px,1fr));gap:16px}
+figure{margin:0}
+.half img{width:100%;display:block;border-radius:6px}
+figcaption{color:var(--mute);font-size:14px;margin-top:6px}
+.texrow{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin:0 0 18px}
+.tex{display:grid;grid-template-columns:180px 1fr;gap:12px;align-items:start}
+.tex img{width:180px;height:180px;border-radius:4px;display:block}
+.tex figcaption{margin:0}
+.tex figcaption span{font-size:13px}
+@media (max-width:900px){.texrow{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<header class="band"><div class="text">
+<h1>Look-dev: near-real or stylised?</h1>
+<p class="lede">The same stretch of road, built and lit the same way, in two looks. Drag across each picture: left of the yellow line is near-real, right of it stylised. Everything here was made on SimRig (RX 9070 XT) by script: textures by a local image model (FLUX.2 [klein] 4B, Apache-2.0), shapes and pictures by Blender 5.2's real-time renderer (Eevee), which is close to what a game engine can draw.</p>
+<ul>
+<li><b>Near-real</b>: physical sky and sun, textures from photo-like prompts, leaf cards, fine grass, soft haze.</li>
+<li><b>Stylised</b>: painted textures, light in three flat bands, round leaf clumps, thin outlines, stronger haze.</li>
+</ul>
+<p class="small">Look-dev only: nothing here is in the app yet. Scenery, trees and walls are made by the script; no outside assets.</p>
+</div></header>
+<main class="band">
+<!--FIGURES-->
+<h2>Trees, walls and grass</h2>
+<p>Three trees (full detail; the lighter version and a two-picture card are made for distance), a 4 m dry-stone wall at three levels of detail, and a grass tuft. Each is also exported as a .glb model.</p>
+<div class="pair"><!--ASSETS--></div>
+<!--COUNTS-->
+<h2>Textures from the local image model</h2>
+<p>Each took about two seconds on the 9070 XT. Ground, rock, asphalt and bark are shown tiled 2 × 2 (made to repeat without a seam, with height, normal and roughness maps worked out from the picture); the leaves have their white background turned into transparency. The prompt is under each one.</p>
+<!--TEXTURES-->
+</main>
+<footer class="band small"><div class="text">Scripts: tools/art on the art-lookdev branch (textures/make_textures.py, blender/lookdev.py, page.py).</div></footer>
+<script>
+document.querySelectorAll('.cmp').forEach(f => {
+  const r = f.querySelector('input');
+  const set = () => f.style.setProperty('--x', r.value + '%');
+  r.addEventListener('input', set); set();
+});
+</script>
+</body>
+</html>
