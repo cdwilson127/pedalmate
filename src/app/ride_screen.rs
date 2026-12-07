@@ -705,6 +705,7 @@ impl App {
             }
         }
         let mut riders = vec![Figure {
+            key: crate::world::YOU,
             d: self.ride.route_pos(),
             lateral: mine,
             crank: self.ride.crank_angle,
@@ -726,10 +727,11 @@ impl App {
                 None => unreachable!(),
             };
             riders.push(Figure {
+                key: crate::world::COMPANION,
                 d: self.ride.route_pos() + gap,
                 lateral: theirs,
                 crank: self.ride.companion_crank,
-                speed: self.ride.speed,
+                speed: self.ride.companion_speed,
                 effort: self.ride.companion_effort,
                 pedalling: self.ride.companion_pedalling,
                 jersey,
