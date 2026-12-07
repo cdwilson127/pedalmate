@@ -104,6 +104,8 @@ pub struct Settings {
     /// The relay to ride with (`wss://host` or `host`). Empty: none, and
     /// nothing connects. No relay is built in.
     pub group_server: String,
+    /// Name tags over the other riders in the 3D view.
+    pub show_names: bool,
 }
 
 /// What heart rate zones are worked out from.
@@ -182,6 +184,7 @@ impl Default for Settings {
             gear: crate::gears::START_GEAR,
             rider_name: String::new(),
             group_server: String::new(),
+            show_names: true,
         }
     }
 }

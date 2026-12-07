@@ -104,6 +104,7 @@ impl App {
                 self.others.set_name(u.id, &crate::group::sim::name(u.id));
             }
         }
+        self.others.set_me(self.ride.route_pos());
         self.others.step(dt);
     }
 

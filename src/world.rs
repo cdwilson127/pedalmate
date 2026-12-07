@@ -447,6 +447,9 @@ pub struct Figure {
     pub bike: Option<Bike>,
     /// Name tag shown above the rider (companions only).
     pub tag: Option<String>,
+    /// How strongly the tag shows (0 to 1), already worked out for the
+    /// distance; none: the tag fades with the camera's distance itself.
+    pub tag_alpha: Option<f32>,
 }
 
 /// A rider's own kind of bike (`Figure::bike`).
@@ -839,7 +842,13 @@ impl World {
                     draw_rider(&mut cv, g, s, r.crank, r.jersey);
                     if let Some(tag) = &r.tag {
                         cv.flush();
-                        name_tag(cv.painter, Pos2::new(g.x, g.y - 1.75 * s), tag, c[2]);
+                        name_tag(
+                            cv.painter,
+                            Pos2::new(g.x, g.y - 1.75 * s),
+                            tag,
+                            c[2],
+                            r.tag_alpha,
+                        );
                     }
                 }
             }
@@ -1005,9 +1014,12 @@ impl World {
     }
 }
 
-/// A small rounded label over a companion's head; fades with distance.
-pub fn name_tag(painter: &Painter, at: Pos2, text: &str, dist: f64) {
-    let fade = (1.0 - (dist as f32 - 60.0) / 120.0).clamp(0.0, 1.0);
+/// A small rounded label over a rider's head. It fades with distance, or
+/// shows at `alpha` if the rider's list worked that out.
+pub fn name_tag(painter: &Painter, at: Pos2, text: &str, dist: f64, alpha: Option<f32>) {
+    let fade = alpha
+        .map(|a| a.clamp(0.0, 1.0))
+        .unwrap_or_else(|| (1.0 - (dist as f32 - 60.0) / 120.0).clamp(0.0, 1.0));
     if fade <= 0.0 {
         return;
     }

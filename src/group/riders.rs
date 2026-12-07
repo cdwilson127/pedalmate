@@ -4,7 +4,7 @@
 
 use crate::world::{Bike, Figure, REMOTE};
 use eframe::egui::Color32;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// How far ahead of an update a rider is guessed to be, at most (seconds).
 const LOOK_AHEAD: f64 = 2.0;
@@ -14,6 +14,37 @@ const EASE: f64 = 0.8;
 const SNAP: f64 = 25.0;
 /// Seconds unheard before a rider is let go.
 const LET_GO: f64 = 15.0;
+/// Name tags show over this many of the nearest riders (hidden ones never
+/// count), full strength within `TAG_FULL` metres of you and gone by
+/// `TAG_GONE`; a tag fades in or out over `TAG_FADE` seconds as a rider
+/// joins or leaves the nearest few.
+pub const TAG_NEAREST: usize = 6;
+const TAG_FULL: f64 = 15.0;
+const TAG_GONE: f64 = 45.0;
+const TAG_FADE: f64 = 0.4;
+
+/// The `n` candidates `(id, metres from you)` nearest to you, either side,
+/// nearest first (ties by id). Sorts `cands` in place.
+fn nearest(cands: &mut [(u32, f64)], n: usize) -> &[(u32, f64)] {
+    cands.sort_unstable_by(|a, b| a.1.abs().total_cmp(&b.1.abs()).then(a.0.cmp(&b.0)));
+    &cands[..n.min(cands.len())]
+}
+
+/// How much of a tag shows at `gap` metres from you: all of it up to
+/// `TAG_FULL`, none from `TAG_GONE`, a straight line between.
+fn distance_alpha(gap: f64) -> f32 {
+    ((TAG_GONE - gap.abs()) / (TAG_GONE - TAG_FULL)).clamp(0.0, 1.0) as f32
+}
+
+/// One step of a tag fading in (`on`) or out, `dt` seconds.
+fn fade_step(now: f32, on: bool, dt: f64) -> f32 {
+    let by = (dt / TAG_FADE) as f32;
+    if on {
+        (now + by).min(1.0)
+    } else {
+        (now - by).max(0.0)
+    }
+}
 
 /// What one message says about a rider.
 #[derive(Debug, Clone, Copy)]
@@ -51,6 +82,8 @@ pub struct Listed {
     pub d: f64,
     pub power: f32,
     pub jersey: Option<[u8; 3]>,
+    /// Hidden from the road by the rider (this ride only).
+    pub hidden: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -65,9 +98,20 @@ struct Rider {
     shown_lateral: f64,
     crank: f32,
     name: String,
+    /// How far in the tag has faded (0 to 1) for being among the nearest.
+    tag_fade: f32,
 }
 
 impl Rider {
+    /// The name, or "Rider N" if they gave none.
+    fn display_name(&self, id: u32) -> String {
+        if self.name.is_empty() {
+            format!("Rider {}", id + 1)
+        } else {
+            self.name.clone()
+        }
+    }
+
     /// Where the rider is guessed to be now.
     fn guess(&self, now: f64) -> f64 {
         if self.last.paused {
@@ -88,11 +132,23 @@ pub struct Riders {
     /// The route's length if it is a loop, for riders who report a
     /// position within one lap.
     lap: Option<f64>,
+    /// Riders you chose to hide, by their id in the room: kept only for
+    /// this ride, never sent anywhere.
+    hidden: BTreeSet<u32>,
+    /// Where you are along the road, for the tags (`set_me`).
+    me_d: f64,
+    /// Scratch for choosing the nearest riders, kept to avoid allocating.
+    near: Vec<(u32, f64)>,
 }
 
 impl Riders {
     pub fn set_lap(&mut self, lap: Option<f64>) {
         self.lap = lap;
+    }
+
+    /// Where you are along the road (metres), which tags are judged from.
+    pub fn set_me(&mut self, d: f64) {
+        self.me_d = d;
     }
 
     pub fn set_round_trip(&mut self, ms: f32) {
@@ -113,6 +169,26 @@ impl Riders {
     /// A rider who has left: gone from the road at once.
     pub fn remove(&mut self, id: u32) {
         self.riders.remove(&id);
+        // The id may go to someone else next.
+        self.hidden.remove(&id);
+    }
+
+    /// Hide a rider from the road and their name tag; they stay in the
+    /// list. An id nobody has is ignored.
+    pub fn hide(&mut self, id: u32) {
+        if self.riders.contains_key(&id) {
+            self.hidden.insert(id);
+        }
+    }
+
+    /// Bring a hidden rider back.
+    pub fn show(&mut self, id: u32) {
+        self.hidden.remove(&id);
+    }
+
+    #[cfg(test)]
+    fn is_hidden(&self, id: u32) -> bool {
+        self.hidden.contains(&id)
     }
 
     /// Change how a rider looks (their kit changed on the way).
@@ -125,6 +201,7 @@ impl Riders {
     /// Everyone gone: the connection was lost, or a new one starts.
     pub fn clear(&mut self) {
         self.riders.clear();
+        self.hidden.clear();
     }
 
     /// Who is around, for the riders list: where each is along the road
@@ -134,14 +211,11 @@ impl Riders {
             .iter()
             .map(|(&id, r)| Listed {
                 id,
-                name: if r.name.is_empty() {
-                    format!("Rider {}", id + 1)
-                } else {
-                    r.name.clone()
-                },
+                name: r.display_name(id),
                 d: r.shown_d,
                 power: r.last.power,
                 jersey: r.dress.jersey,
+                hidden: self.hidden.contains(&id),
             })
             .collect()
     }
@@ -171,6 +245,7 @@ impl Riders {
                         shown_lateral: u.lateral,
                         crank: 0.0,
                         name: String::new(),
+                        tag_fade: 0.0,
                     },
                 );
             }
@@ -178,11 +253,23 @@ impl Riders {
     }
 
     /// Move on `dt` seconds: ease everyone to where they are guessed to be,
-    /// turn their cranks and let go of those not heard from.
+    /// turn their cranks, let go of those not heard from and fade name tags.
     pub fn step(&mut self, dt: f64) {
         self.now += dt;
         let now = self.now;
         self.riders.retain(|_, r| now - r.arrived <= LET_GO);
+        self.hidden.retain(|id| self.riders.contains_key(id));
+        self.near.clear();
+        for (&id, r) in &self.riders {
+            if !self.hidden.contains(&id) {
+                self.near.push((id, r.shown_d - self.me_d));
+            }
+        }
+        let near = nearest(&mut self.near, TAG_NEAREST);
+        for (&id, r) in self.riders.iter_mut() {
+            let on = near.iter().any(|n| n.0 == id);
+            r.tag_fade = fade_step(r.tag_fade, on, dt);
+        }
         let k = 1.0 - (-dt / EASE).exp();
         for r in self.riders.values_mut() {
             let guess = r.guess(now);
@@ -201,12 +288,16 @@ impl Riders {
         }
     }
 
-    /// The riders as the 3D view draws them. `ftp` turns power into effort;
-    /// what a rider's dress leaves out is taken from `like`.
-    pub fn figures(&self, ftp: f32, like: &Figure) -> Vec<Figure> {
+    /// The riders as the 3D view draws them, those you hid left out.
+    /// `ftp` turns power into effort; what a rider's dress leaves out is
+    /// taken from `like`; `names` puts each name over their rider.
+    pub fn figures(&self, ftp: f32, like: &Figure, names: bool) -> Vec<Figure> {
         self.riders
             .iter()
+            .filter(|(id, _)| !self.hidden.contains(id))
             .map(|(&id, r)| {
+                let alpha = r.tag_fade * distance_alpha(r.shown_d - self.me_d);
+                let shown = names && alpha > 0.004;
                 let jersey = r
                     .dress
                     .jersey
@@ -223,7 +314,8 @@ impl Riders {
                     kit: r.dress.kit.or(like.kit),
                     paint: r.dress.paint.or(like.paint),
                     bike: r.dress.bike.or(like.bike),
-                    tag: None,
+                    tag: shown.then(|| r.display_name(id)),
+                    tag_alpha: shown.then_some(alpha),
                 }
             })
             .collect()
@@ -333,7 +425,7 @@ mod tests {
         run(&mut r, 3.0);
         assert!((r.shown(1) - 50.0).abs() < 1e-9, "paused does not drift");
         assert!(r.shown(2) > 50.0);
-        let f = r.figures(250.0, &like());
+        let f = r.figures(250.0, &like(), true);
         assert!(!f[0].pedalling && f[1].pedalling);
         run(&mut r, 13.0);
         assert_eq!(r.len(), 0, "unheard for 15 s");
@@ -364,6 +456,7 @@ mod tests {
             paint: None,
             bike: None,
             tag: None,
+            tag_alpha: None,
         }
     }
 
@@ -375,10 +468,140 @@ mod tests {
             ..Dress::default()
         };
         r.apply(update(7, 0.0, 5.0), dress);
-        let f = &r.figures(200.0, &like())[0];
+        let f = &r.figures(200.0, &like(), true)[0];
         assert_eq!(f.key, REMOTE + 7);
         assert_eq!(f.jersey, Color32::from_rgb(200, 0, 0));
         assert_eq!(f.kit, Some([[9; 3]; 4]));
         assert!((f.effort - 1.0).abs() < 1e-6);
+    }
+
+    fn named(r: &mut Riders, ids: &[u32]) {
+        for &id in ids {
+            r.apply(update(id, 0.0, 5.0), Dress::default());
+            r.set_name(id, &format!("Name {id}"));
+        }
+    }
+
+    #[test]
+    fn hiding_one_rider_takes_them_off_the_road_and_back() {
+        let mut r = Riders::default();
+        named(&mut r, &[1, 2]);
+        r.hide(1);
+        assert!(r.is_hidden(1) && !r.is_hidden(2));
+        let keys: Vec<u32> = r
+            .figures(200.0, &like(), true)
+            .iter()
+            .map(|f| f.key)
+            .collect();
+        assert_eq!(keys, [REMOTE + 2]);
+        // Still in the list, marked.
+        let l = r.listing();
+        assert_eq!(l.len(), 2);
+        assert!(l.iter().find(|x| x.id == 1).unwrap().hidden);
+        assert!(!l.iter().find(|x| x.id == 2).unwrap().hidden);
+        r.show(1);
+        assert_eq!(r.figures(200.0, &like(), true).len(), 2);
+    }
+
+    #[test]
+    fn hiding_is_for_this_ride_and_for_riders_who_are_there() {
+        let mut r = Riders::default();
+        named(&mut r, &[1, 2]);
+        r.hide(99);
+        assert!(!r.is_hidden(99), "an id nobody has is ignored");
+        r.hide(1);
+        r.hide(2);
+        // Someone leaves: whoever takes the id next is not hidden.
+        r.remove(1);
+        named(&mut r, &[1]);
+        assert!(!r.is_hidden(1) && r.is_hidden(2));
+        // A new room (or the end of the ride): nobody is hidden.
+        r.clear();
+        named(&mut r, &[2]);
+        assert!(!r.is_hidden(2));
+    }
+
+    #[test]
+    fn names_over_riders_follow_the_setting() {
+        let mut r = Riders::default();
+        named(&mut r, &[1]);
+        r.apply(update(2, 0.0, 5.0), Dress::default());
+        run(&mut r, 1.0);
+        let on = r.figures(200.0, &like(), true);
+        assert_eq!(on[0].tag.as_deref(), Some("Name 1"));
+        assert_eq!(on[1].tag.as_deref(), Some("Rider 3"));
+        assert_eq!(on[0].tag_alpha, Some(1.0));
+        assert!(r
+            .figures(200.0, &like(), false)
+            .iter()
+            .all(|f| f.tag.is_none()));
+    }
+
+    #[test]
+    fn the_nearest_are_chosen_either_side_nearest_first() {
+        let mut c = vec![(1, 30.0), (2, -5.0), (3, 12.0), (4, -12.0), (5, 100.0)];
+        let n = nearest(&mut c, 3);
+        assert_eq!(n, [(2, -5.0), (3, 12.0), (4, -12.0)]);
+        // Fewer than asked for: all of them. None: none.
+        let mut few = vec![(9, 4.0), (8, -1.0)];
+        assert_eq!(nearest(&mut few, 6).len(), 2);
+        assert!(nearest(&mut [], 6).is_empty());
+    }
+
+    #[test]
+    fn a_tag_is_full_near_gone_far_and_between_in_the_middle() {
+        assert_eq!(distance_alpha(0.0), 1.0);
+        assert_eq!(distance_alpha(-15.0), 1.0);
+        assert!((distance_alpha(30.0) - 0.5).abs() < 1e-6);
+        assert!((distance_alpha(-30.0) - 0.5).abs() < 1e-6);
+        assert_eq!(distance_alpha(45.0), 0.0);
+        assert_eq!(distance_alpha(500.0), 0.0);
+    }
+
+    #[test]
+    fn a_tag_fades_in_and_out_over_0_4_s() {
+        let mut a = 0.0;
+        a = fade_step(a, true, 0.1);
+        assert!((a - 0.25).abs() < 1e-6);
+        a = fade_step(a, true, 0.1);
+        assert!((a - 0.5).abs() < 1e-6);
+        assert_eq!(fade_step(a, true, 1.0), 1.0);
+        assert!((fade_step(1.0, false, 0.1) - 0.75).abs() < 1e-6);
+        assert_eq!(fade_step(0.1, false, 1.0), 0.0);
+    }
+
+    #[test]
+    fn only_the_nearest_six_show_names_and_hidden_ones_do_not_count() {
+        let mut r = Riders::default();
+        for id in 0..10 {
+            r.apply(update(id, id as f64 * 2.0, 0.0), Dress::default());
+        }
+        r.hide(0);
+        run(&mut r, 1.0);
+        let tagged: Vec<u32> = r
+            .figures(200.0, &like(), true)
+            .iter()
+            .filter(|f| f.tag.is_some())
+            .map(|f| f.key - REMOTE)
+            .collect();
+        assert_eq!(tagged, [1, 2, 3, 4, 5, 6]);
+        // Nobody's tag is shown past the fade edge.
+        r.set_me(-100.0);
+        run(&mut r, 1.0);
+        assert!(r
+            .figures(200.0, &like(), true)
+            .iter()
+            .all(|f| f.tag.is_none()));
+    }
+
+    #[test]
+    fn a_tag_that_joins_the_nearest_fades_in_instead_of_popping() {
+        let mut r = Riders::default();
+        named(&mut r, &[1]);
+        r.step(0.1);
+        let a = r.figures(200.0, &like(), true)[0].tag_alpha;
+        assert!(matches!(a, Some(v) if (v - 0.25).abs() < 1e-6), "{a:?}");
+        run(&mut r, 1.0);
+        assert_eq!(r.figures(200.0, &like(), true)[0].tag_alpha, Some(1.0));
     }
 }

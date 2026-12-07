@@ -24,12 +24,18 @@ const PAD: f32 = 14.0;
 /// The strip with the map and the profile: low, to leave the road.
 const STRIP: f32 = 80.0;
 /// A row of the riders list.
-const ROW_H: f32 = 21.0;
+const ROW_H: f32 = 24.0;
+/// The Hide / Show button on a row of the unfolded list, and the Names
+/// button in the header: wide enough to hit while riding.
+const HIDE_W: f32 = 52.0;
+const NAMES_W: f32 = 72.0;
 /// Rows shown folded: you and this many others (free ride, workout).
 const FOLDED_FREE: usize = 4;
 const FOLDED_WORKOUT: usize = 2;
 /// The list's header: "RIDERS · 14" and the fold control.
 const HEAD_H: f32 = 30.0;
+/// Room kept for the fold control ("Fewer ▴") at the header's right.
+const FOLD_W: f32 = 56.0;
 
 /// Which layout is on screen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -66,6 +72,10 @@ pub(super) fn old_hud() -> bool {
 /// One line of the riders list.
 #[derive(Debug, Clone, PartialEq)]
 struct Row {
+    /// The rider's id in the room; none for you.
+    id: Option<u32>,
+    /// Hidden from the road (dimmed in the list).
+    hidden: bool,
     name: String,
     /// Metres ahead of you (negative: behind); none for you.
     gap: Option<f64>,
@@ -87,6 +97,8 @@ fn rows_of(me: f64, you: Row, others: Vec<Listed>) -> Vec<Row> {
             (
                 o.d,
                 Row {
+                    id: Some(o.id),
+                    hidden: o.hidden,
                     colour: o.jersey.map_or(theme::rider_colour(o.id), |[r, g, b]| {
                         Color32::from_rgb(r, g, b)
                     }),
@@ -147,6 +159,45 @@ fn fit_text(
     r
 }
 
+/// The header's Names button: left of the fold control.
+fn names_rect(list: &ListPlan) -> Rect {
+    let h = list.header;
+    Rect::from_center_size(
+        Pos2::new(h.right() - 8.0 - FOLD_W - NAMES_W / 2.0, h.center().y),
+        Vec2::new(NAMES_W, HEAD_H - 6.0),
+    )
+}
+
+/// The Hide / Show button of the `i`th row shown.
+fn hide_rect(list: &ListPlan, i: usize) -> Rect {
+    let cy = list.rows.top() + (i as f32 + 0.5) * ROW_H;
+    Rect::from_center_size(
+        Pos2::new(list.header.right() - 8.0 - HIDE_W / 2.0, cy),
+        Vec2::new(HIDE_W, ROW_H - 3.0),
+    )
+}
+
+/// A small pill button with a word in it; lit when the pointer is over it.
+fn pill(painter: &egui::Painter, r: Rect, text: &str, colour: Color32, dim: bool) {
+    let over = painter
+        .ctx()
+        .pointer_hover_pos()
+        .is_some_and(|p| r.contains(p));
+    let fill = Color32::from_white_alpha(if over { 46 } else { 22 });
+    painter.rect_filled(r, CornerRadius::same(7), fill);
+    painter.text(
+        r.center(),
+        Align2::CENTER_CENTER,
+        text,
+        theme::semibold(scale::LABEL),
+        if dim {
+            colour.gamma_multiply(0.6)
+        } else {
+            colour
+        },
+    );
+}
+
 fn open_id() -> egui::Id {
     egui::Id::unique("pedalmate-riders-open")
 }
@@ -174,6 +225,8 @@ impl App {
         }
         let [r, g, b] = self.store.settings.jersey;
         let you = Row {
+            id: None,
+            hidden: false,
             name: "You".into(),
             gap: None,
             power: self.metrics.power3s(),
@@ -320,11 +373,15 @@ impl App {
 
     /// Click the list's header to fold or unfold it; scroll the unfolded
     /// list with the wheel. Nothing here needs a right-click.
-    pub(super) fn fork_hud_input(&self, ui: &mut egui::Ui, plan: &HudPlan) {
-        let Some(list) = plan.fork.as_ref().and_then(|f| f.list.as_ref()) else {
+    pub(super) fn fork_hud_input(&mut self, ui: &mut egui::Ui, plan: &HudPlan) {
+        let Some(extra) = plan.fork.as_ref() else {
             return;
         };
-        let ctx = ui.ctx();
+        let Some(list) = extra.list.as_ref() else {
+            return;
+        };
+        let ctx = ui.ctx().clone();
+        let ctx = &ctx;
         let resp = ui
             .interact(
                 list.header,
@@ -339,6 +396,54 @@ impl App {
             });
         if resp.clicked() {
             ctx.data_mut(|d| d.insert_temp(open_id(), !list.expanded));
+        }
+        // The buttons sit over the header and the rows, so they come after.
+        let names = ui
+            .interact(
+                names_rect(list),
+                ui.scope_id().with("pedalmate-riders-names"),
+                Sense::click(),
+            )
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_text(if self.store.settings.show_names {
+                "Turn off the names over riders"
+            } else {
+                "Show each rider's name over them"
+            });
+        if names.clicked() {
+            self.store.settings.show_names = !self.store.settings.show_names;
+            self.mark_dirty();
+        }
+        if list.expanded {
+            let rows = self.fork_rows();
+            for (i, row) in self
+                .shown_rows(list, &rows, extra.layout)
+                .iter()
+                .enumerate()
+            {
+                let Some(id) = row.id else { continue };
+                let r = hide_rect(list, i);
+                let tip = if row.hidden {
+                    format!("Show {} on the road again", row.name)
+                } else {
+                    format!("Hide {} from the road", row.name)
+                };
+                let resp = ui
+                    .interact(
+                        r,
+                        ui.scope_id().with(("pedalmate-riders-hide", id)),
+                        Sense::click(),
+                    )
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .on_hover_text(tip);
+                if resp.clicked() {
+                    if row.hidden {
+                        self.others.show(id);
+                    } else {
+                        self.others.hide(id);
+                    }
+                }
+            }
         }
         if list.expanded && list.total > list.fits {
             let over = ui.rect_contains_pointer(list.rows.union(list.header));
@@ -839,6 +944,29 @@ impl App {
         );
     }
 
+    /// The rows on show: the nearest few when folded, or the scrolled window
+    /// of everyone.
+    fn shown_rows(&self, list: &ListPlan, rows: &[Row], layout: Layout) -> Vec<Row> {
+        if list.expanded {
+            let max = list.total.saturating_sub(list.fits) as f32;
+            let at = self
+                .egui_ctx
+                .data(|d| d.get_temp::<f32>(scroll_id()))
+                .unwrap_or(0.0)
+                .clamp(0.0, max) as usize;
+            rows.iter().skip(at).take(list.fits).cloned().collect()
+        } else {
+            let others = match layout {
+                Layout::Free => FOLDED_FREE,
+                Layout::Workout => FOLDED_WORKOUT,
+            };
+            folded(rows, others)
+                .into_iter()
+                .take(list.fits.max(1))
+                .collect()
+        }
+    }
+
     /// The riders list under the speed: folded to the nearest few, or all.
     fn fork_list(
         &self,
@@ -867,10 +995,11 @@ impl App {
             (None, Layout::Free) => format!("RIDERS · {}", rows.len()),
             (None, Layout::Workout) => format!("Group · {} riding", rows.len()),
         };
-        painter.text(
+        let names = names_rect(list);
+        fit_text(
+            &painter,
             Pos2::new(x0, mid),
-            Align2::LEFT_CENTER,
-            title,
+            &title,
             theme::semibold(match layout {
                 Layout::Free => scale::LABEL,
                 Layout::Workout => scale::BODY,
@@ -879,6 +1008,15 @@ impl App {
                 Layout::Free => theme::HUD_DIM,
                 Layout::Workout => theme::TEXT,
             },
+            names.left() - 6.0 - x0,
+        );
+        let on = self.store.settings.show_names;
+        pill(
+            &painter,
+            names,
+            if on { "Names on" } else { "Names off" },
+            theme::TEXT,
+            !on,
         );
         // Unfolding is a plain button, not a right-click.
         painter.text(
@@ -892,27 +1030,9 @@ impl App {
             theme::medium(scale::LABEL),
             theme::YOU,
         );
-        let shown: Vec<Row> = if list.expanded {
-            let max = list.total.saturating_sub(list.fits) as f32;
-            let at = self
-                .egui_ctx
-                .data(|d| d.get_temp::<f32>(scroll_id()))
-                .unwrap_or(0.0)
-                .clamp(0.0, max) as usize;
-            rows.iter().skip(at).take(list.fits).cloned().collect()
-        } else {
-            let others = match layout {
-                Layout::Free => FOLDED_FREE,
-                Layout::Workout => FOLDED_WORKOUT,
-            };
-            folded(rows, others)
-                .into_iter()
-                .take(list.fits.max(1))
-                .collect()
-        };
-        for (i, row) in shown.iter().enumerate() {
+        for (i, row) in self.shown_rows(list, rows, layout).iter().enumerate() {
             let cy = list.rows.top() + (i as f32 + 0.5) * ROW_H;
-            self.fork_row(&painter, row, cy, x0, x1);
+            self.fork_row(&painter, row, cy, x0, x1, list.expanded);
         }
         if list.expanded && list.total > list.fits {
             let max = list.total - list.fits;
@@ -938,8 +1058,27 @@ impl App {
     }
 
     /// One rider: a colour chip, the name (cut with "…" if long), power
-    /// and how far ahead or behind.
-    fn fork_row(&self, painter: &egui::Painter, row: &Row, cy: f32, x0: f32, x1: f32) {
+    /// and how far ahead or behind; in the unfolded list, a button to hide
+    /// them from the road (a hidden rider's row is dimmed, with Show).
+    fn fork_row(
+        &self,
+        painter: &egui::Painter,
+        row: &Row,
+        cy: f32,
+        x0: f32,
+        x1: f32,
+        buttons: bool,
+    ) {
+        let dim = |c: Color32| {
+            if row.hidden {
+                c.gamma_multiply(0.45)
+            } else {
+                c
+            }
+        };
+        let full_x1 = x1;
+        // Everyone's numbers stop short of the buttons' column.
+        let x1 = if buttons { x1 - HIDE_W - 6.0 } else { x1 };
         if row.you() {
             painter.rect_filled(
                 Rect::from_min_max(
@@ -951,11 +1090,11 @@ impl App {
             );
         }
         let chip = Rect::from_center_size(Pos2::new(x0 + 5.0, cy), Vec2::splat(10.0));
-        painter.rect_filled(chip, CornerRadius::same(3), row.colour);
+        painter.rect_filled(chip, CornerRadius::same(3), dim(row.colour));
         painter.rect_stroke(
             chip,
             CornerRadius::same(3),
-            Stroke::new(1.0, Color32::from_white_alpha(90)),
+            Stroke::new(1.0, dim(Color32::from_white_alpha(90))),
             StrokeKind::Inside,
         );
         let gap = match row.gap {
@@ -964,7 +1103,7 @@ impl App {
                 Align2::RIGHT_CENTER,
                 fmt_gap(g),
                 theme::semibold(scale::BODY),
-                theme::TEXT,
+                dim(theme::TEXT),
             ),
             None => painter.text(
                 Pos2::new(x1, cy),
@@ -981,7 +1120,7 @@ impl App {
                 Align2::RIGHT_CENTER,
                 format!("{p:.0} W"),
                 theme::regular(scale::LABEL),
-                theme::HUD_DIM,
+                dim(theme::HUD_DIM),
             );
             right = w.left() - 8.0;
         }
@@ -994,9 +1133,22 @@ impl App {
             } else {
                 theme::medium(scale::BODY)
             },
-            if row.you() { theme::YOU } else { theme::TEXT },
+            dim(if row.you() { theme::YOU } else { theme::TEXT }),
             right - (x0 + 16.0),
         );
+        if buttons && row.id.is_some() {
+            let r = Rect::from_center_size(
+                Pos2::new(full_x1 - HIDE_W / 2.0, cy),
+                Vec2::new(HIDE_W, ROW_H - 3.0),
+            );
+            pill(
+                painter,
+                r,
+                if row.hidden { "Show" } else { "Hide" },
+                if row.hidden { theme::YOU } else { theme::TEXT },
+                false,
+            );
+        }
     }
 }
 
@@ -1011,11 +1163,14 @@ mod tests {
             d,
             power: 200.0,
             jersey: None,
+            hidden: false,
         }
     }
 
     fn you() -> Row {
         Row {
+            id: None,
+            hidden: false,
             name: "You".into(),
             gap: None,
             power: Some(180.0),

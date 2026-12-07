@@ -218,6 +218,21 @@ impl App {
                 .color(theme::TEXT_DIM),
             );
         });
+        card(ui, "On the road", |ui| {
+            row(
+                ui,
+                "Names over riders",
+                "Show each rider's name over them in the 3D view. The riders list                  has the same button.",
+                |ui| {
+                    if ui
+                        .checkbox(&mut self.store.settings.show_names, "Show names")
+                        .changed()
+                    {
+                        self.mark_dirty();
+                    }
+                },
+            );
+        });
         if let Some(text) = self.group_status_text() {
             card(ui, "Connection", |ui| {
                 ui.label(text);
