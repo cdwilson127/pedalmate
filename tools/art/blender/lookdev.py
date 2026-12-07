@@ -577,6 +577,9 @@ def setup_render():
         ls.linestyle.alpha = 0.75
         if hasattr(vl.freestyle_settings, 'crease_angle'):
             vl.freestyle_settings.crease_angle = math.radians(120)
+        vl.freestyle_settings.use_culling = True
+        ls.select_by_collection = WHAT == 'scene'  # the asset sheet outlines everything
+        ls.collection = outlined()
 
 
 def sun_angles():
@@ -778,6 +781,19 @@ def place_instances(src, where):
         # cast them (a low sun over everything was too much for one frame)
         o.visible_shadow = math.hypot(loc.x - road_x(0.0), loc.y - 60.0) < 320
         bpy.context.scene.collection.objects.link(o)
+        if o.visible_shadow:
+            outlined().objects.link(o)
+
+
+def outlined():
+    """The things the stylised look outlines: trees and walls near the road.
+    Outlining the land, its grass and every far tree ran Freestyle out of
+    memory (40 GB) on SimRig."""
+    col = bpy.data.collections.get('outlined')
+    if col is None:
+        col = bpy.data.collections.new('outlined')
+        bpy.context.scene.collection.children.link(col)
+    return col
 
 
 def build_scene():
