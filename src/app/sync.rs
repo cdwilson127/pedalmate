@@ -177,6 +177,10 @@ impl App {
             "adjust_label": adjust_label,
             "adjust_value": adjust_value,
             "view_3d": s.view_3d,
+            "riders": {
+                "count": self.others.len(),
+                "hidden": self.riders_hidden,
+            },
             // The phone has room for the teeth; the gear number and any
             // note go in the caption above.
             "gear": self.gear_status().map(|_| crate::gears::teeth(s.gear)),

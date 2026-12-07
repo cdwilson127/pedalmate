@@ -265,6 +265,9 @@ pub struct App {
     /// `--riders`: simulated riders, and the store they ride through.
     crowd: Option<crate::group::sim::Crowd>,
     others: crate::group::riders::Riders,
+    /// The other riders hidden from the 3D world (the phone remote's
+    /// Show/Hide riders button): for this run only, never saved.
+    riders_hidden: bool,
     /// Riding with others over a relay: only a ride the rider joined.
     group: crate::group::Link,
     /// Home's look at who is riding where (never joins a room).
@@ -454,6 +457,7 @@ impl App {
             cap_arg: None,
             crowd: None,
             others: Default::default(),
+            riders_hidden: false,
             group: Default::default(),
             lobby: Default::default(),
             join_group: false,
@@ -826,6 +830,7 @@ impl App {
                 _ if self.can_start() => self.ride.start(),
                 _ => {}
             },
+            Action::Riders => self.riders_hidden = !self.riders_hidden,
             Action::Skip => {
                 if self.ride.mode == Mode::Workout
                     && self.ride_active()

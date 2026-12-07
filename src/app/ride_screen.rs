@@ -735,7 +735,9 @@ impl App {
                 tag: Some(tag),
             });
         }
-        if self.others.len() > 0 {
+        // The phone remote's Show/Hide riders button hides the others; your
+        // rider, the pacer and the ghost stay.
+        if !self.riders_hidden && self.others.len() > 0 {
             let others = self.others.figures(self.store.settings.ftp, &riders[0]);
             riders.extend(others);
         }

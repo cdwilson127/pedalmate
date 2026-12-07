@@ -20,6 +20,8 @@ pub const DEFAULT_PORT: u16 = 8642;
 pub enum Action {
     /// Start, pause or resume (like Space).
     Toggle,
+    /// Show or hide the other riders.
+    Riders,
     /// Harder / easier: intensity, slope, difficulty or heart rate target.
     Up,
     Down,
@@ -40,6 +42,7 @@ impl Action {
     fn parse(s: &str) -> Option<Action> {
         Some(match s {
             "toggle" => Action::Toggle,
+            "riders" => Action::Riders,
             "up" => Action::Up,
             "down" => Action::Down,
             "skip" => Action::Skip,
@@ -387,10 +390,12 @@ header { display:flex; align-items:center; justify-content:space-between; gap:10
 button { font:inherit; color:var(--text); background:var(--card); border:1px solid var(--line); border-radius:16px; padding:16px; font-size:18px; font-weight:600; touch-action:manipulation; }
 button:active { transform:scale(.98); filter:brightness(1.25); }
 button:disabled { opacity:.35; }
-#toggle { background:var(--go); border-color:transparent; color:#fff; font-size:22px; padding:20px; display:flex; align-items:center; justify-content:center; gap:12px; box-shadow:0 6px 22px #28a85e40; }
+#toggle, #riders { font-size:22px; padding:20px; display:flex; align-items:center; justify-content:center; gap:12px; }
+#toggle { background:var(--go); border-color:transparent; color:#fff; box-shadow:0 6px 22px #28a85e40; }
 #toggle::before { content:""; width:0; height:0; border-left:16px solid #fff; border-top:10px solid transparent; border-bottom:10px solid transparent; }
 #toggle.pause { background:var(--card-hi); box-shadow:none; }
 #toggle.pause::before { width:14px; height:18px; border:0; background:linear-gradient(90deg,#fff 0 35%,transparent 35% 65%,#fff 65%); }
+#riders { background:var(--card-hi); }
 .adjust { display:grid; grid-template-columns:76px 1fr 76px; gap:10px; align-items:center; background:var(--card); border:1px solid var(--line); border-radius:16px; padding:8px; }
 .adjust .mid { text-align:center; }
 .adjust .mid .k { font-size:11px; font-weight:600; color:var(--dim); text-transform:uppercase; letter-spacing:.7px; }
@@ -432,6 +437,7 @@ button:disabled { opacity:.35; }
 <div id="companion"></div>
 <div class="controls">
   <button id="toggle" onclick="act('toggle')"><span id="toggle-t">Start</span></button>
+  <button id="riders" onclick="act('riders')" disabled><span id="riders-t">No other riders</span></button>
   <div class="adjust">
     <button onclick="act('down')" aria-label="Easier">−</button>
     <div class="mid"><div class="k" id="adj-k">Intensity</div><div class="v" id="adj-v">100%</div></div>
@@ -505,6 +511,11 @@ function render(s) {
   $('toggle-t').textContent = s.state === 'running' ? 'Pause' : s.state === 'paused' ? 'Resume' : 'Start';
   t.className = s.state === 'running' ? 'pause' : '';
   t.disabled = s.state === 'ready' && !s.can_start;
+  const riders = s.riders || { count: 0, hidden: false };
+  $('riders-t').textContent = riders.count
+    ? (riders.hidden ? 'Show riders (' : 'Hide riders (') + riders.count + ')'
+    : 'No other riders';
+  $('riders').disabled = !riders.count;
   $('gears').style.display = s.gear ? 'grid' : 'none';
   $('gear-k').textContent = s.gear_note || 'Gear';
   $('gear-v').textContent = s.gear || '';
@@ -628,6 +639,39 @@ mod tests {
         s.read_to_end(&mut icon).unwrap();
         assert!(icon.starts_with(b"HTTP/1.1 200"));
         assert!(icon.ends_with(ICON) && ICON.starts_with(b"\x89PNG"));
+    }
+
+    #[test]
+    fn show_hide_riders_action() {
+        let port = 18643;
+        let woken = Arc::new(AtomicBool::new(false));
+        let w = woken.clone();
+        let r = Remote::start(port, "abc23456".into(), move || {
+            w.store(true, Ordering::Relaxed)
+        })
+        .unwrap();
+        r.set_state("{\"state\":\"ready\"}".into());
+
+        assert_eq!(Action::parse("riders"), Some(Action::Riders));
+        let page = request(port, "GET /?k=abc23456 HTTP/1.1\r\n\r\n");
+        assert!(page.starts_with("HTTP/1.1 200"));
+        assert!(page.contains("<button id=\"riders\" onclick=\"act('riders')\""));
+        // It sits right under the big Start/Pause button.
+        let at = page.find("id=\"riders\"").unwrap();
+        assert!(page.find("id=\"toggle\"").unwrap() < at);
+        assert!(at < page.find("class=\"adjust\"").unwrap());
+
+        let denied = request(port, "POST /api/do?a=riders&k=nope HTTP/1.1\r\n\r\n");
+        assert!(denied.starts_with("HTTP/1.1 403"), "{denied}");
+        assert!(r.rx.try_recv().is_err());
+
+        let ok = request(port, "POST /api/do?k=abc23456&a=riders HTTP/1.1\r\n\r\n");
+        assert!(ok.starts_with("HTTP/1.1 200"), "{ok}");
+        assert_eq!(
+            r.rx.recv_timeout(Duration::from_secs(1)),
+            Ok(Action::Riders)
+        );
+        assert!(woken.load(Ordering::Relaxed));
     }
 
     #[test]
