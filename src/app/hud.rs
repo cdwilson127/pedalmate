@@ -36,6 +36,8 @@ pub(super) struct HudPlan {
     pub(super) middle: f32,
     /// Set by PedalMate's own HUD.
     pub(super) fork: Option<super::fork_hud::Extra>,
+    /// The frames-a-second and network readouts, top right.
+    pub(super) status: Vec<(Rect, super::status_hud::Readout)>,
 }
 
 impl HudPlan {
@@ -49,6 +51,7 @@ impl HudPlan {
         ];
         g.extend(self.banner.map(|b| (b, RADIUS)));
         g.extend(self.warning.map(|w| (w, 10.0)));
+        g.extend(self.status.iter().map(|&(r, _)| (r, 9.0)));
         g
     }
 }
@@ -267,13 +270,15 @@ impl App {
         let strip_top = view.bottom() - MARGIN - STRIP_H;
         // On a short window the side panels give way to the strip.
         let room = (strip_top - 10.0 - top).max(120.0);
+        let status = self.status_plan(view.right() - MARGIN, top);
+        let below = Self::status_room(&status);
         let left = Rect::from_min_size(
             Pos2::new(view.left() + MARGIN, top),
             Vec2::new(PANEL_W, left_h.min(room)),
         );
         let right = Rect::from_min_size(
-            Pos2::new(view.right() - MARGIN - PANEL_W, top),
-            Vec2::new(PANEL_W, right_h.min(room)),
+            Pos2::new(view.right() - MARGIN - PANEL_W, top + below),
+            Vec2::new(PANEL_W, right_h.min(room - below)),
         );
         let map = Rect::from_min_size(
             Pos2::new(view.left() + MARGIN, strip_top),
@@ -296,6 +301,7 @@ impl App {
                 .map(|_| Self::banner_rect(view, true)),
             middle: Self::hud_middle_width(view),
             fork: None,
+            status,
         }
     }
 
@@ -364,6 +370,7 @@ impl App {
         if let Some(b) = plan.banner {
             Self::paint_banner(&painter, b, self.banner_lines());
         }
+        self.paint_status(&painter, &plan.status);
         self.paint_overlays(&painter, view, plan);
     }
 

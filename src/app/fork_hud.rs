@@ -215,8 +215,12 @@ impl App {
             right_h += 50.0;
         }
 
+        // The readouts sit at the top right, the panel under them.
+        let status = self.status_plan(view.right() - MARGIN, top);
+        let below = Self::status_room(&status);
         let rows = self.fork_rows();
-        let right_top = top;
+        let right_top = top + below;
+        let room_right = room - below;
         let mut list = None;
         if !rows.is_empty() {
             let expanded = self.fork_open();
@@ -226,7 +230,9 @@ impl App {
             }
             .min(rows.len());
             let head_top = right_top + right_h;
-            let left_over = ((room - right_h - HEAD_H - 10.0) / ROW_H).floor().max(2.0) as usize;
+            let left_over = ((room_right - right_h - HEAD_H - 10.0) / ROW_H)
+                .floor()
+                .max(2.0) as usize;
             // When the list is longer than the room, its last line says
             // there is more, and the wheel scrolls it.
             let (shown, fits) = if expanded {
@@ -264,7 +270,7 @@ impl App {
         );
         let right = Rect::from_min_size(
             Pos2::new(view.right() - MARGIN - side, right_top),
-            Vec2::new(side, right_h.min(room)),
+            Vec2::new(side, right_h.min(room_right)),
         );
         let map = Rect::from_min_size(
             Pos2::new(view.left() + MARGIN, strip_top),
@@ -287,6 +293,7 @@ impl App {
                 .map(|_| Self::banner_rect(view, true)),
             middle: (view.width() - 2.0 * (side + MARGIN + 6.0)).max(300.0),
             fork: Some(Extra { layout, list }),
+            status,
         }
     }
 
@@ -378,6 +385,7 @@ impl App {
         if let Some(b) = plan.banner {
             Self::paint_banner(painter, b, self.fork_banner_lines(extra.layout));
         }
+        self.paint_status(painter, &plan.status);
         self.paint_overlays(painter, view, plan);
     }
 

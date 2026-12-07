@@ -58,6 +58,9 @@ struct Shared {
     /// Latest ride state as JSON, updated by the app.
     state: Mutex<String>,
     last_seen: Mutex<Option<Instant>>,
+    /// The phone's own measure of a request's round trip (it sends the
+    /// last one with the next poll), smoothed; milliseconds.
+    round_trip: Mutex<Option<f32>>,
     stop: AtomicBool,
     actions: Mutex<Sender<Action>>,
     wake: Box<dyn Fn() + Send + Sync>,
@@ -94,6 +97,7 @@ impl Remote {
             token,
             state: Mutex::new("{}".into()),
             last_seen: Mutex::new(None),
+            round_trip: Mutex::new(None),
             stop: AtomicBool::new(false),
             actions: Mutex::new(tx),
             wake: Box::new(wake),
@@ -136,6 +140,21 @@ impl Remote {
             .is_some_and(|t| t.elapsed() < Duration::from_secs(4))
     }
 
+    /// How the link to the phone is doing: when it last asked for the
+    /// numbers and the round trip it measured.
+    pub fn link(&self) -> Link {
+        Link {
+            since_seen: self
+                .shared
+                .last_seen
+                .lock()
+                .ok()
+                .and_then(|t| *t)
+                .map(|t| t.elapsed()),
+            round_trip_ms: self.shared.round_trip.lock().ok().and_then(|r| *r),
+        }
+    }
+
     pub fn url(&self) -> String {
         let host = local_ip()
             .map(|ip| ip.to_string())
@@ -147,6 +166,63 @@ impl Remote {
 impl Drop for Remote {
     fn drop(&mut self) {
         self.shared.stop.store(true, Ordering::Relaxed);
+    }
+}
+
+/// The phone remote's link as last heard.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Link {
+    /// How long ago the phone last asked for the numbers (None: never).
+    pub since_seen: Option<Duration>,
+    /// The phone's measure of a request there and back, smoothed (None:
+    /// not measured yet, or a page from before it was measured).
+    pub round_trip_ms: Option<f32>,
+}
+
+/// How good a link is, as the ride screen shows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Quality {
+    Good,
+    Fair,
+    Poor,
+    Offline,
+}
+
+impl Quality {
+    pub fn label(self) -> &'static str {
+        match self {
+            Quality::Good => "Good",
+            Quality::Fair => "Fair",
+            Quality::Poor => "Poor",
+            Quality::Offline => "Offline",
+        }
+    }
+}
+
+impl Link {
+    /// The phone asks four times a second, so a gap of a second means
+    /// answers are stalling, and four seconds means it has gone (asleep,
+    /// out of Wi-Fi, page closed). Otherwise the round trip decides:
+    /// under 80 ms is good, under 250 ms fair.
+    pub fn quality(&self) -> Quality {
+        let Some(gap) = self.since_seen else {
+            return Quality::Offline;
+        };
+        let gap = gap.as_secs_f32();
+        if gap >= 4.0 {
+            return Quality::Offline;
+        }
+        if gap >= 1.0 {
+            return Quality::Poor;
+        }
+        match self.round_trip_ms {
+            Some(ms) if ms < 80.0 => Quality::Good,
+            Some(ms) if ms < 250.0 => Quality::Fair,
+            Some(_) => Quality::Poor,
+            // An older page that doesn't measure: judge by the gap alone.
+            None if gap < 0.6 => Quality::Good,
+            None => Quality::Fair,
+        }
     }
 }
 
@@ -216,6 +292,13 @@ fn handle(mut stream: TcpStream, s: &Shared) -> std::io::Result<()> {
         ("GET", "/api/state") if authorised => {
             if let Ok(mut t) = s.last_seen.lock() {
                 *t = Some(Instant::now());
+            }
+            // The page's last round trip; a few readings smooth it.
+            let rtt = query_param(query, "rtt")
+                .and_then(|v| v.parse::<f32>().ok())
+                .filter(|ms| ms.is_finite() && (0.0..=60_000.0).contains(ms));
+            if let (Some(ms), Ok(mut r)) = (rtt, s.round_trip.lock()) {
+                *r = Some(r.map_or(ms, |old| old + (ms - old) * 0.3));
             }
             let state = s.state.lock().map(|j| j.clone()).unwrap_or_default();
             ("200 OK", "application/json", state.into_bytes())
@@ -436,15 +519,19 @@ function render(s) {
 // One request at a time, a fresh one about four times a second. A slow
 // answer is given up after two seconds rather than queued behind, and an
 // answer older than one already shown is dropped.
-let asked = 0, shown = 0;
+// Each request carries the last one's round trip, for the link
+// indicator on the ride screen.
+let asked = 0, shown = 0, rtt = -1;
 async function poll() {
   const id = ++asked;
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), 2000);
   try {
-    const r = await fetch('/api/state?k=' + encodeURIComponent(key), { cache: 'no-store', signal: ctl.signal });
+    const sent = performance.now();
+    const r = await fetch('/api/state?k=' + encodeURIComponent(key) + (rtt >= 0 ? '&rtt=' + rtt : ''), { cache: 'no-store', signal: ctl.signal });
     if (!r.ok) throw new Error(r.status);
     const s = await r.json();
+    rtt = Math.round(performance.now() - sent);
     if (id > shown) { shown = id; render(s); }
     failures = 0;
   } catch (e) { failures++; }
@@ -500,6 +587,19 @@ mod tests {
         let state = request(port, "GET /api/state?k=abc23456 HTTP/1.1\r\n\r\n");
         assert!(state.ends_with("{\"state\":\"ready\"}"), "{state}");
         assert!(r.phone_connected());
+        assert_eq!(r.link().round_trip_ms, None);
+        // The page's round trips are smoothed; nonsense is ignored.
+        for rtt in ["40", "abc", "-5", "inf", "40"] {
+            request(
+                port,
+                &format!("GET /api/state?k=abc23456&rtt={rtt} HTTP/1.1\r\n\r\n"),
+            );
+        }
+        assert_eq!(r.link().round_trip_ms, Some(40.0));
+        request(port, "GET /api/state?k=abc23456&rtt=140 HTTP/1.1\r\n\r\n");
+        assert_eq!(r.link().round_trip_ms, Some(70.0));
+        assert_eq!(r.link().quality(), Quality::Good);
+        assert!(page.contains("'&rtt=' + rtt"));
 
         let ok = request(port, "POST /api/do?k=abc23456&a=skip HTTP/1.1\r\n\r\n");
         assert!(ok.starts_with("HTTP/1.1 200"));
@@ -528,6 +628,22 @@ mod tests {
         s.read_to_end(&mut icon).unwrap();
         assert!(icon.starts_with(b"HTTP/1.1 200"));
         assert!(icon.ends_with(ICON) && ICON.starts_with(b"\x89PNG"));
+    }
+
+    #[test]
+    fn link_quality_from_gap_and_round_trip() {
+        let link = |gap: Option<f32>, rtt: Option<f32>| Link {
+            since_seen: gap.map(Duration::from_secs_f32),
+            round_trip_ms: rtt,
+        };
+        assert_eq!(link(None, None).quality(), Quality::Offline);
+        assert_eq!(link(Some(5.0), Some(20.0)).quality(), Quality::Offline);
+        assert_eq!(link(Some(1.5), Some(20.0)).quality(), Quality::Poor);
+        assert_eq!(link(Some(0.2), Some(20.0)).quality(), Quality::Good);
+        assert_eq!(link(Some(0.2), Some(120.0)).quality(), Quality::Fair);
+        assert_eq!(link(Some(0.2), Some(400.0)).quality(), Quality::Poor);
+        assert_eq!(link(Some(0.2), None).quality(), Quality::Good);
+        assert_eq!(link(Some(0.8), None).quality(), Quality::Fair);
     }
 
     #[test]
