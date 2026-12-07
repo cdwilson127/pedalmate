@@ -1447,7 +1447,12 @@ impl GpuWorld {
                 if !text.is_empty() {
                     crate::world::name_tag(painter, at, &text, w as f64, alpha);
                 }
-                crate::world::tag_bubble(painter, at, !text.is_empty(), bubble);
+                let tag_alpha = if text.is_empty() {
+                    0.0
+                } else {
+                    alpha.unwrap_or(1.0)
+                };
+                crate::world::tag_bubble(painter, at, tag_alpha, bubble);
             }
         }
     }

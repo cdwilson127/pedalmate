@@ -15,6 +15,8 @@ pub(super) struct ReactState {
     open: bool,
     limit: r::Limiter,
     pull: r::Pull,
+    /// `Link::joins` when the thanks memory was last cleared.
+    joins_seen: u32,
     /// Your last send and when (egui's clock, seconds).
     sent: Option<(u8, f64)>,
     /// `--reactions`: the simulated riders speak, one a second.
@@ -68,12 +70,17 @@ impl App {
             return;
         }
         let typing = ctx.egui_wants_keyboard_input();
+        let running = self.ride.state == ride::State::Running;
         for key in r::KEYS {
-            let Some(kind) = r::kind_for_key(key, typing) else {
+            let Some(kind) = r::kind_for_key(key, typing, running) else {
                 continue;
             };
             if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, key)) {
-                self.send_reaction(kind);
+                // A key that can't send says nothing: the button's hover
+                // text says why.
+                if self.react_rule().is_ok() {
+                    self.send_reaction(kind);
+                }
             }
         }
     }
@@ -84,6 +91,11 @@ impl App {
         let now = self.react_time();
         self.others
             .set_reactions_shown(self.store.settings.show_reactions);
+        // Slots can belong to other people after a fresh join.
+        if self.group.joins() != self.react.joins_seen {
+            self.react.joins_seen = self.group.joins();
+            self.react.pull.clear();
+        }
         if self.group.active() {
             let ahead = self
                 .others

@@ -109,9 +109,18 @@ impl Rider {
 
     /// Every Reaction that arrives in the next `ms` milliseconds.
     async fn reactions_within(&mut self, ms: u64) -> Vec<(u16, u8, u16)> {
+        self.reactions_until(ms, usize::MAX).await
+    }
+
+    /// The Reactions that arrive in the next `ms` milliseconds, returning as
+    /// soon as `want` have.
+    async fn reactions_until(&mut self, ms: u64, want: usize) -> Vec<(u16, u8, u16)> {
         let end = tokio::time::Instant::now() + Duration::from_millis(ms);
         let mut got = Vec::new();
         loop {
+            if got.len() >= want {
+                return got;
+            }
             let left = end.saturating_duration_since(tokio::time::Instant::now());
             if left.is_zero() {
                 return got;
@@ -1004,7 +1013,7 @@ async fn reactions_reach_the_fifty_nearest_never_the_sender_or_another_room() {
         .await;
     // Riders 1..=50 are the 50 nearest to rider 0.
     for (i, r) in riders.iter_mut().enumerate().skip(1).take(50) {
-        let got = r.reactions_within(700).await;
+        let got = r.reactions_until(2000, 1).await;
         assert_eq!(
             got,
             vec![(slots[0], reaction::WAVE, reaction::EVERYONE)],

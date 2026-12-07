@@ -581,11 +581,15 @@ async fn session(
     let mut last_tick = Instant::now();
     let mut next_ping = Instant::now() + Duration::from_secs(5);
     // Who is who, for the reactions this rider prints and aims.
-    let mut names: HashMap<u16, String> = joined
-        .riders
-        .iter()
-        .map(|e| (e.slot, e.name.clone()))
-        .collect();
+    let mut names: HashMap<u16, String> = if o.reactions {
+        joined
+            .riders
+            .iter()
+            .map(|e| (e.slot, e.name.clone()))
+            .collect()
+    } else {
+        HashMap::new()
+    };
     let mut next_react = Instant::now() + Duration::from_secs_f64(rng.range(5.0, 40.0));
     let mut next_paused_send = Instant::now();
     let mut vanish = false;

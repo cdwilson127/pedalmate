@@ -892,7 +892,12 @@ impl World {
                         if let Some(tag) = &r.tag {
                             name_tag(cv.painter, at, tag, c[2], r.tag_alpha);
                         }
-                        tag_bubble(cv.painter, at, r.tag.is_some(), r.bubble);
+                        let tag_alpha = if r.tag.is_some() {
+                            r.tag_alpha.unwrap_or(1.0)
+                        } else {
+                            0.0
+                        };
+                        tag_bubble(cv.painter, at, tag_alpha, r.bubble);
                     }
                 }
             }
@@ -1083,9 +1088,9 @@ pub fn name_tag(painter: &Painter, at: Pos2, text: &str, dist: f64, alpha: Optio
 }
 
 /// A reaction over a rider (`Figure::bubble`): a light rounded bubble with
-/// its words, above the name tag if there is one (`tagged`), fading with
-/// `alpha`.
-pub fn tag_bubble(painter: &Painter, at: Pos2, tagged: bool, bubble: Option<(&str, f32)>) {
+/// its words, above the name tag if there is one (`tag_alpha` is how visible it is, 0
+/// for none: the bubble rises with it), fading with `alpha`.
+pub fn tag_bubble(painter: &Painter, at: Pos2, tag_alpha: f32, bubble: Option<(&str, f32)>) {
     let Some((words, alpha)) = bubble else {
         return;
     };
@@ -1093,7 +1098,7 @@ pub fn tag_bubble(painter: &Painter, at: Pos2, tagged: bool, bubble: Option<(&st
     if fade <= 0.0 {
         return;
     }
-    let up = if tagged { 26.0 } else { 0.0 };
+    let up = 26.0 * tag_alpha.clamp(0.0, 1.0);
     let galley = painter.layout_no_wrap(
         words.to_string(),
         FontId::proportional(14.0),

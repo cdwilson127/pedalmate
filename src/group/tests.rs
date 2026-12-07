@@ -1504,7 +1504,10 @@ fn reactions_need_a_connection_and_a_server_that_carries_them() {
     let (mut l, mut r) = linked();
     // A handle with no Joined yet is not a room.
     assert_eq!(l.can_react(), Err("Ride with others to send reactions"));
+    // Alone in the room: nobody to hear, whatever the server carries.
     l.apply(joined(1, vec![]), &mut r, frame());
+    assert_eq!(l.can_react(), Err("Ride with others to send reactions"));
+    l.apply(joined(2, vec![]), &mut r, frame());
     assert_eq!(l.can_react(), Err("This server doesn't carry reactions"));
     l.apply(
         Event::Welcome {
@@ -1524,6 +1527,27 @@ fn reactions_need_a_connection_and_a_server_that_carries_them() {
         frame(),
     );
     assert_eq!(l.can_react(), Ok(()));
+    // The other rider leaves: alone again.
+    l.apply(
+        Event::RiderLeft {
+            slot: 5,
+            reason: relay_wire::leave::LEFT,
+        },
+        &mut r,
+        frame(),
+    );
+    assert_eq!(l.can_react(), Err("Ride with others to send reactions"));
+}
+
+#[test]
+fn every_fresh_join_is_counted_so_what_is_remembered_by_slot_can_be_forgotten() {
+    let (mut l, mut r) = linked();
+    let before = l.joins();
+    l.apply(joined(2, vec![]), &mut r, frame());
+    assert_ne!(l.joins(), before);
+    let once = l.joins();
+    l.apply(joined(3, vec![]), &mut r, frame());
+    assert_ne!(l.joins(), once);
 }
 
 #[test]

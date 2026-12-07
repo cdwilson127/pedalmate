@@ -350,6 +350,9 @@ pub struct Link {
     features: u32,
     /// Reactions aimed at you since the app last looked: who, and which.
     aimed: Vec<(String, u8)>,
+    /// How many times the server has put you in a room (Joined), for
+    /// things that must forget everyone then.
+    joins: u32,
     note: String,
     /// The last time the connection broke, and why (kept for the log).
     trouble: String,
@@ -474,7 +477,8 @@ impl Link {
 
     /// Whether a reaction could be sent now, or why not.
     pub fn can_react(&self) -> Result<(), &'static str> {
-        if !self.connected {
+        // Alone in the room (or with only the virtual riders): nobody to hear.
+        if !matches!(self.live_status(), Status::Connected { others } if others > 0) {
             return Err("Ride with others to send reactions");
         }
         if self.features & relay_wire::feature::REACTIONS == 0 {
@@ -488,6 +492,11 @@ impl Link {
         if let Some(h) = &self.handle {
             h.react(kind, target);
         }
+    }
+
+    /// How many rooms you have been put in: it changes on every fresh join.
+    pub fn joins(&self) -> u32 {
+        self.joins
     }
 
     /// Reactions aimed at you that came in since the last call.
@@ -556,6 +565,7 @@ impl Link {
                 key,
             } => {
                 self.connected = true;
+                self.joins = self.joins.wrapping_add(1);
                 if !key.is_empty() {
                     self.code = key;
                 }

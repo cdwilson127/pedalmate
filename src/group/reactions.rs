@@ -58,10 +58,10 @@ pub fn kinds() -> impl Iterator<Item = u8> {
     reaction::WAVE..=reaction::LAST
 }
 
-/// The kind a key sends: the digits 1 to 8, but never while a text field
-/// is taking keys.
-pub fn kind_for_key(key: Key, text_focus: bool) -> Option<u8> {
-    if text_focus {
+/// The kind a key sends: the digits 1 to 8, but only while the ride is
+/// running and never while a text field is taking keys.
+pub fn kind_for_key(key: Key, text_focus: bool, running: bool) -> Option<u8> {
+    if text_focus || !running {
         return None;
     }
     Some(match key {
@@ -217,14 +217,16 @@ mod tests {
     }
 
     #[test]
-    fn digits_send_kinds_unless_a_text_field_has_the_keys() {
+    fn digits_send_kinds_only_in_a_running_ride_and_not_into_a_text_field() {
         for (i, key) in KEYS.iter().enumerate() {
-            assert_eq!(kind_for_key(*key, false), Some(i as u8 + 1));
-            assert_eq!(kind_for_key(*key, true), None);
+            assert_eq!(kind_for_key(*key, false, true), Some(i as u8 + 1));
+            assert_eq!(kind_for_key(*key, true, true), None);
+            // Ready, paused or finished: not running.
+            assert_eq!(kind_for_key(*key, false, false), None);
         }
-        assert_eq!(kind_for_key(Key::Num9, false), None);
-        assert_eq!(kind_for_key(Key::Num0, false), None);
-        assert_eq!(kind_for_key(Key::U, false), None);
+        assert_eq!(kind_for_key(Key::Num9, false, true), None);
+        assert_eq!(kind_for_key(Key::Num0, false, true), None);
+        assert_eq!(kind_for_key(Key::U, false, true), None);
     }
 
     #[test]
