@@ -100,7 +100,7 @@ impl Lobby {
                     // Counts from before the connection broke are not shown.
                     self.counts = None;
                 }
-                Event::Welcome { operator } => {
+                Event::Welcome { operator, .. } => {
                     self.connected = true;
                     self.operator = operator;
                 }

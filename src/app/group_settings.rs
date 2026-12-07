@@ -242,6 +242,19 @@ impl App {
             );
             row(
                 ui,
+                "Reactions",
+                "Show the waves and thanks other riders send: a bubble over them, a line in the riders list, and a note when one is for you. A rider you hide is muted too. Keys 1 to 8 send your own.",
+                |ui| {
+                    if ui
+                        .checkbox(&mut self.store.settings.show_reactions, "Show reactions")
+                        .changed()
+                    {
+                        self.mark_dirty();
+                    }
+                },
+            );
+            row(
+                ui,
                 "Keep to the",
                 "Which side of the road you ride on, and so which side riders coming                  the other way are on. Starts as your region's.",
                 |ui| {

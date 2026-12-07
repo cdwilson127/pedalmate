@@ -221,6 +221,12 @@ pub enum Client {
     LookupRoom {
         code: String,
     },
+    /// A reaction for riders near me. `kind` is one of `reaction`, `target`
+    /// a rider's slot or `reaction::EVERYONE`. 4 bytes.
+    React {
+        kind: u8,
+        target: u16,
+    },
     /// A type this version doesn't read: ignore it.
     Unknown(u8),
 }
@@ -254,6 +260,13 @@ pub enum Server {
         events: Vec<(String, u16)>,
     },
     RoomInfo(RoomInfo),
+    /// A rider's reaction, sent to the sender's nearest riders (never the
+    /// sender). The server does not route by `target`. 6 bytes.
+    Reaction {
+        slot: u16,
+        kind: u8,
+        target: u16,
+    },
     /// A type this version doesn't read: ignore it.
     Unknown(u8),
 }
@@ -317,6 +330,11 @@ impl Client {
                 o.push(ty::LOOKUP_ROOM);
                 put_key(&mut o, code)?;
             }
+            Client::React { kind, target } => {
+                o.push(ty::REACT);
+                o.push(*kind);
+                o.extend_from_slice(&target.to_le_bytes());
+            }
             Client::Unknown(t) => o.push(*t),
         }
         if o.len() > client_limit(o[0]) {
@@ -376,6 +394,10 @@ impl Client {
             ty::LIST_ROOMS => Client::ListRooms,
             ty::LOOKUP_ROOM => Client::LookupRoom {
                 code: get_key(&mut r, "code")?,
+            },
+            ty::REACT => Client::React {
+                kind: r.u8()?,
+                target: r.u16()?,
             },
             t => Client::Unknown(t),
         })
@@ -474,6 +496,12 @@ impl Server {
                 o.push(i.exists as u8);
                 i.place.encode(&mut o)?;
                 o.extend_from_slice(&i.riders.to_le_bytes());
+            }
+            Server::Reaction { slot, kind, target } => {
+                o.push(ty::REACTION);
+                o.extend_from_slice(&slot.to_le_bytes());
+                o.push(*kind);
+                o.extend_from_slice(&target.to_le_bytes());
             }
             Server::Unknown(t) => o.push(*t),
         }
@@ -586,6 +614,11 @@ impl Server {
                 place: Place::decode(&mut r)?,
                 riders: r.u16()?,
             }),
+            ty::REACTION => Server::Reaction {
+                slot: r.u16()?,
+                kind: r.u8()?,
+                target: r.u16()?,
+            },
             t => Server::Unknown(t),
         })
     }

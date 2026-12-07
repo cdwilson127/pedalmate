@@ -38,6 +38,8 @@ pub enum Action {
     ShiftDown,
     /// Turn round on the road (like U).
     UTurn,
+    /// Say reaction 1 to 8 to the riders near you (like the keys 1 to 8).
+    React(u8),
 }
 
 impl Action {
@@ -54,7 +56,13 @@ impl Action {
             "shift_up" => Action::ShiftUp,
             "shift_down" => Action::ShiftDown,
             "uturn" => Action::UTurn,
-            _ => return None,
+            other => {
+                let n = other.strip_prefix("react")?;
+                match n.parse::<u8>() {
+                    Ok(k @ 1..=8) if n.len() == 1 => Action::React(k),
+                    _ => return None,
+                }
+            }
         })
     }
 }
@@ -393,6 +401,12 @@ header { display:flex; align-items:center; justify-content:space-between; gap:10
 button { font:inherit; color:var(--text); background:var(--card); border:1px solid var(--line); border-radius:16px; padding:16px; font-size:18px; font-weight:600; touch-action:manipulation; }
 button:active { transform:scale(.98); filter:brightness(1.25); }
 button:disabled { opacity:.35; }
+#reactions { margin-top:2px; }
+#reactions .k { font-size:11px; font-weight:600; letter-spacing:.7px; color:var(--dim); text-transform:uppercase; margin:2px 2px 6px; display:flex; justify-content:space-between; gap:8px; }
+#reactions .k small { text-transform:none; letter-spacing:0; font-weight:500; text-align:right; }
+.react4 { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+.react4 button { font-size:15px; padding:12px 8px; display:flex; flex-direction:column; align-items:center; gap:2px; line-height:1.15; }
+.react4 button b { font-size:11px; color:var(--dim); font-weight:600; }
 #toggle, #riders, #uturn { font-size:22px; padding:20px; display:flex; align-items:center; justify-content:center; gap:12px; }
 #toggle { background:var(--go); border-color:transparent; color:#fff; box-shadow:0 6px 22px #28a85e40; }
 #toggle::before { content:""; width:0; height:0; border-left:16px solid #fff; border-top:10px solid transparent; border-bottom:10px solid transparent; }
@@ -444,6 +458,19 @@ button:disabled { opacity:.35; }
   <button id="toggle" onclick="act('toggle')"><span id="toggle-t">Start</span></button>
   <button id="riders" onclick="act('riders')" disabled><span id="riders-t">No other riders</span></button>
   <button id="uturn" onclick="act('uturn')" disabled><span id="uturn-t">U-turn</span><small id="uturn-r"></small></button>
+  <div id="reactions">
+    <div class="k"><span>Reactions</span><small id="react-r"></small></div>
+    <div class="react4">
+      <button class="react" data-k="1" onclick="act('react1')" disabled><b>1</b>Wave</button>
+      <button class="react" data-k="2" onclick="act('react2')" disabled><b>2</b>Thumbs up</button>
+      <button class="react" data-k="3" onclick="act('react3')" disabled><b>3</b>Thanks for the pull</button>
+      <button class="react" data-k="4" onclick="act('react4')" disabled><b>4</b>On your wheel</button>
+      <button class="react" data-k="5" onclick="act('react5')" disabled><b>5</b>Ease up a bit</button>
+      <button class="react" data-k="6" onclick="act('react6')" disabled><b>6</b>Let's go!</button>
+      <button class="react" data-k="7" onclick="act('react7')" disabled><b>7</b>Nice climb</button>
+      <button class="react" data-k="8" onclick="act('react8')" disabled><b>8</b>See you</button>
+    </div>
+  </div>
   <div class="adjust">
     <button onclick="act('down')" aria-label="Easier">−</button>
     <div class="mid"><div class="k" id="adj-k">Intensity</div><div class="v" id="adj-v">100%</div></div>
@@ -527,6 +554,9 @@ function render(s) {
   $('uturn').className = ut.allowed && ut.end ? 'end' : '';
   $('uturn-t').textContent = ut.end ? 'Turn round' : 'U-turn';
   $('uturn-r').textContent = ut.allowed ? '' : (ut.reason || '');
+  const re = s.reactions || { allowed: false, reason: '' };
+  document.querySelectorAll('button.react').forEach(b => { b.disabled = !re.allowed; });
+  $('react-r').textContent = re.allowed ? '' : (re.reason || '');
   $('gears').style.display = s.gear ? 'grid' : 'none';
   $('gear-k').textContent = s.gear_note || 'Gear';
   $('gear-v').textContent = s.gear || '';
@@ -687,6 +717,48 @@ mod tests {
             Ok(Action::Riders)
         );
         assert!(woken.load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn the_phone_has_eight_reaction_buttons() {
+        for k in 1..=8u8 {
+            assert_eq!(Action::parse(&format!("react{k}")), Some(Action::React(k)));
+        }
+        for bad in [
+            "react",
+            "react0",
+            "react9",
+            "react01",
+            "react-1",
+            "react1x",
+            "reactions",
+        ] {
+            assert_eq!(Action::parse(bad), None, "{bad}");
+        }
+        let port = 18644;
+        let r = Remote::start(port, "abc23456".into(), || {}).unwrap();
+        let page = request(port, "GET /?k=abc23456 HTTP/1.1\r\n\r\n");
+        // A Reactions group under the U-turn button, every button off until
+        // the app says reactions can go.
+        assert!(page.find("id=\"uturn\"").unwrap() < page.find("id=\"reactions\"").unwrap());
+        for k in 1..=8 {
+            assert!(
+                page.contains(&format!("onclick=\"act('react{k}')\" disabled>")),
+                "{k}"
+            );
+        }
+        assert!(page.contains("s.reactions"));
+        let ok = request(port, "POST /api/do?k=abc23456&a=react3 HTTP/1.1\r\n\r\n");
+        assert!(ok.starts_with("HTTP/1.1 200"), "{ok}");
+        assert_eq!(
+            r.rx.recv_timeout(Duration::from_secs(1)),
+            Ok(Action::React(3))
+        );
+        let bad = request(port, "POST /api/do?k=abc23456&a=react9 HTTP/1.1\r\n\r\n");
+        assert!(bad.starts_with("HTTP/1.1 400"), "{bad}");
+        let denied = request(port, "POST /api/do?k=nope&a=react3 HTTP/1.1\r\n\r\n");
+        assert!(denied.starts_with("HTTP/1.1 403"), "{denied}");
+        assert!(r.rx.try_recv().is_err());
     }
 
     #[test]

@@ -15,6 +15,7 @@ pub mod join;
 pub mod lobby;
 pub mod me;
 pub mod net;
+pub mod reactions;
 pub mod riders;
 pub mod sim;
 #[cfg(test)]
@@ -27,7 +28,9 @@ use crate::store::Settings;
 use crate::world::Bike;
 pub use net::RoomAsk;
 use net::{Event, Handle, Phase, Sample, ServerUrl, UrlError, Wake};
-use relay_wire::{flag, leave, move_along, Kit, Place, RoutePlace, RouteRef, SnapshotEntry};
+use relay_wire::{
+    flag, leave, move_along, reaction, Kit, Place, RoutePlace, RouteRef, SnapshotEntry,
+};
 use riders::{Dress, Riders, Update};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -343,6 +346,10 @@ pub struct Link {
     /// The private ride's code, in its plain form, once the server has said.
     code: String,
     operator: String,
+    /// What the server said it can do, in Welcome (`relay_wire::feature`).
+    features: u32,
+    /// Reactions aimed at you since the app last looked: who, and which.
+    aimed: Vec<(String, u8)>,
     note: String,
     /// The last time the connection broke, and why (kept for the log).
     trouble: String,
@@ -420,6 +427,8 @@ impl Link {
         self.my_slot = None;
         self.code.clear();
         self.roster.clear();
+        self.features = 0;
+        self.aimed.clear();
         self.mark = None;
     }
 
@@ -463,6 +472,29 @@ impl Link {
         &self.code
     }
 
+    /// Whether a reaction could be sent now, or why not.
+    pub fn can_react(&self) -> Result<(), &'static str> {
+        if !self.connected {
+            return Err("Ride with others to send reactions");
+        }
+        if self.features & relay_wire::feature::REACTIONS == 0 {
+            return Err("This server doesn't carry reactions");
+        }
+        Ok(())
+    }
+
+    /// Say a reaction to the riders near you.
+    pub fn react(&self, kind: u8, target: u16) {
+        if let Some(h) = &self.handle {
+            h.react(kind, target);
+        }
+    }
+
+    /// Reactions aimed at you that came in since the last call.
+    pub fn take_aimed(&mut self) -> Vec<(String, u8)> {
+        std::mem::take(&mut self.aimed)
+    }
+
     /// Who runs the server, once it has said.
     pub fn operator(&self) -> &str {
         &self.operator
@@ -498,7 +530,25 @@ impl Link {
                     self.note = note;
                 }
             }
-            Event::Welcome { operator } => self.operator = operator,
+            Event::Welcome { operator, features } => {
+                self.operator = operator;
+                self.features = features;
+            }
+            Event::Reaction { slot, kind, target } => {
+                // Shown over the rider (and in their row) unless you hid
+                // them or turned reactions off; one toast if it is for you.
+                if Some(slot) != self.my_slot
+                    && riders.react(slot as u32, kind)
+                    && target != reaction::EVERYONE
+                    && Some(target) == self.my_slot
+                {
+                    let name = match self.roster.get(&slot) {
+                        Some((n, _)) if !n.is_empty() => n.clone(),
+                        _ => format!("Rider {}", slot as u32 + 1),
+                    };
+                    self.aimed.push((name, kind));
+                }
+            }
             Event::Joined {
                 your_slot,
                 in_room,

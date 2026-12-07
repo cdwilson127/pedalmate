@@ -375,6 +375,7 @@ impl App {
                 self.uturn();
             }
         }
+        self.react_button(ui);
         match self.ride.mode {
             Mode::Workout => {
                 if self.ride_active()
@@ -608,6 +609,11 @@ impl App {
             self.dashboard(&painter, board);
             self.ride_profile(&painter, chart_rect, Some(CARD));
             self.controls_panel(ui.ctx(), bar.center_top(), avail.width());
+            self.reaction_bar(
+                ui.ctx(),
+                bar.center_bottom() + Vec2::new(0.0, 6.0),
+                avail.width(),
+            );
             return;
         }
 
@@ -656,6 +662,11 @@ impl App {
         self.hud(&painter, view, &plan, gpu && self.gpu.frosts_glass());
         self.fork_hud_input(ui, &plan);
         self.controls_panel(ui.ctx(), plan.controls.center_top(), plan.middle);
+        self.reaction_bar(
+            ui.ctx(),
+            plan.controls.center_bottom() + Vec2::new(0.0, 6.0),
+            view.width(),
+        );
         if self.ride.state == ride::State::Ready {
             self.beside_panel(ui.ctx());
             self.bots_card(ui.ctx());
@@ -744,6 +755,7 @@ impl App {
             bike: None,
             tag: None,
             tag_alpha: None,
+            bubble: None,
         }];
         if let Some(gap) = self.ride.companion_gap() {
             let (jersey, tag) = match &self.ride.companion {
@@ -774,6 +786,7 @@ impl App {
                 bike: None,
                 tag: Some(tag),
                 tag_alpha: None,
+                bubble: None,
             });
         }
         // The phone remote's Show/Hide riders button hides the others; your

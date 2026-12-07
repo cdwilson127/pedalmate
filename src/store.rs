@@ -106,6 +106,9 @@ pub struct Settings {
     pub group_server: String,
     /// Name tags over the other riders in the 3D view.
     pub show_names: bool,
+    /// Reactions from other riders (bubbles over them, a line in the
+    /// riders list, a toast when one is for you).
+    pub show_reactions: bool,
     /// Which side of the road riders keep to: `Some(true)` the left,
     /// `Some(false)` the right; unset follows the computer's region.
     #[serde(default)]
@@ -201,6 +204,7 @@ impl Default for Settings {
             rider_name: String::new(),
             group_server: String::new(),
             show_names: true,
+            show_reactions: true,
             keep_left: None,
         }
     }

@@ -462,6 +462,9 @@ pub struct Figure {
     /// How strongly the tag shows (0 to 1), already worked out for the
     /// distance; none: the tag fades with the camera's distance itself.
     pub tag_alpha: Option<f32>,
+    /// A reaction showing over this rider: its words and how strongly
+    /// (0 to 1), already worked out for time and distance.
+    pub bubble: Option<(&'static str, f32)>,
 }
 
 /// A rider's own kind of bike (`Figure::bike`).
@@ -883,15 +886,13 @@ impl World {
                     let g = cam.proj(c);
                     let s = (f / c[2]) as f32;
                     draw_rider(&mut cv, g, s, r.crank, r.jersey);
-                    if let Some(tag) = &r.tag {
+                    if r.tag.is_some() || r.bubble.is_some() {
                         cv.flush();
-                        name_tag(
-                            cv.painter,
-                            Pos2::new(g.x, g.y - 1.75 * s),
-                            tag,
-                            c[2],
-                            r.tag_alpha,
-                        );
+                        let at = Pos2::new(g.x, g.y - 1.75 * s);
+                        if let Some(tag) = &r.tag {
+                            name_tag(cv.painter, at, tag, c[2], r.tag_alpha);
+                        }
+                        tag_bubble(cv.painter, at, r.tag.is_some(), r.bubble);
                     }
                 }
             }
@@ -1079,6 +1080,43 @@ pub fn name_tag(painter: &Painter, at: Pos2, text: &str, dist: f64, alpha: Optio
         Color32::from_black_alpha((150.0 * fade) as u8),
     );
     painter.galley(r.center() - galley.size() / 2.0, galley, Color32::WHITE);
+}
+
+/// A reaction over a rider (`Figure::bubble`): a light rounded bubble with
+/// its words, above the name tag if there is one (`tagged`), fading with
+/// `alpha`.
+pub fn tag_bubble(painter: &Painter, at: Pos2, tagged: bool, bubble: Option<(&str, f32)>) {
+    let Some((words, alpha)) = bubble else {
+        return;
+    };
+    let fade = alpha.clamp(0.0, 1.0);
+    if fade <= 0.0 {
+        return;
+    }
+    let up = if tagged { 26.0 } else { 0.0 };
+    let galley = painter.layout_no_wrap(
+        words.to_string(),
+        FontId::proportional(14.0),
+        Color32::from_black_alpha((235.0 * fade) as u8),
+    );
+    let r = Rect::from_center_size(
+        Pos2::new(at.x, at.y - up - 4.0),
+        galley.size() + Vec2::new(18.0, 10.0),
+    );
+    let fill = Color32::from_white_alpha((235.0 * fade) as u8);
+    painter.rect_filled(r, eframe::egui::CornerRadius::same(10), fill);
+    // A small tail towards the rider.
+    let tip = Pos2::new(at.x, r.bottom() + 5.0);
+    painter.add(eframe::egui::Shape::convex_polygon(
+        vec![
+            Pos2::new(at.x - 5.0, r.bottom() - 1.0),
+            Pos2::new(at.x + 5.0, r.bottom() - 1.0),
+            tip,
+        ],
+        fill,
+        eframe::egui::Stroke::NONE,
+    ));
+    painter.galley(r.center() - galley.size() / 2.0, galley, Color32::BLACK);
 }
 
 /// Rear view of a cyclist standing on the ground point `g`, `s` px per metre.

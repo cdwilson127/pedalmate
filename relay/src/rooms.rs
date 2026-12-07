@@ -387,6 +387,19 @@ impl Room {
         }
     }
 
+    /// A reaction from a rider: sent to the 50 riders nearest the sender
+    /// along the road (the set snapshots use), not the sender. `target`
+    /// rides along; it is not routed by.
+    pub fn react(&self, slot: u16, conn: u64, kind: u8, target: u16, now: Instant) {
+        let mut g = lock(&self.inner);
+        if !g.riders.iter().any(|r| r.slot == slot && r.conn == conn) {
+            return;
+        }
+        if let Some(m) = enc(&Server::Reaction { slot, kind, target }) {
+            g.reaction(&self.place, slot, &m, now);
+        }
+    }
+
     /// Frees held slots that ran out, and sends everyone their snapshot.
     fn tick(&self, now: Instant) {
         let mut g = lock(&self.inner);
@@ -431,6 +444,44 @@ impl Inner {
             if Some(r.slot) != except {
                 r.send(m);
             }
+        }
+    }
+
+    /// Sends `m` to the `SNAPSHOT_RIDERS` riders nearest `from` along the
+    /// road, counting only riders who are here and have a fresh position.
+    /// A sender with no fresh position is nowhere, so nobody is near.
+    fn reaction(&mut self, place: &RoutePlace, from: u16, m: &Msg, now: Instant) {
+        let fresh = |r: &Rider| {
+            r.tracker
+                .last
+                .as_ref()
+                .filter(|(_, at)| now.saturating_duration_since(*at) <= STALE)
+                .map(|(s, _)| s.offset_cm)
+        };
+        let Some(mine) = self.riders.iter().find(|r| r.slot == from).and_then(fresh) else {
+            return;
+        };
+        let span = place.span_cm;
+        let mut near: Vec<(u32, usize)> = Vec::new();
+        for (i, r) in self.riders.iter().enumerate() {
+            if r.slot == from || r.tx.is_none() {
+                continue;
+            }
+            let Some(o) = fresh(r) else { continue };
+            let d = mine.abs_diff(o);
+            let d = if place.is_loop {
+                d.min(span.saturating_sub(d))
+            } else {
+                d
+            };
+            near.push((d, i));
+        }
+        if near.len() > SNAPSHOT_RIDERS {
+            near.select_nth_unstable(SNAPSHOT_RIDERS - 1);
+            near.truncate(SNAPSHOT_RIDERS);
+        }
+        for (_, i) in near {
+            self.riders[i].send(m);
         }
     }
 

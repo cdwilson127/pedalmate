@@ -214,6 +214,22 @@ mod tests {
     }
 
     #[test]
+    fn reactions_burst_3_then_one_per_3_s() {
+        let t = Instant::now();
+        let mut b = Bucket::new(3.0, 1.0 / 3.0, t);
+        assert!(b.allow(t) && b.allow(t) && b.allow(t));
+        assert!(!b.allow(t));
+        assert!(!b.allow(t + Duration::from_secs(2)));
+        assert!(b.allow(t + Duration::from_secs(3)));
+        assert!(!b.allow(t + Duration::from_secs(4)));
+        assert!(b.allow(t + Duration::from_secs(6)));
+        // Idle for a long time: a burst of 3 again, not more.
+        let later = t + Duration::from_secs(600);
+        assert!(b.allow(later) && b.allow(later) && b.allow(later));
+        assert!(!b.allow(later));
+    }
+
+    #[test]
     fn bucket_refills() {
         let t = Instant::now();
         let mut b = Bucket::new(2.0, 1.0, t);

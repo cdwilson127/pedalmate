@@ -8,10 +8,10 @@
 
 use futures_util::{SinkExt, StreamExt};
 use relay_wire::{
-    check_name, fallback_name, flag, format_code, move_along, parse_code, reject, room, Client,
-    Hello, Join, Kit, Place, RoutePlace, RouteRef, Server, State,
+    check_name, fallback_name, flag, format_code, move_along, parse_code, reaction, reject, room,
+    Client, Hello, Join, Kit, Place, RoutePlace, RouteRef, Server, State,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -73,6 +73,10 @@ const HELP: &str = "relay-bots: simulated riders for testing PedalMate and its r
   --no-fake-ips             don't send X-Forwarded-For. By default each rider claims its
                             own address, which only counts when the relay runs with
                             --trusted-proxy 127.0.0.1 (otherwise 8 riders per address)
+  --reactions               each rider sends a random reaction now and then (one per rider
+                            every 20-40 s) and prints the reactions it receives
+  --react-to NAME           with --reactions: aim them at the rider called NAME (the app's
+                            rider: its slot is read from the roster), not at everyone
   --seed N                  repeat a run exactly (default: from the clock)";
 
 #[derive(Clone)]
@@ -89,6 +93,8 @@ pub struct Opts {
     ramp: u32,
     measure_pid: Option<u32>,
     fake_ips: bool,
+    reactions: bool,
+    react_to: Option<String>,
     seed: u64,
 }
 
@@ -106,6 +112,8 @@ fn parse() -> Result<Opts, String> {
         ramp: 200,
         measure_pid: None,
         fake_ips: true,
+        reactions: false,
+        react_to: None,
         seed: std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(1, |d| d.as_nanos() as u64),
@@ -149,12 +157,17 @@ fn parse() -> Result<Opts, String> {
             "--ramp" => o.ramp = (num(val()?)? as u32).max(1),
             "--measure-pid" => o.measure_pid = Some(num(val()?)? as u32),
             "--no-fake-ips" => o.fake_ips = false,
+            "--reactions" => o.reactions = true,
+            "--react-to" => o.react_to = Some(val()?),
             "--seed" => o.seed = num(val()?)?,
             other => return Err(format!("unknown argument {other} (try --help)")),
         }
     }
     if o.riders == 0 {
         return Err("--riders must be at least 1".into());
+    }
+    if o.react_to.is_some() && !o.reactions {
+        return Err("--react-to needs --reactions".into());
     }
     if o.private && o.code.is_some() {
         return Err("--private starts a new ride; --code joins one: not both".into());
@@ -300,6 +313,8 @@ struct Stats {
     churned: AtomicU64,
     pauses: AtomicU64,
     attacks: AtomicU64,
+    reactions_out: AtomicU64,
+    reactions_in: AtomicU64,
     /// By reject code; slot 0 counts connections that could not be made.
     rejects: [AtomicU64; 16],
     churn_tokens: AtomicU32,
@@ -565,6 +580,13 @@ async fn session(
     let mut next_state = Instant::now() + Duration::from_millis(rng.below(500) as u64);
     let mut last_tick = Instant::now();
     let mut next_ping = Instant::now() + Duration::from_secs(5);
+    // Who is who, for the reactions this rider prints and aims.
+    let mut names: HashMap<u16, String> = joined
+        .riders
+        .iter()
+        .map(|e| (e.slot, e.name.clone()))
+        .collect();
+    let mut next_react = Instant::now() + Duration::from_secs_f64(rng.range(5.0, 40.0));
     let mut next_paused_send = Instant::now();
     let mut vanish = false;
     let deadline = (o.seconds > 0).then(|| Instant::now() + Duration::from_secs(o.seconds));
@@ -587,6 +609,27 @@ async fn session(
                         }
                         Ok(Server::Reject(r)) => {
                             st.rejects[(r.code as usize).min(15)].fetch_add(1, Relaxed);
+                        }
+                        Ok(Server::RiderJoined(e)) => {
+                            names.insert(e.slot, e.name);
+                        }
+                        Ok(Server::RiderLeft { slot, .. }) => {
+                            names.remove(&slot);
+                        }
+                        Ok(Server::Reaction { slot, kind, target }) => {
+                            st.reactions_in.fetch_add(1, Relaxed);
+                            if o.reactions {
+                                println!(
+                                    "relay-bots: {} got reaction {kind} from {} (target {})",
+                                    id.name,
+                                    names.get(&slot).map_or("?", |n| n.as_str()),
+                                    if target == reaction::EVERYONE {
+                                        "everyone".to_string()
+                                    } else {
+                                        names.get(&target).cloned().unwrap_or_else(|| target.to_string())
+                                    }
+                                );
+                            }
                         }
                         _ => {}
                     }
@@ -611,6 +654,17 @@ async fn session(
                     let _ = send!(Client::Leave { reason: 0 });
                     let _ = ws.close(None).await;
                     return End::Churned;
+                }
+                if o.reactions && now >= next_react {
+                    next_react = now + Duration::from_secs_f64(rng.range(20.0, 40.0));
+                    let target = o
+                        .react_to
+                        .as_ref()
+                        .and_then(|n| names.iter().find(|(_, v)| *v == n).map(|(s, _)| *s))
+                        .unwrap_or(reaction::EVERYONE);
+                    let kind = 1 + rng.below(reaction::LAST as usize) as u8;
+                    st.reactions_out.fetch_add(1, Relaxed);
+                    if !send!(Client::React { kind, target }) { return End::Dropped; }
                 }
                 if now >= next_ping {
                     next_ping = now + Duration::from_secs(5);
@@ -942,12 +996,14 @@ fn summary(o: &Opts, st: &Stats, steady: Option<Steady>, samples: &Mutex<Vec<Sam
         .filter(|(_, n)| *n > 0)
         .collect();
     println!(
-        "  joins {} drops-and-returns {} churned {} pauses {} attacks {} snapshots {} rejects {:?}",
+        "  joins {} drops-and-returns {} churned {} pauses {} attacks {} reactions out {} in {} snapshots {} rejects {:?}",
         st.joins.load(Relaxed),
         st.drops.load(Relaxed),
         st.churned.load(Relaxed),
         st.pauses.load(Relaxed),
         st.attacks.load(Relaxed),
+        st.reactions_out.load(Relaxed),
+        st.reactions_in.load(Relaxed),
         st.snapshots.load(Relaxed),
         rejects
     );

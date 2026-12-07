@@ -54,6 +54,9 @@ const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 /// snapshots are dropped (the next is half a second away) and anything else
 /// means start again from a fresh roster.
 const EVENT_QUEUE: usize = 512;
+/// Reactions waiting to be sent, and how long one may wait.
+const MAX_OUTBOX: usize = 4;
+const OUTBOX_STALE: Duration = Duration::from_secs(3);
 
 /// Too long without hearing from the server.
 pub fn looks_dead(silent_for: Duration) -> bool {
@@ -262,6 +265,8 @@ pub enum Event {
     },
     Welcome {
         operator: String,
+        /// What the server says it can do (`relay_wire::feature`).
+        features: u32,
     },
     Joined {
         your_slot: u16,
@@ -274,6 +279,12 @@ pub enum Event {
     RiderLeft {
         slot: u16,
         reason: u8,
+    },
+    /// A rider near you said something (`reaction` kind, and who it is for).
+    Reaction {
+        slot: u16,
+        kind: u8,
+        target: u16,
     },
     KitChanged {
         slot: u16,
@@ -343,6 +354,9 @@ struct Shared {
     stop: AtomicBool,
     sample: Mutex<Option<(Sample, Instant)>>,
     kit: Mutex<Kit>,
+    /// Reactions waiting to go (kind, target, asked at): at most a few, and
+    /// ones that waited too long for a connection are dropped.
+    outbox: Mutex<Vec<(u8, u16, Instant)>>,
     /// The private code: from the server once it has made one, so a lost
     /// connection comes back to the same ride and never makes a second.
     room_key: Mutex<String>,
@@ -416,6 +430,16 @@ impl Handle {
         }
     }
 
+    /// Say a reaction to the riders near you (`target` is a slot, or
+    /// `reaction::EVERYONE`). Sent within a tenth of a second.
+    pub fn react(&self, kind: u8, target: u16) {
+        if let Ok(mut o) = self.shared.outbox.lock() {
+            if o.len() < MAX_OUTBOX {
+                o.push((kind, target, Instant::now()));
+            }
+        }
+    }
+
     /// How you look now. The relay is told within ten seconds.
     pub fn set_kit(&self, kit: Kit) {
         if let Ok(mut k) = self.shared.kit.lock() {
@@ -479,7 +503,10 @@ impl Ctx {
     /// Hand an event to the app. A snapshot that finds the queue full is
     /// dropped; anything else lost means the app's picture is wrong.
     fn emit(&self, ev: Event) -> Sent {
-        let droppable = matches!(ev, Event::Snapshot { .. } | Event::Rtt(_));
+        let droppable = matches!(
+            ev,
+            Event::Snapshot { .. } | Event::Rtt(_) | Event::Reaction { .. }
+        );
         match self.tx.try_send(ev) {
             Ok(()) => {
                 (self.wake)();
@@ -831,6 +858,7 @@ fn on_server(ctx: &Ctx, me: &mut Conn, ws: &mut Socket, msg: Server) -> Option<O
             }
             Event::Welcome {
                 operator: w.operator,
+                features: w.features,
             }
         }
         Server::Reject(r) if !me.joined => {
@@ -866,6 +894,7 @@ fn on_server(ctx: &Ctx, me: &mut Conn, ws: &mut Socket, msg: Server) -> Option<O
         Server::RiderJoined(e) => Event::RiderJoined(e),
         Server::RiderLeft { slot, reason } => Event::RiderLeft { slot, reason },
         Server::KitChanged { slot, kit } => Event::KitChanged { slot, kit },
+        Server::Reaction { slot, kind, target } => Event::Reaction { slot, kind, target },
         Server::Snapshot {
             riders_in_room,
             riders,
@@ -909,6 +938,15 @@ fn send_due(ctx: &Ctx, me: &mut Conn, ws: &mut Socket, now: Instant) -> Result<(
         let code = ctx.shared.lookup.lock().ok().and_then(|mut l| l.take());
         if let Some(code) = code {
             send(ws, &Client::LookupRoom { code })?;
+        }
+    }
+    let said: Vec<(u8, u16, Instant)> = match ctx.shared.outbox.lock() {
+        Ok(mut o) if !o.is_empty() => std::mem::take(&mut *o),
+        _ => Vec::new(),
+    };
+    for (kind, target, at) in said {
+        if now.duration_since(at) <= OUTBOX_STALE {
+            send(ws, &Client::React { kind, target })?;
         }
     }
     let sample = ctx.shared.sample.lock().ok().and_then(|s| *s);
