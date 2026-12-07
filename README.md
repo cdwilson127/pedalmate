@@ -4,11 +4,21 @@
 
 [![CI](https://github.com/cdwilson127/pedalmate/actions/workflows/ci.yml/badge.svg)](https://github.com/cdwilson127/pedalmate/actions/workflows/ci.yml)
 
-A free, local indoor-cycling app for Linux, Windows and macOS: smart trainer control, structured workouts, training plans and a 3D world to ride in. Everything runs on your computer, with no account and no subscription.
+A free indoor-cycling app for Linux, Windows and macOS: smart trainer control, structured workouts, training plans, a 3D world to ride in, and friends to ride it with. It runs on your computer, with no account and no subscription.
 
-![A sweet spot workout on the Col Loop climb](docs/ride-workout.png)
+![Riding in a bunch on Valley Loop](docs/ride-bunch.jpg)
 
 ## What it does
+
+**Ride together**
+
+- **See who's riding**: Home shows how many are out now and the busiest roads. Press **Join** and you're on that road with them. You only connect when you press Join.
+- **Ride with a friend**: start a private ride and read out the 6-character code it shows, or type a friend's code to join them. Codes only, no links and no accounts.
+- **Start where they are**: start beside a friend you pick, or near the bunch on an open road, instead of alone at the start line.
+- **Who's around you**: a list of riders with their power and the gap, and name tags over the nearest six that fade with distance. Hide any rider, turn names off, or hide everyone from your phone.
+- **Both ways on every road**: riders going the other way pass you on the other side. **U-turn** to ride with them (a button, the **U** key or the phone remote).
+- **Never alone**: on an empty road you can ride with three virtual riders, a steady one, a surger and a climber. They run on your computer and are never sent anywhere.
+- **Your own server**: the relay that riders connect to is one small program. Run it for your club or your mates (see [relay/README.md](relay/README.md)); a public server is coming.
 
 **Train**
 
@@ -36,12 +46,15 @@ It also works in metric or imperial, reads heart rate, power and cadence sensors
 
 | | |
 |---|---|
-| ![Drafting behind a pacer](docs/ride-pacer.png)<br>Drafting behind a pacer | ![A threshold workout at night](docs/ride-night.png)<br>A threshold workout at night |
-| ![The Island Coast at sunset](docs/ride-coast.png)<br>The Island Coast at sunset | ![Racing a ghost on Lakeside Flats](docs/ride-lake.png)<br>Racing your ghost on a cloudy day |
-| ![Side view on a 13% climb](docs/ride-side.png)<br>Side view on a 13% climb | ![The dashboard in imperial units](docs/dashboard.png)<br>The dashboard, in imperial units |
-| ![The workout builder](docs/builder.png)<br>The workout builder | ![Ride details](docs/ride-details.png)<br>Ride details: a 20-minute FTP test |
-| ![Progress](docs/progress.png)<br>Your totals, fitness and weekly hours | ![Calendar](docs/calendar.png)<br>A training plan in the calendar |
-| ![Home](docs/home.png)<br>Home: today's ride on a postcard of your route, and your week | ![History](docs/history.png)<br>History: your rides month by month |
+| ![Home with riders out now](docs/home-together.png)<br>Home: who's riding now, and the busiest roads | ![Riding with a friend](docs/ride-friend.jpg)<br>A private ride with a friend, joined by code |
+| ![Oncoming riders](docs/ride-oncoming.jpg)<br>Riders coming the other way on a two-way road | ![Three virtual riders](docs/ride-virtual.jpg)<br>Three virtual riders on an empty road |
+| ![A sweet spot workout on the Col Loop climb](docs/ride-workout.png)<br>A sweet spot workout on the Col Loop climb | ![Drafting behind a pacer](docs/ride-pacer.png)<br>Drafting behind a pacer |
+| ![A threshold workout at night](docs/ride-night.png)<br>A threshold workout at night | ![The Island Coast at sunset](docs/ride-coast.png)<br>The Island Coast at sunset |
+| ![Racing a ghost on Lakeside Flats](docs/ride-lake.png)<br>Racing your ghost on a cloudy day | ![Side view on a 13% climb](docs/ride-side.png)<br>Side view on a 13% climb |
+| ![The dashboard in imperial units](docs/dashboard.png)<br>The dashboard, in imperial units | ![The workout builder](docs/builder.png)<br>The workout builder |
+| ![Ride details](docs/ride-details.png)<br>Ride details: a 20-minute FTP test | ![Progress](docs/progress.png)<br>Your totals, fitness and weekly hours |
+| ![Calendar](docs/calendar.png)<br>A training plan in the calendar | ![Home](docs/home.png)<br>Home: today's ride on a postcard of your route, and your week |
+| ![History](docs/history.png)<br>History: your rides month by month | |
 
 ## Install
 
@@ -163,6 +176,16 @@ Shortcuts: **Space** start/pause, **↑/↓** intensity / slope / difficulty / t
 - **Ride workouts and heart rate rides on the flat**: in a workout the trainer holds the power whatever the road does, so those hills don't count as climbing. Tick this to have speed and distance ignore them too, so rides of the same workout compare.
 - **The screen stays awake** while you ride, since pedalling isn't keyboard or mouse input. Pausing, finishing or ten minutes without pedalling lets it sleep again (**Settings → Display → Ride screen**).
 
+### Riding with others
+
+1. Put the server's address in **Settings → Connections → Group riding** (for example `wss://rides.example.org/v1`, from whoever runs it, or your own: see [relay/README.md](relay/README.md)). There is no default server yet.
+2. **Home** then shows **Ride with others**: how many are riding now, the busiest roads and a road of the day. Press **Join** on one. On an open road, **Start near the riders** puts you a few metres behind the bunch.
+3. **Ride with a friend** starts a private ride and shows its code; read it out or text it. Your friend types it into **Join a friend** on Home and lands on the same road. Pick a rider in the list to start beside them.
+4. While you ride, the list on the right shows who's near, their power and the gap. **All ▾** unfolds it, with a button on each row to hide that rider; **Names on** turns the name tags off. Riders coming the other way are marked *oncoming*; **U-turn** (or **U**) turns you round to ride with them.
+5. If nobody else is on the road, a card offers **Ride with 3 virtual riders**. Your choice is for that ride only.
+
+The server sees your name, kit and where you are on the road while you ride, passes them only to riders on the same road, and forgets them when you leave; nothing is written to disk (details in [relay/README.md](relay/README.md)).
+
 ### Virtual shifting and the Zwift Click
 
 For a bike with a single cog on the trainer, like a **Zwift Cog**. Leave it off if your bike has a real cassette.
@@ -228,6 +251,7 @@ Everything stays on your computer in `~/.local/share/pedalmate/` (on Windows: `%
 | `strava.json` | your Strava app's ID and secret and the access it was given (readable only by you) |
 | `activities/*.fit`, `*.tcx` | your rides |
 | `pedalmate.log` | the log, for troubleshooting |
+| `install_id` | a random number that tells the server your app from others while you ride with them (made the first time the app talks to a server) |
 
 Each ride is a `.fit` and a `.tcx` file, ready for Strava, Garmin Connect, intervals.icu, TrainingPeaks or GoldenCheetah, with a lap for each workout interval so every effort shows on its own. A ride survives crashes and power cuts and is recovered on the next start.
 
@@ -255,6 +279,9 @@ PedalMate is written in Rust with [egui](https://github.com/emilk/egui) for the 
 | `src/strava.rs` | Strava connection and uploads |
 | `src/remote.rs` | Phone remote: a small web server on the local network |
 | `src/update.rs` | The check for a newer version |
+| `src/group/` | Riding with others: the riders around you, the relay connection, codes, virtual riders, two-way roads |
+| `relay-wire/` | Protocol v1: the messages apps and the relay trade, no dependencies |
+| `relay/` | The relay: the small server riders connect to (`relay-bots` fills a road with test riders) |
 | `src/route.rs` | Built-in routes (including the hairpin climb) and GPX import |
 | `src/routegen.rs` | Random routes: bends, hills and names from a seed |
 | `src/scenery.rs` | Each scenery's settings in one entry: sky, water, land, fields, fences and walls, what grows, random routes, simple-view colours |
