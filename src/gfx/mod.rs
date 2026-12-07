@@ -1396,14 +1396,18 @@ struct Targets {
     /// Floating point colour; otherwise the scene shaders encode for the
     /// screen themselves.
     hdr: bool,
-    /// The scene is drawn here (multisampled where possible)...
+    /// The scene is drawn here: into multisampled buffers when its edges
+    /// are smoothed...
     scene_fbo: glow::Framebuffer,
-    scene_color: glow::Renderbuffer,
-    scene_depth: glow::Renderbuffer,
-    /// ...and resolved into textures that later passes read.
+    /// ...and resolved into textures that later passes read (without
+    /// smoothing it is drawn into them, `scene_fbo` being this).
     resolve_fbo: glow::Framebuffer,
     color_tex: glow::Texture,
     depth_tex: glow::Texture,
+    /// Without smoothing, a copy of the scene for the water to look into.
+    water_copy: Option<SceneCopy>,
+    /// Everything above, to delete.
+    made: Made,
     /// Progressively smaller and blurrier copies of the scene.
     down: Vec<Target>,
     up: Vec<Target>,
@@ -1414,10 +1418,62 @@ struct Targets {
     rays: Target,
 }
 
+struct SceneCopy {
+    fbo: glow::Framebuffer,
+    color: glow::Texture,
+    depth: glow::Texture,
+}
+
+/// GL objects made together, deleted together.
+#[derive(Default)]
+struct Made {
+    fbos: Vec<glow::Framebuffer>,
+    textures: Vec<glow::Texture>,
+    renderbuffers: Vec<glow::Renderbuffer>,
+}
+
+impl Made {
+    unsafe fn delete(&self, gl: &glow::Context) {
+        unsafe {
+            for &f in &self.fbos {
+                gl.delete_framebuffer(f);
+            }
+            for &t in &self.textures {
+                gl.delete_texture(t);
+            }
+            for &r in &self.renderbuffers {
+                gl.delete_renderbuffer(r);
+            }
+        }
+    }
+}
+
 struct ShadowMaps {
     res: i32,
     fbo: [glow::Framebuffer; 2],
     tex: [glow::Texture; 2],
+}
+
+/// How strong the shafts of light are this frame (0: none drawn), and where
+/// the sun is in the picture (0..1 across and up).
+fn sun_rays(f: &FrameData, hdr: bool) -> (f32, [f32; 2]) {
+    let sun_clip = transform(
+        &f.vp,
+        [
+            f.cam[0] + f.sun[0] * 1000.0,
+            f.cam[1] + f.sun[1] * 1000.0,
+            f.cam[2] + f.sun[2] * 1000.0,
+            1.0,
+        ],
+    );
+    if sun_clip[3] > 0.0 && hdr && f.quality != Quality::Low {
+        let (x, y) = (sun_clip[0] / sun_clip[3], sun_clip[1] / sun_clip[3]);
+        let off = x.abs().max(y.abs());
+        let rays = f.look.rays * (1.0 - ((off - 0.9) / 0.8).clamp(0.0, 1.0));
+        (rays, [x * 0.5 + 0.5, y * 0.5 + 0.5])
+    } else {
+        (0.0, [0.5, 0.5])
+    }
 }
 
 /// How far a tree's shadow can reach along the ground with the sun at
@@ -3177,38 +3233,9 @@ impl GlState {
         hdr: bool,
     ) -> Result<Targets, String> {
         unsafe {
-            let color_format = if hdr { glow::RGBA16F } else { glow::RGBA8 };
-            let scene_color = gl.create_renderbuffer()?;
-            gl.bind_renderbuffer(glow::RENDERBUFFER, Some(scene_color));
-            gl.renderbuffer_storage_multisample(glow::RENDERBUFFER, samples, color_format, w, h);
-            let scene_depth = gl.create_renderbuffer()?;
-            gl.bind_renderbuffer(glow::RENDERBUFFER, Some(scene_depth));
-            gl.renderbuffer_storage_multisample(
-                glow::RENDERBUFFER,
-                samples,
-                glow::DEPTH_COMPONENT24,
-                w,
-                h,
-            );
-            let scene_fbo = gl.create_framebuffer()?;
-            gl.bind_framebuffer(glow::FRAMEBUFFER, Some(scene_fbo));
-            gl.framebuffer_renderbuffer(
-                glow::FRAMEBUFFER,
-                glow::COLOR_ATTACHMENT0,
-                glow::RENDERBUFFER,
-                Some(scene_color),
-            );
-            gl.framebuffer_renderbuffer(
-                glow::FRAMEBUFFER,
-                glow::DEPTH_ATTACHMENT,
-                glow::RENDERBUFFER,
-                Some(scene_depth),
-            );
-            let scene_ok =
-                gl.check_framebuffer_status(glow::FRAMEBUFFER) == glow::FRAMEBUFFER_COMPLETE;
-
-            let resolved = Self::target(gl, w, h, hdr);
-            let depth_tex = Self::texture(
+            // What later passes read: the scene's colour and depth as textures.
+            let resolved = Self::target(gl, w, h, hdr)?;
+            let depth_tex = match Self::texture(
                 gl,
                 w,
                 h,
@@ -3216,23 +3243,11 @@ impl GlState {
                 glow::DEPTH_COMPONENT,
                 glow::UNSIGNED_INT,
                 glow::NEAREST,
-            )?;
-            let cleanup = |gl: &glow::Context| {
-                gl.delete_framebuffer(scene_fbo);
-                gl.delete_renderbuffer(scene_color);
-                gl.delete_renderbuffer(scene_depth);
-                gl.delete_texture(depth_tex);
-            };
-            let resolved = match resolved {
-                Ok(r) if scene_ok => r,
-                Ok(r) => {
-                    gl.delete_framebuffer(r.fbo);
-                    gl.delete_texture(r.tex);
-                    cleanup(gl);
-                    return Err("scene buffer not supported".into());
-                }
+            ) {
+                Ok(d) => d,
                 Err(e) => {
-                    cleanup(gl);
+                    gl.delete_framebuffer(resolved.fbo);
+                    gl.delete_texture(resolved.tex);
                     return Err(e);
                 }
             };
@@ -3244,23 +3259,120 @@ impl GlState {
                 Some(depth_tex),
                 0,
             );
+            let mut made = Made {
+                fbos: vec![resolved.fbo],
+                textures: vec![resolved.tex, depth_tex],
+                renderbuffers: Vec::new(),
+            };
             if gl.check_framebuffer_status(glow::FRAMEBUFFER) != glow::FRAMEBUFFER_COMPLETE {
-                gl.delete_framebuffer(resolved.fbo);
-                gl.delete_texture(resolved.tex);
-                cleanup(gl);
+                made.delete(gl);
                 return Err("resolve buffer not supported".into());
             }
+            let (scene_fbo, water_copy) = if samples > 0 {
+                // Smoothed edges: drawn into multisampled buffers, resolved
+                // into the textures.
+                let color_format = if hdr { glow::RGBA16F } else { glow::RGBA8 };
+                let scene_color = gl.create_renderbuffer()?;
+                made.renderbuffers.push(scene_color);
+                gl.bind_renderbuffer(glow::RENDERBUFFER, Some(scene_color));
+                gl.renderbuffer_storage_multisample(
+                    glow::RENDERBUFFER,
+                    samples,
+                    color_format,
+                    w,
+                    h,
+                );
+                let scene_depth = gl.create_renderbuffer()?;
+                made.renderbuffers.push(scene_depth);
+                gl.bind_renderbuffer(glow::RENDERBUFFER, Some(scene_depth));
+                gl.renderbuffer_storage_multisample(
+                    glow::RENDERBUFFER,
+                    samples,
+                    glow::DEPTH_COMPONENT24,
+                    w,
+                    h,
+                );
+                let scene_fbo = gl.create_framebuffer()?;
+                made.fbos.push(scene_fbo);
+                gl.bind_framebuffer(glow::FRAMEBUFFER, Some(scene_fbo));
+                gl.framebuffer_renderbuffer(
+                    glow::FRAMEBUFFER,
+                    glow::COLOR_ATTACHMENT0,
+                    glow::RENDERBUFFER,
+                    Some(scene_color),
+                );
+                gl.framebuffer_renderbuffer(
+                    glow::FRAMEBUFFER,
+                    glow::DEPTH_ATTACHMENT,
+                    glow::RENDERBUFFER,
+                    Some(scene_depth),
+                );
+                if gl.check_framebuffer_status(glow::FRAMEBUFFER) != glow::FRAMEBUFFER_COMPLETE {
+                    made.delete(gl);
+                    return Err("scene buffer not supported".into());
+                }
+                (scene_fbo, None)
+            } else {
+                // No smoothing: drawn straight into the textures, with no
+                // copy at the end; the water, which sees through to what
+                // lies beneath it, reads a copy of its own.
+                let copy = match Self::target(gl, w, h, hdr) {
+                    Ok(c) => c,
+                    Err(e) => {
+                        made.delete(gl);
+                        return Err(e);
+                    }
+                };
+                made.fbos.push(copy.fbo);
+                made.textures.push(copy.tex);
+                let copy_depth = match Self::texture(
+                    gl,
+                    w,
+                    h,
+                    glow::DEPTH_COMPONENT24,
+                    glow::DEPTH_COMPONENT,
+                    glow::UNSIGNED_INT,
+                    glow::NEAREST,
+                ) {
+                    Ok(d) => d,
+                    Err(e) => {
+                        made.delete(gl);
+                        return Err(e);
+                    }
+                };
+                made.textures.push(copy_depth);
+                gl.bind_framebuffer(glow::FRAMEBUFFER, Some(copy.fbo));
+                gl.framebuffer_texture_2d(
+                    glow::FRAMEBUFFER,
+                    glow::DEPTH_ATTACHMENT,
+                    glow::TEXTURE_2D,
+                    Some(copy_depth),
+                    0,
+                );
+                if gl.check_framebuffer_status(glow::FRAMEBUFFER) != glow::FRAMEBUFFER_COMPLETE {
+                    made.delete(gl);
+                    return Err("water's copy not supported".into());
+                }
+                (
+                    resolved.fbo,
+                    Some(SceneCopy {
+                        fbo: copy.fbo,
+                        color: copy.tex,
+                        depth: copy_depth,
+                    }),
+                )
+            };
             let mut t = Targets {
                 w,
                 h,
                 samples,
                 hdr,
                 scene_fbo,
-                scene_color,
-                scene_depth,
                 resolve_fbo: resolved.fbo,
                 color_tex: resolved.tex,
                 depth_tex,
+                water_copy,
+                made,
                 down: Vec::new(),
                 up: Vec::new(),
                 sky: Self::target_as(
@@ -3294,12 +3406,7 @@ impl GlState {
 
     unsafe fn delete_targets(gl: &glow::Context, t: Targets) {
         unsafe {
-            gl.delete_framebuffer(t.scene_fbo);
-            gl.delete_renderbuffer(t.scene_color);
-            gl.delete_renderbuffer(t.scene_depth);
-            gl.delete_framebuffer(t.resolve_fbo);
-            gl.delete_texture(t.color_tex);
-            gl.delete_texture(t.depth_tex);
+            t.made.delete(gl);
             for x in t.down.into_iter().chain(t.up).chain([t.sky, t.rays]) {
                 gl.delete_framebuffer(x.fbo);
                 gl.delete_texture(x.tex);
@@ -3893,7 +4000,13 @@ impl GlState {
     }
 
     /// Copy the scene drawn so far into the textures later passes read.
-    unsafe fn resolve(gl: &glow::Context, t: &Targets) {
+    /// Copy the smoothed scene into the textures later passes read: its
+    /// colour, and its depth if `depth`. (Drawn without smoothing, it is in
+    /// them already.)
+    unsafe fn resolve(gl: &glow::Context, t: &Targets, depth: bool) {
+        if t.scene_fbo == t.resolve_fbo {
+            return;
+        }
         unsafe {
             gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(t.scene_fbo));
             gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, Some(t.resolve_fbo));
@@ -3906,9 +4019,43 @@ impl GlState {
                 0,
                 t.w,
                 t.h,
-                glow::COLOR_BUFFER_BIT | glow::DEPTH_BUFFER_BIT,
+                if depth {
+                    glow::COLOR_BUFFER_BIT | glow::DEPTH_BUFFER_BIT
+                } else {
+                    glow::COLOR_BUFFER_BIT
+                },
                 glow::NEAREST,
             );
+        }
+    }
+
+    /// The scene so far, colour and depth, as textures the water can read
+    /// while it is drawn into the scene.
+    unsafe fn scene_for_water(gl: &glow::Context, t: &Targets) -> (glow::Texture, glow::Texture) {
+        unsafe {
+            match &t.water_copy {
+                Some(c) => {
+                    gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(t.scene_fbo));
+                    gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, Some(c.fbo));
+                    gl.blit_framebuffer(
+                        0,
+                        0,
+                        t.w,
+                        t.h,
+                        0,
+                        0,
+                        t.w,
+                        t.h,
+                        glow::COLOR_BUFFER_BIT | glow::DEPTH_BUFFER_BIT,
+                        glow::NEAREST,
+                    );
+                    (c.color, c.depth)
+                }
+                None => {
+                    Self::resolve(gl, t, true);
+                    (t.color_tex, t.depth_tex)
+                }
+            }
         }
     }
 
@@ -4322,12 +4469,12 @@ impl GlState {
                 .map(|w| (w.vao, w.count));
             if let Some((vao, count)) = water {
                 if let Some(t) = &self.targets {
-                    Self::resolve(gl, t);
+                    let (color, depth) = Self::scene_for_water(gl, t);
                     gl.bind_framebuffer(glow::FRAMEBUFFER, Some(t.scene_fbo));
                     gl.active_texture(glow::TEXTURE0 + 1);
-                    gl.bind_texture(glow::TEXTURE_2D, Some(t.depth_tex));
+                    gl.bind_texture(glow::TEXTURE_2D, Some(depth));
                     gl.active_texture(glow::TEXTURE0);
-                    gl.bind_texture(glow::TEXTURE_2D, Some(t.color_tex));
+                    gl.bind_texture(glow::TEXTURE_2D, Some(color));
                 }
                 let seen = self.targets.as_ref().map(|t| (t.w, t.h));
                 self.common(gl, "water", f);
@@ -4364,7 +4511,8 @@ impl GlState {
             gl.disable(glow::DEPTH_TEST);
             gl.depth_mask(false);
             if let Some(t) = self.targets.take() {
-                Self::resolve(gl, &t);
+                // Depth only for the light shafts, when they are drawn.
+                Self::resolve(gl, &t, sun_rays(f, t.hdr).0 > 0.0);
                 self.post(gl, &t, f, info.pixels_per_point, [w, h]);
                 self.time_stage(gl, STAGE_COMBINE);
                 gl.bind_framebuffer(glow::FRAMEBUFFER, screen);
@@ -4451,23 +4599,7 @@ impl GlState {
 
             // Shafts of light, if the sun is in or near the picture.
             self.time_stage(gl, STAGE_RAYS);
-            let sun_clip = transform(
-                &f.vp,
-                [
-                    f.cam[0] + f.sun[0] * 1000.0,
-                    f.cam[1] + f.sun[1] * 1000.0,
-                    f.cam[2] + f.sun[2] * 1000.0,
-                    1.0,
-                ],
-            );
-            let mut rays = 0.0;
-            let mut sun_uv = [0.5, 0.5];
-            if sun_clip[3] > 0.0 && t.hdr && f.quality != Quality::Low {
-                let (x, y) = (sun_clip[0] / sun_clip[3], sun_clip[1] / sun_clip[3]);
-                let off = x.abs().max(y.abs());
-                rays = f.look.rays * (1.0 - ((off - 0.9) / 0.8).clamp(0.0, 1.0));
-                sun_uv = [x * 0.5 + 0.5, y * 0.5 + 0.5];
-            }
+            let (rays, sun_uv) = sun_rays(f, t.hdr);
             if rays > 0.0 {
                 let p = self.programs.get_mut("sky_mask").unwrap();
                 gl.use_program(Some(p.id));
