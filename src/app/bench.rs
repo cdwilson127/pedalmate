@@ -95,6 +95,12 @@ impl App {
                 },
             );
         }
+        if self.bots_arg {
+            if !note.is_empty() {
+                note += ", ";
+            }
+            note += "3 virtual riders";
+        }
         if note.is_empty() {
             if let Some(url) = &self.relay_arg {
                 note = format!("riders from the relay at {url}");

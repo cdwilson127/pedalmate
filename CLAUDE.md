@@ -60,6 +60,8 @@ For crowds, with `--demo` or `--bench`: `--riders N` (simulated riders, no
 network), `--layout bunch|spread`, `--kit same|mixed`, `--cap N` (most
 riders drawn, you included; the quality's own if left out: Low 6, Medium
 and High 20) and `--quality low|medium|high` (this run only, not saved).
+`--bots 3` rides with the three virtual riders (what the card offers on an
+empty road), for this run.
 `--relay ws://127.0.0.1:9100/v1` rides with that relay for this run
 (not saved; the benchmark then reports the network thread's CPU).
 `--bench 60 --repeat 3` makes three runs in one go and ends with the mean
@@ -172,7 +174,8 @@ the Release workflow run and look again a few minutes later.
   addresses; `src/migrate.rs`: the first-start offer to copy VeloForge's data
 - `src/group/`: riders around you and the relay connection, no GL: `riders.rs` (the
   store: updates in, a smooth position per rider out) and `sim.rs`
-  (simulated riders for `--riders`)
+  (simulated riders for `--riders`) and `bots.rs` (the three virtual
+  riders: made here, kept in the store flagged `virt`, never sent or counted)
   and `me.rs` (who I am for riding with others: install id kept in the data
   folder, name and kit from settings); `net.rs` is the network thread
   (blocking tungstenite on its own thread, rustls with ring, backoff, dead
