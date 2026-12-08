@@ -444,7 +444,7 @@ pub struct GpuWorld {
     /// Side of the road a lake is on (+1 right, -1 left).
     water_side: f64,
     /// Each rider's standing and tucking, easing between poses.
-    stances: Vec<Stance>,
+    stances: Stances,
     /// The aero bike's pieces, built once for its frame and bottle
     /// colours: the full bike (yours) and the lighter one (other riders').
     aero: Option<([[u8; 3]; 2], [aero_bike::Pieces; 2])>,
@@ -469,7 +469,7 @@ impl Default for GpuWorld {
             initialised: false,
             time: 0.0,
             water_side: 1.0,
-            stances: Vec::new(),
+            stances: Stances::default(),
             aero: None,
             rest_inverse: {
                 start_sculpting();
@@ -521,6 +521,33 @@ impl Stance {
         let k = 1.0 - (-dt * 2.5).exp();
         self.stand += (stand_to - self.stand) * k;
         self.tuck += (tuck_to - self.tuck) * k;
+    }
+}
+
+/// Each rider's stance, by `Figure::key`: whoever else comes or goes (a
+/// pacer, a ghost) leaves it alone, and a newcomer starts seated.
+#[derive(Default)]
+struct Stances(HashMap<u32, Stance>);
+
+impl Stances {
+    /// Move `key`'s stance on (see `Stance::update`) and return it.
+    fn update(
+        &mut self,
+        key: u32,
+        dt: f32,
+        grade: f32,
+        speed: f32,
+        effort: f32,
+        pedalling: bool,
+    ) -> Stance {
+        let stance = self.0.entry(key).or_default();
+        stance.update(dt, grade, speed, effort, pedalling);
+        *stance
+    }
+
+    /// Forget everyone not in `keys`.
+    fn keep(&mut self, keys: impl Iterator<Item = u32> + Clone) {
+        self.0.retain(|k, _| keys.clone().any(|n| n == *k));
     }
 }
 
@@ -957,18 +984,14 @@ impl GpuWorld {
             let right = sub(scale(flat_right, lc), scale(flat_up, ls));
             let (rx, rz, re) = lane(fig.d, fig.lateral);
             let pos = rp(rx, re + 0.02, rz);
-            if self.stances.len() <= i {
-                self.stances.resize(i + 1, Stance::default());
-            }
-            let stance = &mut self.stances[i];
-            stance.update(
+            let stance = self.stances.update(
+                fig.key,
                 dt as f32,
                 grade as f32,
                 fig.speed as f32,
                 fig.effort,
                 fig.pedalling,
             );
-            let stance = *stance;
             let j = fig.jersey;
             let pose = mesh::RiderPose {
                 pos,
@@ -1013,6 +1036,8 @@ impl GpuWorld {
                 tags.push((add(pos, [0.0, 2.0, 0.0]), t.clone()));
             }
         }
+
+        self.stances.keep(scene.riders.iter().map(|f| f.key));
 
         rider.extend(walls.v);
 
@@ -4531,6 +4556,77 @@ impl GlState {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::world::{COMPANION, YOU};
+
+    /// Your stance is yours: a pacer who appears, sprints out of the saddle
+    /// and leaves doesn't change how you sit, and a ghost arriving in the
+    /// pacer's place starts seated rather than in the pacer's pose.
+    #[test]
+    fn each_rider_keeps_their_own_stance() {
+        // One frame for a rider, riding steadily (seated) or sprinting.
+        let (steady, sprint) = (
+            |s: &mut Stances, k| s.update(k, 0.1, 0.0, 8.0, 0.8, true),
+            |s: &mut Stances, k| s.update(k, 0.1, 0.0, 8.0, 2.0, true),
+        );
+        let mut alone = Stances::default();
+        let mut shared = Stances::default();
+        for frame in 0..200 {
+            // The pacer is there from frame 40 to 120, sprinting.
+            let pacer = (40..120).contains(&frame);
+            let me = steady(&mut alone, YOU);
+            let mine = steady(&mut shared, YOU);
+            if pacer {
+                let theirs = sprint(&mut shared, COMPANION);
+                if frame > 60 {
+                    assert!(theirs.stand > 0.9, "the pacer is out of the saddle");
+                }
+                shared.keep([YOU, COMPANION].into_iter());
+            } else {
+                shared.keep([YOU].into_iter());
+            }
+            assert_eq!(mine.stand, me.stand, "frame {frame}");
+            assert_eq!(mine.tuck, me.tuck, "frame {frame}");
+        }
+        // A ghost takes the pacer's place: seated, not left standing.
+        sprint(&mut shared, COMPANION);
+        sprint(&mut shared, COMPANION);
+        shared.keep([YOU].into_iter());
+        let ghost = steady(&mut shared, COMPANION);
+        assert!(ghost.stand < 0.01, "a newcomer starts seated");
+    }
+
+    /// A pacer set to sprint power gets out of the saddle for its first 15
+    /// seconds. Take it away and add another at the same power: the new one
+    /// gets out of the saddle too, rather than carrying on the first one's
+    /// sprint clock and staying seated.
+    #[test]
+    fn a_new_pacer_starts_its_own_sprint() {
+        let mut s = Stances::default();
+        let frame = |s: &mut Stances, pacer: bool| {
+            s.update(YOU, 0.1, 0.0, 8.0, 0.8, true);
+            if pacer {
+                let theirs = s.update(COMPANION, 0.1, 0.0, 8.0, 2.0, true);
+                s.keep([YOU, COMPANION].into_iter());
+                Some(theirs)
+            } else {
+                s.keep([YOU].into_iter());
+                None
+            }
+        };
+        // The first pacer: up for its sprint, seated again after 15 s.
+        let mut first = Vec::new();
+        for _ in 0..400 {
+            first.extend(frame(&mut s, true));
+        }
+        assert!(first[50].stand > 0.9, "the first pacer gets up");
+        assert!(first[399].stand < 0.01, "and sits down after 15 s");
+        // Ten seconds alone, then a second pacer at the same power.
+        for _ in 0..100 {
+            frame(&mut s, false);
+        }
+        let second: Vec<Stance> = (0..50).filter_map(|_| frame(&mut s, true)).collect();
+        assert!(second[49].stand > 0.9, "the second pacer gets up too");
+    }
 
     /// Scenes for the Model Lab's Mountains tab (`tools/model-lab/build.sh`
     /// runs this): for each, the app's own distant land and the land under

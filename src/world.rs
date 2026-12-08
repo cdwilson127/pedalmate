@@ -424,6 +424,9 @@ impl Canvas<'_> {
 /// A cyclist in the world.
 #[derive(Debug, Clone)]
 pub struct Figure {
+    /// Who this is (`YOU`, `COMPANION`, ...), so each rider keeps their own
+    /// pose and the others' coming and going doesn't change it.
+    pub key: u32,
     /// Position along the route, in metres.
     pub d: f64,
     /// Metres right of the road's centre line.
@@ -455,6 +458,10 @@ pub struct Scene<'a> {
     pub kit: [[u8; 3]; 4],
     pub bottle: [u8; 3],
 }
+
+/// `Figure::key` of you and of your companion (the pacer or ghost).
+pub const YOU: u32 = 0;
+pub const COMPANION: u32 = 1;
 
 /// Your lane, and the one a companion rides in (to your left).
 pub const LANE: f64 = 1.4;
