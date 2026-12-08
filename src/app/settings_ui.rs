@@ -269,6 +269,7 @@ impl App {
     /// Profile: how your rider and bike look, with a preview of them.
     fn settings_look(&mut self, ui: &mut egui::Ui) {
         card(ui, "Preview", |ui| self.rider_preview(ui));
+        let reach = crate::catalogue::Reach::of(self.earned());
         let s = &mut self.store.settings;
         let mut changed = false;
         card(ui, "Club kit", |ui| {
@@ -316,16 +317,17 @@ impl App {
                 changed = true;
             }
         });
+        let mut hover = None;
+        card(ui, "Garage", |ui| {
+            changed |= garage::garage(ui, &mut self.garage_icons, s, &reach, &mut hover);
+        });
+        // The preview shows the tile under the pointer until it moves off.
+        if hover != self.garage_hover {
+            self.garage_hover = hover;
+            ui.ctx().request_repaint();
+        }
         card(ui, "Your bike", |ui| {
-            changed |= row(ui, "Bike", "", |ui| {
-                ui.horizontal(|ui| {
-                    let mut c = ui.radio_value(&mut s.aero_bike, true, "Aero").changed();
-                    c |= ui.radio_value(&mut s.aero_bike, false, "Classic").changed();
-                    c
-                })
-                .inner
-            });
-            if s.aero_bike {
+            if self.worn.frame_id() != crate::catalogue::CLASSIC {
                 changed |= row(ui, "Frame colour", "", |ui| {
                     ui.color_edit_button_srgb(&mut s.bike_colour).changed()
                 });
@@ -363,13 +365,25 @@ impl App {
         }
         let painter = ui.painter_at(rect);
         let s = &self.store.settings;
-        // What you wear on the road: your club's kit if you chose one.
-        let worn = crate::group::me::kit_from(s);
+        // What you wear on the road: your club's kit if you chose one, and
+        // whatever Garage tile the pointer is over.
+        let tried = self.garage_hover.map(|(kind, id)| {
+            let mut t = self.worn.clone();
+            match kind {
+                crate::catalogue::Kind::Design => t.jersey_design = id,
+                crate::catalogue::Kind::Frame => t.set_frame(id),
+                crate::catalogue::Kind::Wheels => t.wheels = Some(id),
+            }
+            t
+        });
+        let worn = crate::group::me::kit_from(tried.as_ref().unwrap_or(&self.worn));
         if s.gpu_3d && self.gpu_capable && self.gpu.error().is_none() {
             let look = crate::gfx::Preview {
                 jersey: worn.jersey,
                 kit: [worn.helmet, worn.gloves, worn.socks, worn.shoes],
-                bike: s.aero_bike.then_some(worn.frame),
+                bike: crate::group::bike_of(worn.bike),
+                paint: worn.frame,
+                look: crate::group::look_of(&worn),
                 bottle: worn.bottle,
                 yaw: self.preview_yaw,
                 time: ui.input(|i| i.time),

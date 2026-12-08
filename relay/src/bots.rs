@@ -283,8 +283,11 @@ fn kit(rng: &mut Rng) -> Kit {
         shoes: rgb(rng),
         bottle: rgb(rng),
         frame: rgb(rng),
-        bike: (rng.below(3) == 0) as u8,
+        bike: rng.below(3) as u8,
         club: 0,
+        design: rng.below(10) as u8,
+        second: rgb(rng),
+        wheels: Some(rng.below(4) as u8),
     }
 }
 

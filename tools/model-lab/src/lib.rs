@@ -8,6 +8,11 @@
 #[cfg(lab_aero)]
 #[path = "../../../src/gfx/aero_bike.rs"]
 mod aero_bike;
+// The climbing frame, built on the aero bike's code (build.sh sets
+// lab_unlocks when the code has it).
+#[cfg(lab_unlocks)]
+#[path = "../../../src/gfx/climbing_bike.rs"]
+mod climbing_bike;
 #[path = "../../../src/gfx/body.rs"]
 mod body;
 // Farm buildings (build.sh sets lab_buildings when the code has them).
@@ -59,9 +64,17 @@ use std::cell::RefCell;
 
 struct Lab {
     skin: Option<body::Skin>,
+    /// The coarse body the app draws riders further off with, if built
+    /// (`build_coarse`), posed with the full one.
+    coarse: Option<body::Skin>,
     rest_inv: Option<[M4; body::BONES]>,
     /// The posed body: position, normal, colour, material (10 floats).
     body: Vec<f32>,
+    body_coarse: Vec<f32>,
+    /// Each vertex's jersey pattern coordinates (3 floats: along, across,
+    /// and its share of the jersey colour, 0 off the jersey).
+    pat: Vec<f32>,
+    pat_coarse: Vec<f32>,
     bike: Vec<f32>,
     model: Vec<f32>,
     joints: Vec<f32>,
@@ -71,8 +84,12 @@ struct Lab {
 thread_local! {
     static LAB: RefCell<Lab> = const { RefCell::new(Lab {
         skin: None,
+        coarse: None,
         rest_inv: None,
         body: Vec::new(),
+        body_coarse: Vec::new(),
+        pat: Vec::new(),
+        pat_coarse: Vec::new(),
         bike: Vec::new(),
         model: Vec::new(),
         joints: Vec::new(),
@@ -88,10 +105,84 @@ pub extern "C" fn build_body(cell: f32) -> u32 {
         let mut l = l.borrow_mut();
         let skin = body::build(cell);
         let n = skin.indices.len() as u32;
+        l.pat = patterns(&skin);
         l.skin = Some(skin);
         l.rest_inv = Some(body::rest_inverse());
         n
     })
+}
+
+/// Each vertex's jersey pattern coordinates, 3 floats (the app's shader
+/// works them out from the rest-pose position the same way): metres along
+/// the torso, across it, and the jersey's share of the vertex's colour (0
+/// where it is not jersey). Builds before jersey designs have none.
+fn patterns(skin: &body::Skin) -> Vec<f32> {
+    let mut out = Vec::with_capacity(skin.vertices.len() / body::STRIDE * 3);
+    for s in skin.vertices.chunks_exact(body::STRIDE) {
+        #[cfg(lab_unlocks)]
+        {
+            let q = body::pattern_coords([s[0], s[1], s[2]]);
+            let jersey = s[6] < 0.0 && s[7] < 0.5;
+            out.extend_from_slice(&[q[0], q[1], if jersey { -s[6] } else { 0.0 }]);
+        }
+        #[cfg(not(lab_unlocks))]
+        {
+            let _ = s;
+            out.extend_from_slice(&[0.0; 3]);
+        }
+    }
+    out
+}
+
+/// Build the coarse body too (the app uses 0.03), posed along with the
+/// full one. Returns the number of indices.
+#[no_mangle]
+pub extern "C" fn build_coarse(cell: f32) -> u32 {
+    LAB.with(|l| {
+        let mut l = l.borrow_mut();
+        let skin = body::build(cell);
+        let n = skin.indices.len() as u32;
+        l.pat_coarse = patterns(&skin);
+        l.coarse = Some(skin);
+        n
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn coarse_indices() -> *const u32 {
+    LAB.with(|l| {
+        l.borrow()
+            .coarse
+            .as_ref()
+            .map_or(std::ptr::null(), |s| s.indices.as_ptr())
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn coarse_vertex_count() -> u32 {
+    LAB.with(|l| {
+        l.borrow()
+            .coarse
+            .as_ref()
+            .map_or(0, |s| (s.vertices.len() / body::STRIDE) as u32)
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn coarse_ptr() -> *const f32 {
+    LAB.with(|l| l.borrow().body_coarse.as_ptr())
+}
+
+/// The jersey pattern coordinates of the full body's vertices (3 floats
+/// each) and the coarse one's.
+#[no_mangle]
+pub extern "C" fn body_pat_ptr() -> *const f32 {
+    LAB.with(|l| l.borrow().pat.as_ptr())
+}
+
+#[no_mangle]
+pub extern "C" fn coarse_pat_ptr() -> *const f32 {
+    LAB.with(|l| l.borrow().pat_coarse.as_ptr())
 }
 
 #[no_mangle]
@@ -185,6 +276,82 @@ pub extern "C" fn set_bike(kind: u32, r: f32, g: f32, b: f32) -> u32 {
     u32::from(kind == 0 || cfg!(lab_aero))
 }
 
+thread_local! {
+    /// The frame (0 classic, 1 aero, 2 climbing), wheel set (the app's
+    /// catalogue ids) and whether the lighter far-off model, if chosen
+    /// (`set_bike_look`); it overrides `set_bike`, except for the paint.
+    static LOOK: std::cell::Cell<Option<(u32, u32, bool)>> = const { std::cell::Cell::new(None) };
+}
+
+/// Choose the bike by frame and wheels: `frame` 0 classic, 1 aero, 2
+/// climbing; `wheels` 0 shallow alloy, 1 30 mm carbon, 2 deep, 3 climbing;
+/// `far` for the far-off model. A `frame` above 2 goes back to `set_bike`'s
+/// choice. Returns whether this build has them.
+#[no_mangle]
+pub extern "C" fn set_bike_look(frame: u32, wheels: u32, far: u32) -> u32 {
+    LOOK.with(|c| c.set((frame <= 2).then_some((frame, wheels, far != 0))));
+    u32::from(cfg!(lab_unlocks))
+}
+
+/// The triangles in the bike of `set_bike_look`'s kind, at the lab's pose.
+#[no_mangle]
+pub extern "C" fn bike_triangles(frame: u32, wheels: u32, far: u32) -> u32 {
+    #[cfg(lab_unlocks)]
+    {
+        let p = mesh::RiderPose {
+            pos: [0.0; 3],
+            fwd: [1.0, 0.0, 0.0],
+            up: [0.0, 1.0, 0.0],
+            right: [0.0, 0.0, 1.0],
+            crank: 1.0,
+            wheel: 0.0,
+            jersey: [0.8, 0.3, 0.1],
+            stand: 0.0,
+            tuck: 0.0,
+            effort: 1.0,
+            time: 0.0,
+        };
+        let j = mesh::joints(&p);
+        return (look_bike(&p, &j, [0.85, 0.86, 0.88], frame, wheels, far != 0).len() / 30) as u32;
+    }
+    #[allow(unreachable_code)]
+    {
+        let _ = (frame, wheels, far);
+        0
+    }
+}
+
+/// The bike for a frame and wheel set, as `set_bike_look` says.
+#[cfg(lab_unlocks)]
+fn look_bike(
+    p: &mesh::RiderPose,
+    j: &mesh::Joints,
+    paint: V3,
+    frame: u32,
+    wheels: u32,
+    far: bool,
+) -> Vec<f32> {
+    let set = aero_bike::Wheels::from_id(wheels as u8);
+    match frame {
+        0 => {
+            // The classic bike's own wheels are the shallow alloy.
+            let mut v = mesh::bike_with_wheels(p, j, [0.78; 3], wheels == 0).v;
+            if wheels != 0 {
+                v.extend(aero_bike::wheels_only(p, j, far, set).v);
+            }
+            v
+        }
+        f => {
+            let model = if f == 2 {
+                aero_bike::Model::Climbing
+            } else {
+                aero_bike::Model::Aero
+            };
+            aero_bike::bike(p, j, paint, far, model, set).v
+        }
+    }
+}
+
 /// Pose the rider and the bike. `lean` and `grade` are in degrees.
 /// Afterwards `body_ptr` holds the bent body (10 floats a vertex, in the
 /// same order as the indices refer to) and `bike_ptr`/`bike_len` the bike
@@ -228,6 +395,11 @@ pub extern "C" fn pose(
         };
         let j = mesh::joints(&p);
         l.bike = match BIKE.with(|b| b.get()) {
+            #[cfg(lab_unlocks)]
+            (_, paint) if LOOK.with(|c| c.get()).is_some() => {
+                let (f, w, far) = LOOK.with(|c| c.get()).unwrap_or_default();
+                look_bike(&p, &j, paint, f, w, far)
+            }
             #[cfg(lab_aero)]
             (kind @ 1..=2, paint) => aero_bike::aero_bike(&p, &j, paint, kind == 2).v,
             _ => mesh::bike(&p, &j).v,
@@ -248,45 +420,57 @@ pub extern "C" fn pose(
             return;
         };
         let m = body::skinning(rest_inv, &j);
-        let n = skin.vertices.len() / body::STRIDE;
-        let mut out = Vec::with_capacity(n * 10);
-        for s in skin.vertices.chunks_exact(body::STRIDE) {
-            let mut pp = [0.0f32; 3];
-            let mut nn = [0.0f32; 3];
-            for k in 0..4 {
-                let w = s[14 + k];
-                if w == 0.0 {
-                    continue;
-                }
-                let mm = &m[s[10 + k] as usize];
-                let tp = transform(mm, [s[0], s[1], s[2], 1.0]);
-                let tn = transform(mm, [s[3], s[4], s[5], 0.0]);
-                pp = add(pp, scale([tp[0], tp[1], tp[2]], w));
-                nn = add(nn, scale([tn[0], tn[1], tn[2]], w));
-            }
-            let nn = norm(nn);
-            // Kit colours (here the jersey chosen, the rest as they come).
-            #[cfg(lab_kit)]
-            let c = {
-                let mut kit = body::DEFAULT_KIT;
-                kit[0] = [r, g, b];
-                kit[1..].copy_from_slice(&KIT.with(|k| k.get()));
-                body::kit_colour([s[6], s[7], s[8]], &kit)
-            };
-            // Releases before kit colours: negative colours are shares of
-            // the jersey.
-            #[cfg(not(lab_kit))]
-            let c = if s[6] < 0.0 {
-                [-s[6] * r, -s[7] * g, -s[8] * b]
-            } else {
-                [s[6], s[7], s[8]]
-            };
-            out.extend_from_slice(&[
-                pp[0], pp[1], pp[2], nn[0], nn[1], nn[2], c[0], c[1], c[2], s[9],
-            ]);
-        }
+        let out = bend(skin, &m, jersey);
+        let coarse = l.coarse.as_ref().map(|c| bend(c, &m, jersey));
         l.body = out;
+        if let Some(c) = coarse {
+            l.body_coarse = c;
+        }
     })
+}
+
+/// A body bent to the pose whose bones are `m`: position, normal, colour
+/// and material, 10 floats a vertex.
+fn bend(skin: &body::Skin, m: &[M4; body::BONES], jersey: V3) -> Vec<f32> {
+    let [r, g, b] = jersey;
+    let n = skin.vertices.len() / body::STRIDE;
+    let mut out = Vec::with_capacity(n * 10);
+    for s in skin.vertices.chunks_exact(body::STRIDE) {
+        let mut pp = [0.0f32; 3];
+        let mut nn = [0.0f32; 3];
+        for k in 0..4 {
+            let w = s[14 + k];
+            if w == 0.0 {
+                continue;
+            }
+            let mm = &m[s[10 + k] as usize];
+            let tp = transform(mm, [s[0], s[1], s[2], 1.0]);
+            let tn = transform(mm, [s[3], s[4], s[5], 0.0]);
+            pp = add(pp, scale([tp[0], tp[1], tp[2]], w));
+            nn = add(nn, scale([tn[0], tn[1], tn[2]], w));
+        }
+        let nn = norm(nn);
+        // Kit colours (here the jersey chosen, the rest as they come).
+        #[cfg(lab_kit)]
+        let c = {
+            let mut kit = body::DEFAULT_KIT;
+            kit[0] = [r, g, b];
+            kit[1..5].copy_from_slice(&KIT.with(|k| k.get()));
+            body::kit_colour([s[6], s[7], s[8]], &kit)
+        };
+        // Releases before kit colours: negative colours are shares of
+        // the jersey.
+        #[cfg(not(lab_kit))]
+        let c = if s[6] < 0.0 {
+            [-s[6] * r, -s[7] * g, -s[8] * b]
+        } else {
+            [s[6], s[7], s[8]]
+        };
+        out.extend_from_slice(&[
+            pp[0], pp[1], pp[2], nn[0], nn[1], nn[2], c[0], c[1], c[2], s[9],
+        ]);
+    }
+    out
 }
 
 #[no_mangle]

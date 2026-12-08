@@ -30,6 +30,7 @@ mod calendar_screen;
 mod dev_tools;
 mod devices_screen;
 mod fork_hud;
+mod garage;
 mod group_friend;
 mod group_settings;
 mod history_screen;
@@ -220,6 +221,9 @@ pub struct App {
     /// Everything earned over the saved rides (XP, awards, goal, challenges);
     /// worked out again when rides, the goal or the day change.
     xp_cache: Option<crate::earn::Progress>,
+    /// The settings as worn (see `refresh_worn`): the saved ones with any
+    /// locked design, frame or wheels replaced.
+    worn: crate::store::Settings,
     /// This ride so far, for what it will be saved with.
     ride_stats: RideStats,
     /// Awards already toasted on this ride, and when the last toast was.
@@ -342,6 +346,10 @@ pub struct App {
     settings_page: settings_ui::SettingsPage,
     /// The angle Settings' preview of your rider is seen from.
     preview_yaw: f32,
+    /// The Garage's pictures, and the tile the pointer is over (shown on
+    /// the preview).
+    garage_icons: garage::Icons,
+    garage_hover: garage::Hover,
     /// Which view of the Progress tab is open.
     progress_view: progress_screen::ProgressView,
     /// The welcome's step: 0 hello, 1 about you, 2 your trainer.
@@ -438,6 +446,7 @@ impl App {
             toast: None,
             modal: None,
             xp_cache: None,
+            worn: store.settings.clone(),
             ride_stats: RideStats::default(),
             award_toasted: Vec::new(),
             award_toast_at: None,
@@ -479,6 +488,8 @@ impl App {
             remote_pushed: Instant::now(),
             settings_page: Default::default(),
             preview_yaw: 0.7,
+            garage_icons: Default::default(),
+            garage_hover: None,
             progress_view: Default::default(),
             welcome_step: 0,
             pedalling_since: None,
@@ -1375,6 +1386,7 @@ impl eframe::App for App {
         }
         self.frame_marks.0 = Some(now);
         self.pump_events();
+        self.refresh_worn();
         self.auto_start();
         self.tick_ride();
         self.check_auto_finish();

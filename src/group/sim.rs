@@ -4,7 +4,6 @@
 
 use super::riders::{Dress, Update};
 use super::two_way::{lane_of, Side};
-use crate::world::Bike;
 use relay_wire::CLUBS;
 
 /// How the crowd is placed (`--layout`).
@@ -150,22 +149,26 @@ impl Crowd {
                 let dress = match kits {
                     Kits::Same => Dress::default(),
                     Kits::Mixed => {
+                        let jersey = Some(dice.pick(&COLOURS));
+                        let kit = Some([0; 4].map(|_| dice.pick(&COLOURS)));
+                        let paint = Some(dice.pick(&COLOURS));
+                        let (bike, look) = super::crowd_look(dice.next(), dice.pick(&COLOURS));
                         let dress = Dress {
-                            jersey: Some(dice.pick(&COLOURS)),
-                            kit: Some([0; 4].map(|_| dice.pick(&COLOURS))),
-                            paint: Some(dice.pick(&COLOURS)),
-                            bike: Some(if dice.next() < 0.33 {
-                                Bike::Classic
-                            } else {
-                                Bike::Aero
-                            }),
+                            jersey,
+                            kit,
+                            paint,
+                            bike: Some(bike),
+                            look,
                             club: 0,
                         };
                         // About a third wear a club's kit, as they would
                         // arrive from the relay.
                         if dice.next() < 0.33 {
-                            let bike = u8::from(dress.bike == Some(Bike::Aero));
-                            super::dress_of(Some(dice.pick(&CLUBS).kit(bike)))
+                            let kit = relay_wire::Kit {
+                                wheels: dress.look.wheels,
+                                ..dice.pick(&CLUBS).kit(super::bike_id(dress.bike))
+                            };
+                            super::dress_of(Some(kit))
                         } else {
                             dress
                         }
@@ -239,6 +242,7 @@ impl Crowd {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::world::Bike;
 
     /// Every rider's position over a minute, metres ahead of `me = 1000`.
     fn offsets(layout: Layout, n: usize) -> Vec<(f64, f64)> {
@@ -285,6 +289,33 @@ mod tests {
         assert!(out.iter().any(|(_, d)| d.bike == Some(Bike::Classic)));
         assert!(out.iter().any(|(_, d)| d.bike == Some(Bike::Aero)));
         assert!(same.iter().all(|(_, d)| *d == Dress::default()));
+    }
+
+    /// A mixed crowd wears the whole catalogue (locks are for you): every
+    /// frame, every wheel set and most designs turn up among 200 riders,
+    /// and a same crowd stays plain.
+    #[test]
+    fn mixed_crowds_wear_the_whole_catalogue() {
+        let mut out = Vec::new();
+        Crowd::new(200, Layout::Bunch, Kits::Mixed).step(0.1, 0.0, 8.0, &mut out);
+        let frames: std::collections::HashSet<_> = out.iter().map(|(_, d)| d.bike).collect();
+        assert!(frames.contains(&Some(Bike::Climbing)), "{frames:?}");
+        assert_eq!(frames.len(), 3);
+        // Club riders take the club's design (plain, today).
+        let free: Vec<_> = out.iter().filter(|(_, d)| d.club == 0).collect();
+        let designs: std::collections::HashSet<_> =
+            free.iter().map(|(_, d)| d.look.design).collect();
+        assert_eq!(designs.len(), crate::catalogue::DESIGNS.len());
+        let wheels: std::collections::HashSet<_> = out.iter().map(|(_, d)| d.look.wheels).collect();
+        assert_eq!(wheels.len(), crate::catalogue::WHEELS.len(), "{wheels:?}");
+        assert!(free
+            .iter()
+            .all(|(_, d)| d.look.second != [0; 3] || d.look.design == 0));
+        // Club riders keep their wheels.
+        assert!(out
+            .iter()
+            .filter(|(_, d)| d.club != 0)
+            .all(|(_, d)| d.look.wheels.is_some()));
     }
 
     #[test]

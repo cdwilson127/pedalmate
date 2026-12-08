@@ -14,7 +14,7 @@
 use super::riders::{Dress, Update};
 use super::sim::{Dice, COLOURS};
 use crate::ride::{draft_saving, virtual_speed, Physics};
-use crate::world::{Bike, REMOTE};
+use crate::world::REMOTE;
 use relay_wire::CLUBS;
 
 /// The first id a virtual rider has in the riders store. The relay hands
@@ -208,15 +208,16 @@ pub struct Ridden {
 
 /// A random look: colours and bike.
 fn random_dress(dice: &mut Dice) -> Dress {
+    let jersey = Some(dice.pick(&COLOURS));
+    let kit = Some([0; 4].map(|_| dice.pick(&COLOURS)));
+    let paint = Some(dice.pick(&COLOURS));
+    let (bike, look) = super::crowd_look(dice.next(), dice.pick(&COLOURS));
     Dress {
-        jersey: Some(dice.pick(&COLOURS)),
-        kit: Some([0; 4].map(|_| dice.pick(&COLOURS))),
-        paint: Some(dice.pick(&COLOURS)),
-        bike: Some(if dice.next() < 0.33 {
-            Bike::Classic
-        } else {
-            Bike::Aero
-        }),
+        jersey,
+        kit,
+        paint,
+        bike: Some(bike),
+        look,
         club: 0,
     }
 }
@@ -378,8 +379,11 @@ impl Bots {
         let mut dress = random_dress(&mut self.dice);
         if self.dice.next() < CLUB_SHARE {
             let club = self.dice.pick(&CLUBS);
-            let bike = u8::from(dress.bike == Some(Bike::Aero));
-            dress = super::dress_of(Some(club.kit(bike)));
+            let kit = relay_wire::Kit {
+                wheels: dress.look.wheels,
+                ..club.kit(super::bike_id(dress.bike))
+            };
+            dress = super::dress_of(Some(kit));
         }
         let id = self.next_id;
         self.next_id += 1;
@@ -1182,6 +1186,27 @@ mod tests {
         all.sort_unstable();
         all.dedup();
         assert_eq!(all.len(), n, "no name twice, none from the card's twelve");
+    }
+
+    /// Virtual riders wear the whole catalogue too: frames, designs and
+    /// wheels, whatever the rider has unlocked.
+    #[test]
+    fn virtual_riders_wear_the_whole_catalogue() {
+        let mut frames = std::collections::HashSet::new();
+        let mut designs = std::collections::HashSet::new();
+        let mut wheels = std::collections::HashSet::new();
+        for seed in 0..60 {
+            let mut b = Bots::filling(seed, 10, true);
+            b.place(me(1000.0), none());
+            for x in &b.bots {
+                frames.insert(x.dress.bike);
+                designs.insert(x.dress.look.design);
+                wheels.insert(x.dress.look.wheels);
+            }
+        }
+        assert_eq!(frames.len(), 3, "{frames:?}");
+        assert_eq!(designs.len(), crate::catalogue::DESIGNS.len());
+        assert_eq!(wheels.len(), crate::catalogue::WHEELS.len());
     }
 
     #[test]

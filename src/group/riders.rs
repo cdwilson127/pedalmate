@@ -3,7 +3,7 @@
 //! an `Update` (the network later; `sim` for the benchmark).
 
 use super::reactions;
-use crate::world::{Bike, Figure, REMOTE};
+use crate::world::{Bike, Figure, Look, REMOTE};
 use eframe::egui::Color32;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -110,6 +110,8 @@ pub struct Dress {
     pub kit: Option<[[u8; 3]; 4]>,
     pub paint: Option<[u8; 3]>,
     pub bike: Option<Bike>,
+    /// Their jersey design and wheels.
+    pub look: Look,
     /// The club on their kit, as sent (0 none; may be one this app does not
     /// know: the colours are then as sent).
     pub club: u16,
@@ -652,6 +654,7 @@ impl Riders {
                     kit: r.dress.kit.or(like.kit),
                     paint: r.dress.paint.or(like.paint),
                     bike: r.dress.bike.or(like.bike),
+                    look: r.dress.look,
                     bubble: self.bubble_of(id, r),
                     tag: shown.then(|| {
                         if r.virt {
@@ -996,6 +999,7 @@ mod tests {
             kit: Some([[9; 3]; 4]),
             paint: None,
             bike: None,
+            look: Look::default(),
             tag: None,
             tag_alpha: None,
             bubble: None,

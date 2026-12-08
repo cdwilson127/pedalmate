@@ -365,7 +365,12 @@ impl App {
                                 );
                                 ui.add_space(4.0);
                                 if let Some(fx) = self.finish_xp.as_mut().filter(|f| f.gained > 0) {
-                                    widgets::finish_xp_card(ui, fx);
+                                    widgets::finish_xp_card(
+                                        ui,
+                                        fx,
+                                        &mut self.garage_icons,
+                                        &self.store.settings,
+                                    );
                                 }
                                 // What the ride measured, each with what to do
                                 // about it.

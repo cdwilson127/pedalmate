@@ -16,6 +16,7 @@ if [ -f "$here/../../src/gfx/japanese.rs" ]; then now_cfg="$now_cfg --cfg lab_ja
 if grep -q "volcano" "$here/../../src/gfx/mountains.rs" 2>/dev/null; then now_cfg="$now_cfg --cfg lab_volcano"; fi
 if [ -f "$here/../../src/gfx/aero_bike.rs" ]; then now_cfg="$now_cfg --cfg lab_aero"; fi
 if grep -q "pub fn kit_colour" "$here/../../src/gfx/body.rs"; then now_cfg="$now_cfg --cfg lab_kit"; fi
+if [ -f "$here/../../src/gfx/climbing_bike.rs" ]; then now_cfg="$now_cfg --cfg lab_unlocks"; fi
 if [ -f "$here/../../relay-wire/src/clubs.rs" ]; then now_cfg="$now_cfg --cfg lab_clubs"; fi
 RUSTFLAGS="$now_cfg" cargo build --release --target wasm32-unknown-unknown --quiet
 wasm="$here/target/wasm32-unknown-unknown/release/model_lab.wasm"
@@ -77,6 +78,26 @@ def const(name, src=src):
 noise = const("NOISE")
 helpers = noise[noise.index("float hash12"):noise.index("float fbm(")]
 page = page.replace("/*__WIND_GLSL__*/", (helpers + const("WIND")).replace("`", "'").replace("${", "$ {"))
+# The app's jersey designs, for the lab's body.
+page = page.replace("/*__JERSEY_GLSL__*/", (const("JERSEY_MASK") or "").replace("`", "'").replace("${", "$ {"))
+# The catalogue (jersey designs, frames, wheels and what unlocks each), read
+# from the app's own list so the page cannot drift from it.
+import json, re
+here_dir = os.path.dirname(tpl)
+cat_src = open(os.path.join(here_dir, "../../src/catalogue.rs")).read() if os.path.exists(os.path.join(here_dir, "../../src/catalogue.rs")) else ""
+awd_src = open(os.path.join(here_dir, "../../src/awards.rs")).read()
+award_names = dict(re.findall(r'award\(\s*"([a-z0-9_]+)",\s*"([^"]+)"', awd_src))
+def catalogue(const):
+    if not cat_src or ("pub const %s:" % const) not in cat_src:
+        return []
+    i = cat_src.index("pub const %s:" % const)
+    blk = cat_src[i:cat_src.index("];", i)]
+    out = []
+    for m in re.findall(r'item\((\d+),\s*"([^"]+)",\s*(?:Level\((\d+)\)|Award\("([a-z0-9_]+)"\))\)', blk):
+        out.append({"id": int(m[0]), "name": m[1],
+                    "unlock": ("Level %s" % m[2]) if m[2] else ("%s award" % award_names.get(m[3], m[3]))})
+    return out
+page = page.replace("__CATALOGUE_JSON__", json.dumps({"designs": catalogue("DESIGNS"), "frames": catalogue("FRAMES"), "wheels": catalogue("WHEELS")}))
 # The app's own shaders for the ride: grass and trees run exactly as there.
 import json
 names = ["NOISE", "WIND", "GRASS_VS", "OBJECT_VS", "FOLIAGE", "GROUND_MAP",

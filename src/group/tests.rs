@@ -53,6 +53,7 @@ fn roster(slot: u16, name: &str, jersey: [u8; 3], bike: u8) -> RosterEntry {
             frame: [6, 6, 6],
             bike,
             club: 0,
+            ..Kit::default()
         }),
     }
 }
@@ -128,6 +129,7 @@ fn a_snapshot_puts_named_riders_with_their_kit_on_the_road() {
         kit: None,
         paint: None,
         bike: None,
+        look: Default::default(),
         tag: None,
         tag_alpha: None,
         bubble: None,
@@ -1508,6 +1510,7 @@ fn like_figure() -> crate::world::Figure {
         kit: None,
         paint: None,
         bike: None,
+        look: Default::default(),
         tag: None,
         tag_alpha: None,
         bubble: None,
@@ -1684,4 +1687,84 @@ fn a_reaction_goes_through_a_relay_to_the_riders_near_and_not_back() {
     assert_eq!(b_aimed, vec![("Alex".to_string(), 3)]);
     assert!(c_aimed.is_empty() && a_aimed.is_empty());
     assert!(a.riders.listing().iter().all(|l| l.reaction.is_none()));
+}
+
+/// How a kit on the wire looks to the store: the three frames, a frame
+/// this app does not have (the aero), an older kit with no wheels or design
+/// (the frame's own wheels, plain), a design it does not know (plain), and a
+/// club (its design, the rider's frame and wheels).
+#[test]
+fn a_kit_becomes_a_dress_with_its_frame_design_and_wheels() {
+    use crate::world::{Bike, Look};
+    let kit = |bike, design, wheels| Kit {
+        bike,
+        design,
+        second: [7, 8, 9],
+        wheels,
+        ..Kit::default()
+    };
+    for (id, bike) in [
+        (0, Bike::Classic),
+        (1, Bike::Aero),
+        (2, Bike::Climbing),
+        (3, Bike::Aero),
+        (200, Bike::Aero),
+    ] {
+        assert_eq!(
+            dress_of(Some(kit(id, 0, None))).bike,
+            Some(bike),
+            "bike {id}"
+        );
+    }
+    let d = dress_of(Some(kit(2, 5, Some(1))));
+    assert_eq!(
+        d.look,
+        Look {
+            design: 5,
+            second: [7, 8, 9],
+            wheels: Some(1)
+        }
+    );
+    // An older app's kit has no design or wheels bytes.
+    let old = dress_of(Some(Kit {
+        bike: 1,
+        ..Kit::default()
+    }));
+    assert_eq!((old.look.design, old.look.wheels), (0, None));
+    // A design this app does not know is drawn plain.
+    assert_eq!(dress_of(Some(kit(1, 99, None))).look.design, 0);
+    // A club's design (plain, today) with the rider's frame and wheels.
+    let club = relay_wire::CLUBS[2];
+    let sent = Kit {
+        club: club.id,
+        design: 4,
+        wheels: Some(3),
+        bike: 2,
+        ..Kit::default()
+    };
+    let d = dress_of(Some(sent));
+    assert_eq!((d.bike, d.look.wheels), (Some(Bike::Climbing), Some(3)));
+    assert_eq!(d.look.design, club.design);
+    assert_eq!(dress_of(None).look, Look::default());
+    // And it reaches the figure the renderer draws.
+    let mut r = Riders::default();
+    r.apply(
+        riders::Update {
+            id: 1,
+            d: 1010.0,
+            back: false,
+            lateral: 0.0,
+            speed: 8.0,
+            power: 200.0,
+            cadence: 90.0,
+            paused: false,
+            held: false,
+            age_ms: 0.0,
+        },
+        dress_of(Some(kit(2, 6, Some(0)))),
+    );
+    let like = like_figure();
+    let figs = r.figures(1000.0, &like, true);
+    assert_eq!(figs[0].bike, Some(Bike::Climbing));
+    assert_eq!((figs[0].look.design, figs[0].look.wheels), (6, Some(0)));
 }

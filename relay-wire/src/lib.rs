@@ -42,6 +42,8 @@ pub const NAME_MAX_BYTES: usize = 72;
 pub const KEY_MAX: usize = 16;
 /// A built-in route's id in a route reference.
 pub const ROUTE_ID_MAX: usize = 32;
+/// The wheels byte of a kit that leaves the wheels to the frame.
+pub const WHEELS_FRAME_DEFAULT: u8 = 255;
 /// The server's operator line in Welcome.
 pub const OPERATOR_MAX: usize = 64;
 

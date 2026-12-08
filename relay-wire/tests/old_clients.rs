@@ -95,6 +95,52 @@ fn a_longer_kit_block_is_read_as_far_as_it_is_known() {
     }
 }
 
+/// A kit block from before designs and wheels (30 bytes less five): the
+/// design is plain and the wheels are left to the frame.
+#[test]
+fn a_kit_from_before_designs_reads_as_plain_on_the_usual_wheels() {
+    let k = kit();
+    let mut bytes = vec![ty::SET_KIT, 24];
+    bytes.extend(kit_bytes(k));
+    match Client::decode(&bytes).unwrap() {
+        Client::SetKit(Some(got)) => {
+            assert_eq!((got.bike, got.club), (1, 0));
+            assert_eq!((got.design, got.second, got.wheels), (0, [0; 3], None));
+            assert_eq!(got.jersey, k.jersey);
+        }
+        m => panic!("{m:?}"),
+    }
+}
+
+/// An app from before designs reads a new kit by its first 24 bytes and
+/// skips the five new ones: its own decode is the length-prefixed block,
+/// so the bytes it knows are where they always were.
+#[test]
+fn the_new_bytes_come_last_so_an_older_reader_finds_what_it_knows() {
+    let k = kit_with_design();
+    let new = Client::SetKit(Some(k)).encode().unwrap();
+    let mut old = vec![ty::SET_KIT, 24];
+    old.extend(kit_bytes(k));
+    assert_eq!(new[0], ty::SET_KIT);
+    assert_eq!(new[1] as usize, 24 + 5);
+    assert_eq!(&new[2..2 + 24], &old[2..], "the known bytes are unchanged");
+    assert_eq!(&new[26..], &[3, 22, 23, 24, 1], "design, second, wheels");
+}
+
+#[test]
+fn a_kit_with_designs_and_wheels_survives_and_a_default_wheels_byte_reads_as_none() {
+    for wheels in [Some(0), Some(3), Some(9), None] {
+        let k = Kit {
+            wheels,
+            bike: 2,
+            ..kit_with_design()
+        };
+        let msg = Client::SetKit(Some(k));
+        let back = Client::decode(&msg.encode().unwrap()).unwrap();
+        assert_eq!(back, msg, "{wheels:?}");
+    }
+}
+
 #[test]
 fn unknown_types_in_every_reserved_range_are_ignored() {
     let ranges = [

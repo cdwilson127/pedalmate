@@ -4,8 +4,8 @@
 use crate::reader::{put_block, put_str, Reader};
 use crate::{route_ref as rr, DecodeError, EncodeError, ROUTE_ID_MAX};
 
-/// How a rider looks. 25 bytes on the wire today (length byte included).
-/// Patterns, helmets and bikes added later go at the end.
+/// How a rider looks. 30 bytes on the wire today (length byte included).
+/// Helmets and anything else added later go at the end.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Kit {
     pub jersey: [u8; 3],
@@ -15,11 +15,20 @@ pub struct Kit {
     pub shoes: [u8; 3],
     pub bottle: [u8; 3],
     pub frame: [u8; 3],
-    /// 0 classic, 1 aero. Anything else: draw the classic.
+    /// 0 classic, 1 aero, 2 climbing. Anything else (a newer app's): draw
+    /// the aero bike.
     pub bike: u8,
     /// 0 none. A club this app knows (`clubs.rs`) is drawn in its colours;
     /// an unknown one in the colours sent.
     pub club: u16,
+    /// The jersey's design (0 plain; an id this app does not know is drawn
+    /// plain) and the second colour it is drawn with.
+    pub design: u8,
+    pub second: [u8; 3],
+    /// The wheels (0 shallow alloy, 1 mid carbon, 2 deep, 3 climbing; one
+    /// this app does not know is drawn deep). None: the sender did not say
+    /// (an older app), so the wheels the frame has always had.
+    pub wheels: Option<u8>,
 }
 
 impl Kit {
@@ -34,6 +43,11 @@ impl Kit {
                 }
                 out.push(k.bike);
                 out.extend_from_slice(&k.club.to_le_bytes());
+                // Design, second colour and wheels go together; an older
+                // app stops reading after the club.
+                out.push(k.design);
+                out.extend_from_slice(&k.second);
+                out.push(k.wheels.unwrap_or(crate::WHEELS_FRAME_DEFAULT));
             }
             Ok(())
         })
@@ -66,6 +80,12 @@ impl Kit {
         }
         if b.remaining() >= 2 {
             kit.club = b.u16()?;
+        }
+        if b.remaining() >= 5 {
+            kit.design = b.u8()?;
+            kit.second = b.rgb()?;
+            let wheels = b.u8()?;
+            kit.wheels = (wheels != crate::WHEELS_FRAME_DEFAULT).then_some(wheels);
         }
         Ok(Some(kit))
     }

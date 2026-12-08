@@ -1025,6 +1025,10 @@ void main() {
 #ifdef LOD_FADE
     if (!lod_keep(v_lod)) discard;
 #endif
+    vec3 col = v_col;
+#ifdef JERSEY_PATTERN
+    col = jersey_pattern(col);
+#endif
     vec3 n = normalize(v_nrm);
     vec3 view = normalize(u_cam - v_pos);
     float vis = sun_vis(v_pos, n);
@@ -1032,7 +1036,7 @@ void main() {
     vec3 lit;
     if (v_mat > 7.5) {
         // Smoke: soft, lit mostly by the sky, a little by the sun.
-        lit = v_col * (ambient(n) * 1.15 + u_sun_col * vis * max(dot(n, u_sun) * 0.5 + 0.5, 0.0) * 0.55);
+        lit = col * (ambient(n) * 1.15 + u_sun_col * vis * max(dot(n, u_sun) * 0.5 + 0.5, 0.0) * 0.55);
     } else if (v_mat > 5.5 && v_mat < 6.5) {
         // Skin: light wraps softly round it, warm where it fades into
         // shadow (light scattered under the skin), with a faint sheen.
@@ -1040,21 +1044,21 @@ void main() {
         float wrap = max((ndl + 0.3) / 1.3, 0.0);
         float edge = max(0.0, 1.0 - abs(ndl + 0.1) * 2.2);
         vec3 scatter = vec3(0.55, 0.16, 0.07) * edge * vis;
-        lit = v_col * (u_sun_col * (wrap * vis * 1.35 + scatter) + ambient(n)) + v_col * lamp;
+        lit = col * (u_sun_col * (wrap * vis * 1.35 + scatter) + ambient(n)) + col * lamp;
         vec3 h = normalize(view + u_sun);
         lit += u_sun_col * vis * 0.05 * pow(max(dot(n, h), 0.0), 24.0);
         float rim = pow(1.0 - max(dot(view, n), 0.0), 3.0);
-        lit += v_col * ambient(n) * rim * 0.6;
+        lit += col * ambient(n) * rim * 0.6;
     } else if (v_mat > 6.5) {
         // Fabric: matt, with a soft sheen as it turns away from you.
-        lit = shade(v_col, n, 1.0, vis) + v_col * lamp;
+        lit = shade(col, n, 1.0, vis) + col * lamp;
         float rim = pow(1.0 - max(dot(view, n), 0.0), 2.5);
-        lit += (u_sun_col * vis * max(dot(n, u_sun), 0.0) * 0.5 + ambient(n)) * rim * (0.08 + v_col * 0.5);
+        lit += (u_sun_col * vis * max(dot(n, u_sun), 0.0) * 0.5 + ambient(n)) * rim * (0.08 + col * 0.5);
     } else if (v_mat > 4.5) {
         // Leaves (see `FOLIAGE`).
-        lit = foliage(v_col, n, view, vis, ambient(n), lamp);
+        lit = foliage(col, n, view, vis, ambient(n), lamp);
     } else {
-        lit = shade(v_col, n, 1.0, vis) + v_col * lamp;
+        lit = shade(col, n, 1.0, vis) + col * lamp;
         vec3 h = normalize(view + u_sun);
         float gloss = v_mat > 2.5 && v_mat < 3.5 ? 1.0 : 0.0;
         float fres = 0.04 + 0.96 * pow(1.0 - max(dot(view, n), 0.0), 5.0);
@@ -1068,10 +1072,10 @@ void main() {
             lit = mix(lit, sky_color(reflect(-view, n)), 0.35 * (1.0 - u_night));
             lit += vec3(1.0, 0.62, 0.25) * u_night * 0.9;
         } else if (v_mat > 1.5 && v_mat < 2.5) {
-            lit += v_col * (1.5 + 10.0 * u_night);
+            lit += col * (1.5 + 10.0 * u_night);
         } else if (v_mat > 3.5) {
             // Reflectors throw the headlight straight back.
-            lit += v_col * lamp * 14.0;
+            lit += col * lamp * 14.0;
         }
     }
     frag = out_col(apply_fog(lit, v_pos));
@@ -1080,7 +1084,8 @@ void main() {
 
 /// The rider's body, bent by its bones (`body.rs`): each vertex follows up
 /// to four bones. A colour (-share, slot, 0) is that share of the kit's
-/// colour in that slot (`body::kit`): jersey, helmet, gloves, socks, shoes.
+/// colour in that slot (`body::kit`): jersey, helmet, gloves, socks, shoes
+/// (slots 5 and 6 hold the jersey's second colour and its design).
 pub const SKINNED_VS: &str = r#"
 in vec3 a_pos;
 in vec3 a_nrm;
@@ -1090,12 +1095,16 @@ in vec4 a_bones;
 in vec4 a_weights;
 uniform mat4 u_vp;
 uniform mat4 u_bones[17];
-uniform vec3 u_kit[5];
+uniform vec3 u_kit[7];
 out vec3 v_pos;
 out vec3 v_nrm;
 out vec3 v_col;
 out float v_mat;
 out float v_h;
+out vec3 v_pat;
+// The torso in the rest pose (`body::TORSO_ORIGIN`, `TORSO_AXIS`).
+const vec2 TORSO_ORIGIN = vec2(-0.21, 1.02);
+const vec2 TORSO_AXIS = vec2(0.8414, 0.5405);
 void main() {
     mat4 m = u_bones[int(a_bones.x)] * a_weights.x
            + u_bones[int(a_bones.y)] * a_weights.y
@@ -1104,10 +1113,71 @@ void main() {
     vec4 p = m * vec4(a_pos, 1.0);
     v_pos = p.xyz;
     v_nrm = normalize(mat3(m) * a_nrm);
-    v_col = a_col.r < 0.0 ? -a_col.r * u_kit[int(a_col.g + 0.5)] : a_col;
+    int slot = int(a_col.g + 0.5);
+    v_col = a_col.r < 0.0 ? -a_col.r * u_kit[slot] : a_col;
+    // Where a jersey pattern is read from: metres along the torso and
+    // across it in the rest pose, and the share of the jersey colour (0
+    // off the jersey).
+    v_pat = vec3(dot(a_pos.xy - TORSO_ORIGIN, TORSO_AXIS), a_pos.z,
+                 a_col.r < 0.0 && slot == 0 ? -a_col.r : 0.0);
     v_mat = a_mat;
     v_h = 0.5;
     gl_Position = u_vp * p;
+}
+"#;
+
+/// The jersey designs (`catalogue::DESIGNS`): where the second colour goes,
+/// worked out per pixel from the torso coordinates `q` (metres along the
+/// torso from the pelvis, and across it to the right). The hem is at about
+/// 0.08 and the shoulders at 0.54; the sleeves carry on past them. Shared
+/// with the Model Lab, which has no shadows or fog to bring.
+pub const JERSEY_MASK: &str = r#"
+float jersey_band(float x, float lo, float hi, float w) {
+    return smoothstep(lo - w, lo + w, x) * (1.0 - smoothstep(hi - w, hi + w, x));
+}
+// Stripes: `duty` of each `period` is second colour. Too fine to see, they
+// give their average.
+float jersey_stripes(float x, float period, float duty, float w) {
+    float f = fract(x / period);
+    float wk = w / period;
+    float m = 1.0 - smoothstep(duty * 0.5 - wk, duty * 0.5 + wk, abs(f - 0.5));
+    return mix(m, duty, smoothstep(0.2, 0.45, wk));
+}
+float jersey_mask(float design, vec2 q) {
+    float u = q.x;
+    float s = q.y;
+    float a = abs(s);
+    float wu = fwidth(u) * 0.7 + 1e-4;
+    float ws = fwidth(s) * 0.7 + 1e-4;
+    int d = int(design + 0.5);
+    if (d == 1) return jersey_stripes(u - 0.06, 0.09, 0.5, wu);
+    if (d == 2) return jersey_band(u, 0.30, 0.44, wu);
+    if (d == 3) return smoothstep(0.1 - ws, 0.1 + ws, a);
+    if (d == 4) return jersey_stripes(s, 0.04, 0.3, ws);
+    if (d == 5) return jersey_band(u - 1.1 * a, 0.24, 0.34, wu + 1.1 * ws);
+    if (d == 6) return jersey_band(u - 1.6 * s, 0.25, 0.35, wu + 1.6 * ws);
+    if (d == 7) return 1.0 - smoothstep(0.08, 0.5, u);
+    if (d == 8) return smoothstep(0.3 + 0.6 * a - wu - 0.6 * ws, 0.3 + 0.6 * a + wu + 0.6 * ws, u);
+    if (d == 9) return smoothstep(-ws, ws, s);
+    return 0.0;
+}
+"#;
+
+/// The skinned body's fragment side of the jersey designs: slot 6 of the
+/// kit holds the design, slot 5 the second colour (`v_pat`: see
+/// `SKINNED_VS`). With `JERSEY_MASK` before `OBJECT_FS`.
+pub const JERSEY_PATTERN: &str = r#"
+#define JERSEY_PATTERN
+uniform vec3 u_kit[7];
+in vec3 v_pat;
+vec3 jersey_pattern(vec3 col) {
+    float design = u_kit[6].x;
+    if (v_pat.z <= 0.0 || design < 0.5) return col;
+    // Only the jersey part of the colour changes: where a triangle runs
+    // from jersey to skin, v_col is already their blend (z * jersey at the
+    // jersey end, skin at the other) and z is interpolated with it, so the
+    // skin share is kept.
+    return col + v_pat.z * (mix(u_kit[0], u_kit[5], jersey_mask(design, v_pat.xy)) - u_kit[0]);
 }
 "#;
 

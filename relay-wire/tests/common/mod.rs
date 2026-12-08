@@ -15,6 +15,19 @@ pub fn kit() -> Kit {
         frame: [19, 20, 21],
         bike: 1,
         club: 0,
+        design: 0,
+        second: [0; 3],
+        wheels: None,
+    }
+}
+
+/// A kit with a jersey design, its second colour and chosen wheels.
+pub fn kit_with_design() -> Kit {
+    Kit {
+        design: 3,
+        second: [22, 23, 24],
+        wheels: Some(1),
+        ..kit()
     }
 }
 
@@ -104,6 +117,7 @@ pub fn all_client() -> Vec<Client> {
         Client::Ping { echo: 77 },
         Client::Leave { reason: 0 },
         Client::SetKit(Some(kit())),
+        Client::SetKit(Some(kit_with_design())),
         Client::SetKit(None),
         Client::ListRooms,
         Client::LookupRoom {

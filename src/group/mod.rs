@@ -25,7 +25,7 @@ pub mod two_way;
 use crate::route::Route;
 use crate::routegen::RandomRoute;
 use crate::store::Settings;
-use crate::world::Bike;
+use crate::world::{Bike, Look};
 pub use net::RoomAsk;
 use net::{Event, Handle, Phase, Sample, ServerUrl, UrlError, Wake};
 use relay_wire::{
@@ -130,15 +130,60 @@ pub fn dress_of(kit: Option<Kit>) -> Dress {
                 jersey: Some(k.jersey),
                 kit: Some([k.helmet, k.gloves, k.socks, k.shoes]),
                 paint: Some(k.frame),
-                bike: Some(if k.bike == 1 {
-                    Bike::Aero
-                } else {
-                    Bike::Classic
-                }),
+                bike: Some(bike_of(k.bike)),
+                look: look_of(&k),
                 club: sent.club,
             }
         }
     }
+}
+
+/// A kit's jersey design, second colour and wheels. A design this app does
+/// not know is drawn plain.
+pub fn look_of(k: &Kit) -> Look {
+    Look {
+        design: if crate::catalogue::Kind::Design.get(k.design).is_some() {
+            k.design
+        } else {
+            0
+        },
+        second: k.second,
+        wheels: k.wheels,
+    }
+}
+
+/// The bike a kit's `bike` byte names (0 classic, 1 aero, 2 climbing): a
+/// byte from a newer app, whose frame this one does not have, is the aero.
+pub fn bike_of(id: u8) -> Bike {
+    match id {
+        crate::catalogue::CLASSIC => Bike::Classic,
+        crate::catalogue::CLIMBING => Bike::Climbing,
+        _ => Bike::Aero,
+    }
+}
+
+/// The kit byte for `bike` (the classic when none is given: the scene's).
+pub fn bike_id(bike: Option<Bike>) -> u8 {
+    match bike {
+        Some(Bike::Aero) => crate::catalogue::AERO,
+        Some(Bike::Climbing) => crate::catalogue::CLIMBING,
+        _ => crate::catalogue::CLASSIC,
+    }
+}
+
+/// A crowd rider's bike and look from `draw` (a random number): any frame,
+/// design and wheels in the catalogue. Locks are for you, not for how
+/// others look.
+pub fn crowd_look(draw: f64, second: [u8; 3]) -> (Bike, Look) {
+    let l = crate::catalogue::Look::from_seed(draw.to_bits());
+    (
+        bike_of(l.frame),
+        Look {
+            design: l.design,
+            second,
+            wheels: Some(l.wheels),
+        },
+    )
 }
 
 /// Where a rider at `offset_m` along the road is, as a distance near

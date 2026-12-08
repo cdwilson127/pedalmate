@@ -1711,9 +1711,66 @@ pub fn bike(p: &RiderPose, j: &Joints) -> Mesh {
     bike_with(p, j, [0.78, 0.78, 0.78])
 }
 
+/// One of the classic bike's wheels (the shallow alloy ones), its hub `x`
+/// along the bike `bike`, turned `wheel` radians: tyre, rim, hub and spokes.
+/// `far` makes a lighter one for riders further off (no spokes, fewer
+/// sides).
+pub fn classic_wheel(m: &mut Mesh, bike: &Frame, x: f32, wheel: f32, far: bool) {
+    use std::f32::consts::TAU;
+    let (round, section) = if far { (24, 4) } else { (28, 6) };
+    let at = |x: f32, y: f32, z: f32| bike.at(x, y, z);
+    let rubber = [0.012, 0.012, 0.014];
+    let metal = [0.22, 0.22, 0.23];
+    let hub = at(x, 0.34, 0.0);
+    m.mat = MAT_MATT;
+    m.torus(hub, bike.right, 0.326, 0.016, round, section, rubber);
+    m.mat = MAT_GLOSS;
+    m.torus(
+        hub,
+        bike.right,
+        0.296,
+        0.013,
+        round,
+        section.min(5),
+        [0.06, 0.06, 0.065],
+    );
+    if far {
+        return;
+    }
+    m.tube(
+        at(x, 0.34, -0.035),
+        at(x, 0.34, 0.035),
+        0.018,
+        0.018,
+        6,
+        metal,
+    );
+    for k in 0..10 {
+        let a = wheel + k as f32 / 10.0 * TAU;
+        let z = if k % 2 == 0 { 0.022 } else { -0.022 };
+        let rim = at(x + a.sin() * 0.288, 0.34 + a.cos() * 0.288, 0.0);
+        m.tube(
+            add(hub, scale(bike.right, z)),
+            rim,
+            0.0045,
+            0.0045,
+            3,
+            metal,
+        );
+    }
+}
+
 /// The bike for the pose `j`, its bottle coloured `bottle`.
 pub fn bike_with(p: &RiderPose, j: &Joints, bottle: V3) -> Mesh {
-    use std::f32::consts::{PI, TAU};
+    bike_with_wheels(p, j, bottle, true)
+}
+
+/// The classic bike without its wheels (`wheels` false), for other wheels
+/// to be put on (`aero_bike::wheels_only`).
+// The app and the Model Lab use it as the Garage arrives.
+#[allow(dead_code)]
+pub fn bike_with_wheels(p: &RiderPose, j: &Joints, bottle: V3, wheels: bool) -> Mesh {
+    use std::f32::consts::PI;
     let mut m = Mesh::default();
     let bike = j.bike;
     let at = |x: f32, y: f32, z: f32| bike.at(x, y, z);
@@ -1724,33 +1781,8 @@ pub fn bike_with(p: &RiderPose, j: &Joints, bottle: V3) -> Mesh {
     let jersey = p.jersey;
 
     // Wheels: tyre, rim, hub and spokes that turn with the road.
-    for x in [-0.5f32, FRONT_HUB] {
-        let hub = at(x, 0.34, 0.0);
-        m.mat = MAT_MATT;
-        m.torus(hub, bike.right, 0.326, 0.016, 28, 6, rubber);
-        m.mat = MAT_GLOSS;
-        m.torus(hub, bike.right, 0.296, 0.013, 28, 5, [0.06, 0.06, 0.065]);
-        m.tube(
-            at(x, 0.34, -0.035),
-            at(x, 0.34, 0.035),
-            0.018,
-            0.018,
-            6,
-            metal,
-        );
-        for k in 0..10 {
-            let a = p.wheel + k as f32 / 10.0 * TAU;
-            let z = if k % 2 == 0 { 0.022 } else { -0.022 };
-            let rim = at(x + a.sin() * 0.288, 0.34 + a.cos() * 0.288, 0.0);
-            m.tube(
-                add(hub, scale(bike.right, z)),
-                rim,
-                0.0045,
-                0.0045,
-                3,
-                metal,
-            );
-        }
+    for x in [-0.5f32, FRONT_HUB].into_iter().filter(|_| wheels) {
+        classic_wheel(&mut m, &bike, x, p.wheel, false);
     }
     // Frame, fork and stays.
     m.mat = MAT_GLOSS;

@@ -15,24 +15,25 @@
 //! Everything is in the bike's frame: `x` forward, `y` up, `z` right, in
 //! metres, the ground under the bottom bracket at the origin.
 
+use super::climbing_bike;
 use super::math::*;
 use super::mesh::{Frame, Joints, Mesh, RiderPose, MAT_GLOSS, MAT_LAMP, MAT_MATT};
 use std::f32::consts::{PI, TAU};
 
 /// The hubs' height and where they are along the bike (as the classic
 /// bike's: the rider's pose is fitted to these).
-const HUB_Y: f32 = 0.34;
-const REAR_X: f32 = -0.5;
-const FRONT_X: f32 = 0.57;
+pub(super) const HUB_Y: f32 = 0.34;
+pub(super) const REAR_X: f32 = -0.5;
+pub(super) const FRONT_X: f32 = 0.57;
 /// The bottom bracket, and the crank length.
-const BB: [f32; 2] = [-0.02, 0.28];
+pub(super) const BB: [f32; 2] = [-0.02, 0.28];
 pub const CRANK: f32 = 0.17;
 /// The pedals' axles end this far out (the feet are placed there).
 const PEDAL_Z: f32 = 0.1;
 
 /// The steering axis at height `y` (73 degrees, a fork offset behind the
 /// front hub).
-fn steer(y: f32) -> [f32; 2] {
+pub(super) fn steer(y: f32) -> [f32; 2] {
     [FRONT_X - 0.047 - (y - HUB_Y) * 0.306, y]
 }
 
@@ -48,22 +49,160 @@ pub const LEVER: [Station; 4] = [
 
 /// Where the fork's crown is, up the steering axis: high enough to clear
 /// the front tyre.
-const CROWN_Y: f32 = 0.705;
+pub(super) const CROWN_Y: f32 = 0.705;
 
 /// The tyres: the radius of the middle of their cross-section, and its
 /// radius (a 28 mm tyre).
 const TYRE: (f32, f32) = (0.3275, 0.0142);
 
-const CARBON: V3 = [0.022, 0.022, 0.026];
-const RUBBER: V3 = [0.016, 0.016, 0.018];
-const TAPE: V3 = [0.032, 0.032, 0.036];
-const STEEL: V3 = [0.2, 0.2, 0.21];
-const SILVER: V3 = [0.5, 0.5, 0.53];
+pub(super) const CARBON: V3 = [0.022, 0.022, 0.026];
+pub(super) const RUBBER: V3 = [0.016, 0.016, 0.018];
+pub(super) const TAPE: V3 = [0.032, 0.032, 0.036];
+pub(super) const STEEL: V3 = [0.2, 0.2, 0.21];
+pub(super) const SILVER: V3 = [0.5, 0.5, 0.53];
 const GRAPHIC: V3 = [0.3, 0.3, 0.32];
+
+/// Which frame the bike is built round (the classic bike is `mesh::bike`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Model {
+    Aero,
+    Climbing,
+}
+
+impl Model {
+    pub const ALL: [Model; 2] = [Model::Aero, Model::Climbing];
+}
+
+/// The wheels: the numbers are `catalogue::WHEELS`' ids. Today's aero bike
+/// rides `Deep`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Wheels {
+    /// Shallow alloy, 10 spokes: the classic bike's own.
+    Alloy = 0,
+    /// 30 mm carbon.
+    Carbon = 1,
+    /// 50 mm carbon, bladed spokes: the aero bike's own.
+    Deep = 2,
+    /// Light low-profile carbon with few thin spokes.
+    Climbing = 3,
+}
+
+impl Wheels {
+    pub const ALL: [Wheels; 4] = [
+        Wheels::Alloy,
+        Wheels::Carbon,
+        Wheels::Deep,
+        Wheels::Climbing,
+    ];
+
+    /// The wheels a rider is on: the set `chosen` (a `catalogue` id), or
+    /// the frame's own when none (`model` None is the classic frame).
+    pub fn ridden(chosen: Option<u8>, model: Option<Model>) -> Wheels {
+        chosen.map_or(
+            match model {
+                Some(Model::Aero) => Wheels::Deep,
+                Some(Model::Climbing) | None => Wheels::Alloy,
+            },
+            Wheels::from_id,
+        )
+    }
+
+    /// The wheels with this id (an id this app does not know: the deep ones).
+    pub fn from_id(id: u8) -> Wheels {
+        Wheels::ALL
+            .into_iter()
+            .find(|w| *w as u8 == id)
+            .unwrap_or(Wheels::Deep)
+    }
+}
+
+/// How a wheel set is made: its rim (half the outline, from the tyre in,
+/// and the point at the spokes' side), colour and graphics, and its spokes.
+struct Rim {
+    half: &'static [(f32, f32)],
+    /// Where the rim's inner edge meets the plane of the wheel (none for a
+    /// box-section rim).
+    tail: Option<(f32, f32)>,
+    colour: V3,
+    /// The graphics' radii and colour, if it has any.
+    graphics: Option<(f32, f32, V3)>,
+    /// Spokes at the rear and front wheel, their half depth and width
+    /// (along and across the wheel), where they end on the rim and colour.
+    spokes: (usize, usize),
+    blade: (f32, f32),
+    reach: f32,
+    spoke_colour: V3,
+    /// The rim as seen far off.
+    far: &'static [(f32, f32)],
+}
+
+impl Wheels {
+    fn rim(self) -> Rim {
+        match self {
+            Wheels::Deep => Rim {
+                half: &[
+                    (0.3135, 0.0122),
+                    (0.304, 0.0139),
+                    (0.285, 0.0136),
+                    (0.2685, 0.009),
+                ],
+                tail: Some((0.2628, 0.0)),
+                colour: CARBON,
+                graphics: Some((0.293, 0.285, GRAPHIC)),
+                spokes: (24, 20),
+                blade: (0.0022, 0.0009),
+                reach: 0.264,
+                spoke_colour: [0.05, 0.05, 0.055],
+                far: &[
+                    (0.3135, 0.0122),
+                    (0.285, 0.0136),
+                    (0.2628, 0.0),
+                    (0.285, -0.0136),
+                    (0.3135, -0.0122),
+                ],
+            },
+            Wheels::Carbon => Rim {
+                half: &[
+                    (0.3135, 0.0122),
+                    (0.3070, 0.0132),
+                    (0.2985, 0.0130),
+                    (0.2905, 0.0092),
+                ],
+                tail: Some((0.2835, 0.0)),
+                colour: CARBON,
+                graphics: Some((0.307, 0.300, [0.5, 0.5, 0.52])),
+                spokes: (24, 20),
+                blade: (0.0022, 0.0009),
+                reach: 0.2845,
+                spoke_colour: [0.05, 0.05, 0.055],
+                far: &[
+                    (0.3135, 0.0122),
+                    (0.2985, 0.0130),
+                    (0.2835, 0.0),
+                    (0.2985, -0.0130),
+                    (0.3135, -0.0122),
+                ],
+            },
+            // The classic bike's own wheels: built by `mesh::classic_wheel`.
+            Wheels::Alloy => unreachable!("the alloy wheels are the classic bike's"),
+            Wheels::Climbing => Rim {
+                half: &[(0.3135, 0.0105), (0.2985, 0.0105)],
+                tail: None,
+                colour: [0.03, 0.03, 0.036],
+                graphics: None,
+                spokes: (18, 14),
+                blade: (0.0011, 0.0011),
+                reach: 0.2985,
+                spoke_colour: [0.44, 0.44, 0.47],
+                far: &[(0.3135, 0.0105), (0.2985, 0.0105)],
+            },
+        }
+    }
+}
 
 /// The cross-section a tube is swept with.
 #[derive(Clone, Copy)]
-enum Shape {
+pub(super) enum Shape {
     /// Round, or elliptic when its depth and width differ.
     Round,
     /// An aero section: a round leading edge, tapering back to a flat,
@@ -96,16 +235,16 @@ impl Shape {
 
 /// A point of a swept tube: where (in the bike's frame), and its half
 /// depth (along the leading direction) and half width.
-type Station = (V3, f32, f32);
+pub(super) type Station = (V3, f32, f32);
 
-struct Builder {
-    m: Mesh,
-    f: Frame,
-    far: bool,
+pub(super) struct Builder {
+    pub(super) m: Mesh,
+    pub(super) f: Frame,
+    pub(super) far: bool,
 }
 
 impl Builder {
-    fn at(&self, p: V3) -> V3 {
+    pub(super) fn at(&self, p: V3) -> V3 {
         self.f.at(p[0], p[1], p[2])
     }
     fn dir(&self, d: V3) -> V3 {
@@ -186,7 +325,7 @@ impl Builder {
     /// of `shape` with their leading edge towards `lead` and their width
     /// along `side` (both in the bike's frame, made square to the tube).
     #[allow(clippy::too_many_arguments)]
-    fn tube(
+    pub(super) fn tube(
         &mut self,
         stations: &[Station],
         shape: Shape,
@@ -257,7 +396,7 @@ impl Builder {
     /// top, turned on by `spin`. Smooth across the outline, or with a
     /// crease at every corner.
     #[allow(clippy::too_many_arguments)]
-    fn lathe(
+    pub(super) fn lathe(
         &mut self,
         c: V3,
         profile: &[(f32, f32)],
@@ -337,7 +476,7 @@ impl Builder {
 
 /// Points along a smooth curve through `pts` (Catmull-Rom), `per` to each
 /// span, their depths and widths blended along.
-fn curve(pts: &[Station], per: usize) -> Vec<Station> {
+pub(super) fn curve(pts: &[Station], per: usize) -> Vec<Station> {
     let n = pts.len();
     if n < 3 {
         return pts.to_vec();
@@ -365,9 +504,9 @@ fn curve(pts: &[Station], per: usize) -> Vec<Station> {
     out
 }
 
-const FWD: V3 = [1.0, 0.0, 0.0];
-const UP: V3 = [0.0, 1.0, 0.0];
-const RIGHT: V3 = [0.0, 0.0, 1.0];
+pub(super) const FWD: V3 = [1.0, 0.0, 0.0];
+pub(super) const UP: V3 = [0.0, 1.0, 0.0];
+pub(super) const RIGHT: V3 = [0.0, 0.0, 1.0];
 
 /// The aero bike for the pose `j`, its frame painted `paint`. `far` makes
 /// a lighter one for riders further off: fewer sides, and no spokes,
@@ -378,18 +517,41 @@ const RIGHT: V3 = [0.0, 0.0, 1.0];
 // The app places `Pieces`; the tests and the Model Lab build it whole.
 #[cfg_attr(not(test), allow(dead_code))]
 pub fn aero_bike(p: &RiderPose, j: &Joints, paint: V3, far: bool) -> Mesh {
+    bike(p, j, paint, far, Model::Aero, Wheels::Deep)
+}
+
+/// The bike round `model`, on `wheels`, built whole (the Model Lab's and
+/// the tests'; the app places `Pieces`).
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn bike(p: &RiderPose, j: &Joints, paint: V3, far: bool, model: Model, wheels: Wheels) -> Mesh {
     let mut b = Builder {
         m: Mesh::default(),
         f: j.bike,
         far,
     };
-    still(&mut b, paint, BOTTLE);
+    still(&mut b, paint, BOTTLE, model);
     for x in [REAR_X, FRONT_X] {
-        wheel(&mut b, x, p.wheel);
+        wheel(&mut b, x, p.wheel, wheels);
     }
     cranks(&mut b, p.crank);
     pedals(&mut b, p.crank, j);
     bottle_cap(&mut b, p.jersey);
+    b.m.mat = MAT_MATT;
+    b.m
+}
+
+/// Just `wheels`, turned as `p`'s, fitted to a bike in the pose `j`: for
+/// the classic bike, which has none of its own to change.
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn wheels_only(p: &RiderPose, j: &Joints, far: bool, wheels: Wheels) -> Mesh {
+    let mut b = Builder {
+        m: Mesh::default(),
+        f: j.bike,
+        far,
+    };
+    for x in [REAR_X, FRONT_X] {
+        wheel(&mut b, x, p.wheel, wheels);
+    }
     b.m.mat = MAT_MATT;
     b.m
 }
@@ -399,17 +561,35 @@ pub const BOTTLE: V3 = [0.86, 0.86, 0.84];
 
 /// Everything that does not move as the bike is ridden; the bottle
 /// coloured `bottle_colour`.
-fn still(b: &mut Builder, paint: V3, bottle_colour: V3) {
-    frame(b, paint);
-    fittings(b, bottle_colour);
+fn still(b: &mut Builder, paint: V3, bottle_colour: V3, model: Model) {
+    painted(b, paint, model);
+    fittings(b, bottle_colour, model);
+}
+
+/// The painted frame of `model`.
+fn painted(b: &mut Builder, paint: V3, model: Model) {
+    match model {
+        Model::Aero => frame(b, paint),
+        Model::Climbing => climbing_bike::frame(b, paint),
+    }
 }
 
 /// What stays still on the bike besides its painted frame.
-fn fittings(b: &mut Builder, bottle_colour: V3) {
+fn fittings(b: &mut Builder, bottle_colour: V3, model: Model) {
     seat(b);
-    cockpit(b);
+    match model {
+        Model::Aero => cockpit(b),
+        Model::Climbing => climbing_bike::cockpit(b),
+    }
     drivetrain(b);
-    bottle(b, bottle_colour);
+    bottle(
+        b,
+        bottle_colour,
+        match model {
+            Model::Aero => 0.026,
+            Model::Climbing => climbing_bike::BOSS_FROM,
+        },
+    );
 }
 
 /// The aero bike built once in its own frame (`x` forward, `y` up, `z`
@@ -431,7 +611,22 @@ pub struct Pieces {
 impl Pieces {
     /// The bike with its bottle coloured `bottle`; `far` for the lighter
     /// one riders further off ride.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn new(bottle: V3, far: bool) -> Pieces {
+        Pieces::with(bottle, far, Model::Aero, Wheels::Deep)
+    }
+
+    /// What the pieces hold, in bytes of vertex data.
+    #[cfg(test)]
+    fn bytes(&self) -> usize {
+        let meshes = [&self.paint, &self.still, &self.cranks, &self.cap]
+            .into_iter()
+            .chain(self.wheels.iter());
+        meshes.map(|m| m.v.len() * 4).sum()
+    }
+
+    /// The same round `model`, on `wheels`.
+    pub fn with(bottle: V3, far: bool, model: Model, wheels: Wheels) -> Pieces {
         let mut b = Builder {
             m: Mesh::default(),
             f: Frame {
@@ -446,13 +641,13 @@ impl Pieces {
             b.m.mat = MAT_MATT;
             std::mem::take(&mut b.m)
         };
-        frame(&mut b, [1.0; 3]);
+        painted(&mut b, [1.0; 3], model);
         let paint = take(&mut b);
-        fittings(&mut b, bottle);
+        fittings(&mut b, bottle, model);
         let still = take(&mut b);
-        wheel(&mut b, REAR_X, 0.0);
+        wheel(&mut b, REAR_X, 0.0, wheels);
         let rear = take(&mut b);
-        wheel(&mut b, FRONT_X, 0.0);
+        wheel(&mut b, FRONT_X, 0.0, wheels);
         let front = take(&mut b);
         cranks(&mut b, 0.0);
         let cranks = take(&mut b);
@@ -465,6 +660,14 @@ impl Pieces {
             cranks,
             cap,
             far,
+        }
+    }
+
+    /// Just the wheels, turned to `p`'s and carried to a bike in the pose
+    /// `j` (the classic bike on wheels that are not its own).
+    pub fn place_wheels(&self, p: &RiderPose, j: &Joints, out: &mut Vec<f32>) {
+        for (m, x) in self.wheels.iter().zip([REAR_X, FRONT_X]) {
+            put(m, &j.bike, Some(([x, HUB_Y], p.wheel)), None, out);
         }
     }
 
@@ -520,8 +723,13 @@ fn put(m: &Mesh, f: &Frame, turn: Option<([f32; 2], f32)>, col: Option<V3>, out:
     }
 }
 
-/// A wheel at `x` along the bike, turned `wheel` radians.
-fn wheel(b: &mut Builder, x: f32, wheel: f32) {
+/// A wheel of `set` at `x` along the bike, turned `wheel` radians.
+fn wheel(b: &mut Builder, x: f32, wheel: f32, set: Wheels) {
+    if set == Wheels::Alloy {
+        super::mesh::classic_wheel(&mut b.m, &b.f, x, wheel, b.far);
+        return;
+    }
+    let spec = set.rim();
     {
         let hub = [x, HUB_Y, 0.0];
         // A 28 mm tyre.
@@ -533,40 +741,38 @@ fn wheel(b: &mut Builder, x: f32, wheel: f32) {
             })
             .collect();
         b.lathe(hub, &tyre, 56, (0.0, TAU), wheel, RUBBER, true);
-        // A 50 mm deep carbon rim: wide at the tyre, rounded at the spokes.
+        // The rim: wide at the tyre, rounded at the spokes (the 50 mm deep
+        // carbon one is today's).
         b.m.mat = MAT_GLOSS;
-        let half = [
-            (0.3135, 0.0122),
-            (0.304, 0.0139),
-            (0.285, 0.0136),
-            (0.2685, 0.009),
-        ];
-        let mut rim: Vec<(f32, f32)> = half.to_vec();
-        rim.push((0.2628, 0.0));
-        rim.extend(half.iter().rev().map(|&(r, z)| (r, -z)));
-        if b.far {
-            rim = vec![
-                (0.3135, 0.0122),
-                (0.285, 0.0136),
-                (0.2628, 0.0),
-                (0.285, -0.0136),
-                (0.3135, -0.0122),
-            ];
+        let mut rim: Vec<(f32, f32)> = spec.half.to_vec();
+        match spec.tail {
+            Some(t) => {
+                rim.push(t);
+                rim.extend(spec.half.iter().rev().map(|&(r, z)| (r, -z)));
+            }
+            // A box section: the other side, the same.
+            None => rim.extend(spec.half.iter().rev().map(|&(r, z)| (r, -z))),
         }
-        b.lathe(hub, &rim, 40, (0.0, TAU), wheel, CARBON, true);
-        // Its graphics: two grey bands on each side, turning with it.
-        if !b.far {
+        if b.far {
+            rim = spec.far.to_vec();
+            if spec.tail.is_none() {
+                rim.extend(spec.far.iter().rev().map(|&(r, z)| (r, -z)));
+            }
+        }
+        b.lathe(hub, &rim, 40, (0.0, TAU), wheel, spec.colour, true);
+        // Its graphics: two bands on each side, turning with it.
+        if let (false, Some((outer, inner, col))) = (b.far, spec.graphics) {
             b.m.mat = MAT_MATT;
             for z in [-0.0143f32, 0.0143] {
                 for k in 0..2 {
                     let start = wheel + k as f32 * PI + 0.3;
                     let band = [
-                        (0.293, z - 0.0004),
-                        (0.293, z + 0.0004),
-                        (0.285, z + 0.0004),
-                        (0.285, z - 0.0004),
+                        (outer, z - 0.0004),
+                        (outer, z + 0.0004),
+                        (inner, z + 0.0004),
+                        (inner, z - 0.0004),
                     ];
-                    b.lathe(hub, &band, 40, (start, 1.1), 0.0, GRAPHIC, false);
+                    b.lathe(hub, &band, 40, (start, 1.1), 0.0, col, false);
                 }
             }
         }
@@ -596,22 +802,33 @@ fn wheel(b: &mut Builder, x: f32, wheel: f32) {
                 false,
             );
         }
-        // Bladed spokes, two-cross laced in pairs.
+        // Spokes (bladed on the deeper wheels), two-cross laced in pairs.
         {
-            let count = if x == REAR_X { 24 } else { 20 };
+            let count = if x == REAR_X {
+                spec.spokes.0
+            } else {
+                spec.spokes.1
+            };
             for k in 0..count {
                 let a = wheel + k as f32 / count as f32 * TAU;
                 let z = if k % 2 == 0 { 0.032 } else { -0.032 };
                 let at_hub = a - 0.12 * if k % 2 == 0 { 1.0 } else { -1.0 };
                 let from = [x + at_hub.sin() * 0.022, HUB_Y + at_hub.cos() * 0.022, z];
-                let to = [x + a.sin() * 0.264, HUB_Y + a.cos() * 0.264, z * 0.25];
+                let to = [
+                    x + a.sin() * spec.reach,
+                    HUB_Y + a.cos() * spec.reach,
+                    z * 0.25,
+                ];
                 b.tube(
-                    &[(from, 0.0022, 0.0009), (to, 0.0022, 0.0009)],
+                    &[
+                        (from, spec.blade.0, spec.blade.1),
+                        (to, spec.blade.0, spec.blade.1),
+                    ],
                     Shape::Round,
                     [a.cos(), -a.sin(), 0.0],
                     RIGHT,
                     3,
-                    [0.05, 0.05, 0.055],
+                    spec.spoke_colour,
                     (false, false),
                 );
             }
@@ -934,6 +1151,16 @@ fn cockpit(b: &mut Builder) {
         CARBON,
         (true, true),
     );
+    drops(b);
+    if b.far {
+        return;
+    }
+    cockpit_fittings(b);
+}
+
+/// The bar's drops, taped, with the hoods and brake levers (the same on
+/// every bike: the rider's hands are placed on them).
+pub(super) fn drops(b: &mut Builder) {
     // ...and round in front, down into the drops, taped.
     b.m.mat = MAT_MATT;
     for side in [1.0f32, -1.0] {
@@ -995,9 +1222,10 @@ fn cockpit(b: &mut Builder) {
         );
         b.m.mat = MAT_MATT;
     }
-    if b.far {
-        return;
-    }
+}
+
+/// The aero bike's computer and lights.
+fn cockpit_fittings(b: &mut Builder) {
     // A bike computer on an out-front mount, a light underneath.
     b.m.mat = MAT_GLOSS;
     b.tube(
@@ -1480,7 +1708,10 @@ fn bottle_cap(b: &mut Builder, cap: V3) {
 const BOTTLE_AXIS: f32 = 0.072;
 
 /// The bottle on the down tube (its cap is `bottle_cap`), in a black cage.
-fn bottle(b: &mut Builder, colour: V3) {
+///
+/// `boss_from` is how far out from the bottle line the down tube's bolt
+/// bosses start (the tube's surface, near enough).
+fn bottle(b: &mut Builder, colour: V3, boss_from: f32) {
     let (at, out, profile) = bottle_frame();
     let axis = BOTTLE_AXIS;
     b.m.mat = MAT_MATT;
@@ -1544,7 +1775,10 @@ fn bottle(b: &mut Builder, colour: V3) {
     // The bolt bosses on the down tube.
     for t in [0.255, 0.455] {
         b.tube(
-            &[(at(t, 0.026), 0.007, 0.007), (at(t, 0.036), 0.006, 0.006)],
+            &[
+                (at(t, boss_from), 0.007, 0.007),
+                (at(t, boss_from + 0.01), 0.006, 0.006),
+            ],
             Shape::Round,
             out,
             RIGHT,
@@ -1629,6 +1863,30 @@ mod tests {
                 .fold(f32::MAX, f32::min);
             assert!(near < 0.03, "pedal {near} m from the foot");
         }
+    }
+
+    /// What building every pair of frame and wheels costs (run by hand:
+    /// `cargo test --release prebuild_cost -- --ignored --nocapture`).
+    #[test]
+    #[ignore]
+    fn prebuild_cost() {
+        let wheels = Wheels::ALL;
+        let t = std::time::Instant::now();
+        let mut bytes = 0;
+        let mut n = 0;
+        for model in Model::ALL {
+            for w in wheels {
+                for far in [false, true] {
+                    bytes += Pieces::with(BOTTLE, far, model, w).bytes();
+                    n += 1;
+                }
+            }
+        }
+        println!(
+            "{n} Pieces built in {:.1} ms, {:.2} MB of vertices",
+            t.elapsed().as_secs_f64() * 1e3,
+            bytes as f64 / 1e6
+        );
     }
 
     /// The bike built once and placed each frame (`Pieces`) is the bike
@@ -1798,7 +2056,7 @@ mod tests {
         drivetrain(&mut b);
         cranks(&mut b, p.crank);
         pedals(&mut b, p.crank, &j);
-        bottle(&mut b, BOTTLE);
+        bottle(&mut b, BOTTLE, 0.026);
         bottle_cap(&mut b, [0.8; 3]);
         let (gap, at) = verts(&b.m)
             .iter()
@@ -1818,5 +2076,251 @@ mod tests {
         let (near, far) = (tris(false), tris(true));
         assert!(near < 14_000, "{near} triangles");
         assert!(far < 5_000, "{far} triangles far off");
+    }
+}
+
+#[cfg(test)]
+mod model_tests {
+    use super::super::mesh::{joints, VERTEX_STRIDE};
+    use super::*;
+
+    fn pose() -> RiderPose {
+        RiderPose {
+            pos: [0.0; 3],
+            fwd: [1.0, 0.0, 0.0],
+            up: [0.0, 1.0, 0.0],
+            right: [0.0, 0.0, 1.0],
+            crank: 1.0,
+            wheel: 2.4,
+            jersey: [0.8, 0.3, 0.1],
+            stand: 0.0,
+            tuck: 0.0,
+            effort: 1.0,
+            time: 0.0,
+        }
+    }
+
+    const PAINT: V3 = [0.85, 0.86, 0.88];
+
+    fn tris(m: &Mesh) -> usize {
+        m.v.len() / VERTEX_STRIDE / 3
+    }
+
+    /// The wheel ids are the catalogue's (the kit block carries them).
+    #[test]
+    fn wheel_ids_are_the_catalogues() {
+        for item in &crate::catalogue::WHEELS {
+            assert_eq!(Wheels::from_id(item.id) as u8, item.id, "{}", item.name);
+        }
+        assert_eq!(crate::catalogue::WHEELS.len(), Wheels::ALL.len());
+        // An id from a newer app: the deep wheels.
+        assert_eq!(Wheels::from_id(77), Wheels::Deep);
+    }
+
+    /// A rider who chose no wheels rides the frame's own, as the catalogue
+    /// says; a chosen set is that set.
+    #[test]
+    fn a_frame_without_chosen_wheels_rides_its_own() {
+        use crate::catalogue::{default_wheels, AERO, CLASSIC, CLIMBING};
+        for (frame, model) in [
+            (CLASSIC, None),
+            (AERO, Some(Model::Aero)),
+            (CLIMBING, Some(Model::Climbing)),
+        ] {
+            assert_eq!(
+                Wheels::ridden(None, model) as u8,
+                default_wheels(frame),
+                "frame {frame}"
+            );
+        }
+        assert_eq!(Wheels::ridden(Some(1), None), Wheels::Carbon);
+    }
+
+    /// Every frame on every wheel set is well formed, near and far, with
+    /// its normals unit and its parts in the right places.
+    #[test]
+    fn every_frame_and_wheel_set_is_well_formed() {
+        let p = pose();
+        let j = joints(&p);
+        for model in [Model::Aero, Model::Climbing] {
+            for wheels in Wheels::ALL {
+                for far in [false, true] {
+                    let m = bike(&p, &j, PAINT, far, model, wheels);
+                    assert_eq!(m.v.len() % (VERTEX_STRIDE * 3), 0);
+                    let tag = format!("{model:?} {wheels:?} far {far}");
+                    let mut low = f32::MAX;
+                    for v in m.v.chunks(VERTEX_STRIDE) {
+                        assert!(v[..3].iter().all(|c| c.is_finite()), "{tag}");
+                        let l = len([v[3], v[4], v[5]]);
+                        assert!((l - 1.0).abs() < 0.02, "{tag}: normal of length {l}");
+                        low = low.min(v[1]);
+                    }
+                    // The tyres touch the ground, nothing goes below it.
+                    assert!(low.abs() < 0.004, "{tag}: lowest point {low}");
+                }
+            }
+        }
+    }
+
+    /// The bar is under the hands wherever they go, on the climbing bike
+    /// as on the aero one.
+    #[test]
+    fn the_climbing_bike_fits_the_rider() {
+        let climb = (8.0f32 / 100.0).atan();
+        for (what, fwd, effort, tuck, stand) in [
+            ("hoods", [1.0, 0.0, 0.0], 1.0, 0.0, 0.0),
+            ("tops", [climb.cos(), climb.sin(), 0.0], 0.5, 0.0, 0.0),
+            ("drops, tucked", [1.0, 0.0, 0.0], 1.0, 1.0, 0.0),
+            ("drops, sprinting", [1.0, 0.0, 0.0], 1.8, 0.0, 1.0),
+        ] {
+            let mut p = pose();
+            p.fwd = fwd;
+            p.up = cross(p.right, fwd);
+            p.effort = effort;
+            p.tuck = tuck;
+            p.stand = stand;
+            let j = joints(&p);
+            let m = bike(&p, &j, PAINT, false, Model::Climbing, Wheels::Climbing);
+            let pts: Vec<V3> =
+                m.v.chunks(VERTEX_STRIDE)
+                    .map(|v| [v[0], v[1], v[2]])
+                    .collect();
+            let near = |q: V3| pts.iter().map(|&x| len(sub(x, q))).fold(f32::MAX, f32::min);
+            for g in j.grip {
+                let d = near(g);
+                assert!(d < 0.025, "{what}: the bar is {d} m from the grip");
+            }
+            for b in j.ball {
+                let d = near(b);
+                assert!(d < 0.03, "{what}: a pedal is {d} m from the foot");
+            }
+        }
+        // The saddle's top is where the classic bike's is.
+        let p = pose();
+        let m = bike(
+            &p,
+            &joints(&p),
+            PAINT,
+            false,
+            Model::Climbing,
+            Wheels::Climbing,
+        );
+        let saddle =
+            m.v.chunks(VERTEX_STRIDE)
+                .filter(|v| (v[0] + 0.21).abs() < 0.02 && v[2].abs() < 0.02 && v[1] > 0.86)
+                .map(|v| v[1])
+                .fold(f32::MIN, f32::max);
+        assert!((saddle - 0.925).abs() < 0.006, "saddle top {saddle}");
+    }
+
+    /// Nothing but the wheels comes within a tyre's width of a tyre, on
+    /// either frame.
+    #[test]
+    fn nothing_rubs_on_the_tyres_on_either_frame() {
+        let p = pose();
+        let j = joints(&p);
+        for model in [Model::Aero, Model::Climbing] {
+            let mut b = Builder {
+                m: Mesh::default(),
+                f: j.bike,
+                far: false,
+            };
+            still(&mut b, [0.8; 3], BOTTLE, model);
+            cranks(&mut b, p.crank);
+            pedals(&mut b, p.crank, &j);
+            bottle_cap(&mut b, [0.8; 3]);
+            let gap =
+                b.m.v
+                    .chunks(VERTEX_STRIDE)
+                    .flat_map(|v| {
+                        [REAR_X, FRONT_X].map(|x| {
+                            let rho = (v[0] - x).hypot(v[1] - HUB_Y);
+                            (rho - TYRE.0).hypot(v[2]) - TYRE.1
+                        })
+                    })
+                    .fold(f32::MAX, f32::min);
+            assert!(gap > 0.02, "{model:?}: {:.1} mm from a tyre", gap * 1000.0);
+        }
+    }
+
+    /// The climbing frame and every wheel set cost no more than the aero
+    /// bike's (the owner's budget), near and far.
+    #[test]
+    fn the_new_models_cost_no_more_than_the_aero_bike() {
+        let p = pose();
+        let j = joints(&p);
+        for far in [false, true] {
+            let aero = tris(&bike(&p, &j, PAINT, far, Model::Aero, Wheels::Deep));
+            let frame_only = |model| {
+                let whole = tris(&bike(&p, &j, PAINT, far, model, Wheels::Deep));
+                whole - tris(&wheels_only(&p, &j, far, Wheels::Deep))
+            };
+            let (a_frame, c_frame) = (frame_only(Model::Aero), frame_only(Model::Climbing));
+            let deep = tris(&wheels_only(&p, &j, far, Wheels::Deep));
+            println!("far {far}: aero bike {aero}, frame {a_frame}, climbing frame {c_frame}");
+            assert!(c_frame <= a_frame, "far {far}: frame {c_frame} > {a_frame}");
+            for w in Wheels::ALL {
+                let n = tris(&wheels_only(&p, &j, far, w));
+                println!("far {far}: {w:?} wheels {n} (deep {deep})");
+                assert!(n <= deep, "far {far}: {w:?} wheels {n} > deep {deep}");
+                for model in [Model::Aero, Model::Climbing] {
+                    let whole = tris(&bike(&p, &j, PAINT, far, model, w));
+                    assert!(
+                        whole <= aero,
+                        "far {far}: {model:?} on {w:?}: {whole} > {aero}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// Pieces placed each frame are the bike built whole, for every model
+    /// and wheel set.
+    #[test]
+    fn placed_pieces_are_the_built_bike_for_every_model_and_wheel_set() {
+        let paint = [0.7, 0.1, 0.05];
+        let p = RiderPose {
+            pos: [3.0, 1.0, -2.0],
+            crank: 1.3,
+            wheel: 4.1,
+            stand: 0.3,
+            ..pose()
+        };
+        let j = joints(&p);
+        for model in [Model::Aero, Model::Climbing] {
+            for wheels in Wheels::ALL {
+                for far in [false, true] {
+                    let built = bike(&p, &j, paint, far, model, wheels).v;
+                    let mut placed = Vec::new();
+                    Pieces::with(BOTTLE, far, model, wheels).place(&p, &j, paint, &mut placed);
+                    assert_eq!(built.len(), placed.len(), "{model:?} {wheels:?} {far}");
+                    // The classic wheels' tyres are rings that do not carry
+                    // the turn in their facets: only their size can match.
+                    if wheels == Wheels::Alloy {
+                        continue;
+                    }
+                    let worst = built
+                        .iter()
+                        .zip(&placed)
+                        .map(|(a, b)| (a - b).abs())
+                        .fold(0.0f32, f32::max);
+                    assert!(worst < 1e-3, "{model:?} {wheels:?} {far}: off by {worst}");
+                }
+            }
+        }
+    }
+
+    /// The classic bike without its wheels is the classic bike less its
+    /// wheels' triangles, and the deep wheels fit it at its hubs.
+    #[test]
+    fn the_classic_bike_takes_other_wheels() {
+        use super::super::mesh::{bike_with, bike_with_wheels};
+        let p = pose();
+        let j = joints(&p);
+        let whole = tris(&bike_with(&p, &j, BOTTLE));
+        let bare = tris(&bike_with_wheels(&p, &j, BOTTLE, false));
+        assert!(bare < whole && bare > 50, "{bare} of {whole}");
+        let w = wheels_only(&p, &j, false, Wheels::Alloy);
+        assert!(tris(&w) > 100);
     }
 }
