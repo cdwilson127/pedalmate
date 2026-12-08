@@ -30,7 +30,7 @@ GIRTH = np.array([0.018, 0.022, 0.018, 0.005, 0.0,
                   0.012, 0.006, 0.0, 0.012, 0.006, 0.0,
                   0.008, 0.005, 0.0, 0.008, 0.005, 0.0], dtype=np.float32)
 BELLY = 0.014       # more round the front of the belly (facing the road)
-AO_NECK = [1.0]     # today's neck skin shading, for the new neck to meet
+AO_NECK = [1.0]     # today's neck skin shading (mean), for the nape repaint
 
 
 def srgb(h):
@@ -280,14 +280,17 @@ def skin_material(name, image, tone, beard_col, stubble, buzz_col, tex_size):
         nt.links.new(out, mx.inputs['A'])
         return mx.outputs['Result']
 
-    # Down the neck the picture's detail fades to the plain tone today's
-    # neck has, so the two skins meet in the same colour.
+    # Down the neck the picture's detail fades to the colour today's skin
+    # has nearest it ('body_col', see meet_body), so the two meet as one.
     fl = nt.nodes.new('ShaderNodeAttribute')
     fl.attribute_name = 'neckflat'
     fl.attribute_type = 'GEOMETRY'
     fm = nt.nodes.new('ShaderNodeMix')
     fm.data_type = 'RGBA'
-    fm.inputs['B'].default_value = (*[c * AO_NECK[0] for c in tone], 1)
+    bc = nt.nodes.new('ShaderNodeAttribute')
+    bc.attribute_name = 'body_col'
+    bc.attribute_type = 'GEOMETRY'
+    nt.links.new(bc.outputs['Color'], fm.inputs['B'])
     nt.links.new(fl.outputs['Fac'], fm.inputs['Factor'])
     nt.links.new(out, fm.inputs['A'])
     out = skin_detail(nt, b, fm.outputs['Result'], fl.outputs['Fac'])
@@ -353,7 +356,19 @@ def load_today(which, kit, tone=None, strip_head=False, hair_col=None, build=0.0
         # anything of today's head: also the skin only partly on the head bone
         # (under the chin), which the new jaw and throat cover
         w_head = (wts * (bones == 4)).sum(axis=1)
-        drop = (head_rigid | ((w_head > 0.12) & skin)) & (skin | hairv | lens)
+        # but behind the neck, keep today's skin up to where it is mostly on
+        # the head bone, so that its edge ends inside the new head rather than
+        # standing out below it in steps
+        pb = np.stack([pos[:, 0], -pos[:, 2], pos[:, 1]], axis=1) - np.array(HEAD)
+        behind = pb @ np.array(HF) < -0.02
+        partly = (w_head > 0.12) & ~(behind & (w_head <= 0.5))
+        drop = (head_rigid | (partly & skin)) & (skin | hairv | lens)
+        # and that skin kept behind sinks in a little, the more the more it
+        # hangs on the head bone (8 mm at most), to pass under the new head's
+        # skin instead of poking out through it
+        sink = behind & skin & ~drop & (w_head > 0.12)
+        k = np.clip((w_head - 0.12) / 0.38, 0, 1) * sink
+        pos = pos - nrm0 * (0.008 * k * k * (3 - 2 * k))[:, None]
     keep_tri = ~drop[idx].any(axis=1)
     idx = idx[keep_tri]
     p = np.stack([pos[:, 0], -pos[:, 2], pos[:, 1]], axis=1)
@@ -829,8 +844,69 @@ def neck_skirt(o, body, u0):
     o.data.update()
     vn = np.array([np.array(v.normal) for v in o.data.vertices])
     vn[first:first + len(blend)] = np.array(blend)
-    o.data.normals_split_custom_set_from_vertices([tuple(x) for x in vn])
+    meet_body(o, body, vn)
     print('SKIRT loop %d verts, length %.1f..%.1f cm (mean %.1f)' % (n, dist.min() * 100, dist.max() * 100, dist.mean() * 100))
+
+
+def meet_body(o, body, vn):
+    # Wherever the new head's skin comes within 1.5 cm of today's skin (the
+    # skirt's end, and the back of the neck, where today's nape rises into
+    # the new head), it takes on today's skin there: its colour, read off the
+    # nearest point of today's skin ('body_col', shown by 'neckflat'), and
+    # its normal, eased in to all of it where they touch. The two surfaces
+    # then cross with nothing to tell them apart, instead of in a line stepped
+    # like today's triangles. The skirt, and the head's skin above the cut
+    # ('neckflat' already), take today's nearest colour too.
+    from mathutils.bvhtree import BVHTree
+    from mathutils.interpolate import poly_3d_calc
+    bm_ = body.data
+    nv = len(bm_.vertices)
+    BP = coords(body)
+    tris = [tuple(p.vertices) for p in bm_.polygons if p.material_index == 0]
+    on_skin = np.unique(np.array(tris).ravel())
+    BC = np.zeros(nv * 4, np.float32)
+    bm_.color_attributes['rider_col'].data.foreach_get('color', BC)
+    BC = BC.reshape(-1, 4)[:, :3]
+    BN = np.zeros(nv * 3, np.float32)
+    bm_.attributes['n_rest'].data.foreach_get('vector', BN)
+    BN = BN.reshape(-1, 3)
+    mean_col = BC[on_skin].mean(axis=0)
+    tree = BVHTree.FromPolygons([tuple(p) for p in BP], tris)
+
+    def sample(p, reach):
+        q, nn, fi, _ = tree.find_nearest(Vector(p), reach)
+        if q is None:
+            return None
+        t = tris[fi]
+        w = np.array(poly_3d_calc([Vector(BP[i]) for i in t], q))
+        n = (w[:, None] * BN[list(t)]).sum(axis=0)
+        return (float(np.dot(p - np.array(q), np.array(nn))),
+                (w[:, None] * BC[list(t)]).sum(axis=0), n / (np.linalg.norm(n) or 1.0))
+
+    me = o.data
+    P = coords(o)
+    flat = np.zeros(len(P), np.float32)
+    me.attributes['neckflat'].data.foreach_get('value', flat)
+    col = np.tile(mean_col, (len(P), 1)).astype(np.float32)
+    touched = 0
+    for i, p in enumerate(P):
+        hit = sample(p, 0.015 if flat[i] <= 0 else 0.2)
+        if hit is None:
+            continue
+        d, c, n = hit
+        col[i] = c
+        t = min(max(1.0 - d / 0.015, 0.0), 1.0)
+        w = t * t * (3 - 2 * t)
+        if w > 0:
+            touched += 1
+            flat[i] = max(flat[i], w)
+            m = (1 - w) * vn[i] + w * n
+            vn[i] = m / (np.linalg.norm(m) or 1.0)
+    me.attributes['neckflat'].data.foreach_set('value', flat)
+    me.color_attributes.new('body_col', 'FLOAT_COLOR', 'POINT').data.foreach_set(
+        'color', np.c_[col, np.ones(len(col))].astype(np.float32).ravel())
+    me.normals_split_custom_set_from_vertices([tuple(x) for x in vn])
+    print('MEET %d head vertices within 1.5 cm of today skin' % touched)
 
 
 def under_helmet(o):

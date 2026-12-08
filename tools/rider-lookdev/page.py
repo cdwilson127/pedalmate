@@ -183,13 +183,17 @@ sections.append(('seam', 'The join under the jaw',
     'being taken out in the wrong colour space, which left the face redder and darker than the body. Today\'s body skin '
     'also gets the face\'s fine pores and faint blotches (our own, worked out in the shader), and the short hair thins '
     'out at the nape instead of ending in a hard edge where it meets today\'s neck.</p>'
+    '<p>Wherever the new head\'s skin comes within 1.5 cm of today\'s, it takes on today\'s colour and surface '
+    'direction there, so where the two cross there is nothing to see. Behind the neck, a little more of today\'s '
+    'skin is kept and sunk up to 8 mm under the new head, so its cut edge ends out of sight instead of in a '
+    'stepped line.</p>'
     '<h3>At the Settings preview distance</h3>' + before_after('cmp-preview-new', (500, 120, 630, 210), 'Settings preview') +
     '<h3>Closer</h3>' + before_after('cmp-front34-new', (590, 210, 720, 300), 'three-quarter front') +
     before_after('cmp-side-new', (540, 160, 670, 250), 'side on') +
     '<h3>Close up, now</h3><div class="tiles quad">' +
     one('seam-base-front34', 'Three-quarter front', 720) + one('seam-D-front34', 'Preset D, three-quarter front', 720) +
     one('seam-base-side', 'From the side, below', 720) + one('seam-D-side', 'Preset D, from the side', 720) + '</div>'
-    '<p class="note">Very close, the skirt meets today\'s throat in a soft fold, like that of a raised chin; seen from below, a faint line remains at the back of the neck.</p>'))
+    '<p class="note">Very close, the skirt meets today\'s throat in a soft fold, like that of a raised chin.</p>'))
 
 lodrow, _ = tiles('row-lod', 'tiles lod')
 extra = 6 * (base['tris'] - today_full)
