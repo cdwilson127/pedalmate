@@ -611,8 +611,17 @@ impl App {
                 0 => s.gfx_quality.render_scale(),
                 pct => pct as f32 / 100.0,
             };
-            self.gpu
-                .draw(&clip, view, &scene, s.gfx_quality, scale, &plan.glass());
+            self.gpu.draw(
+                &clip,
+                view,
+                &scene,
+                crate::gfx::Detail {
+                    level: s.gfx_quality,
+                    graphics: s.graphics(),
+                    render_scale: scale,
+                },
+                &plan.glass(),
+            );
             // A card over the view until the route's land is built (else
             // the road would stand alone, or in the last route's land),
             // fading as the land comes in.

@@ -68,7 +68,7 @@ impl App {
         let report = b.report(
             env!("CARGO_PKG_VERSION"),
             &self.routes[self.route_idx].name,
-            s.gfx_quality.label(),
+            &s.detail_label(),
             scale,
             size,
             &self.graphics,

@@ -676,16 +676,28 @@ impl App {
             changed |= row(
                 ui,
                 "Detail",
-                "High: sharp shadows, thick grass, smooth edges. Medium halves all three. \
-                 Low drops shadows and grass, for older graphics cards (and, with Resolution \
-                 on Automatic, draws the world at a lower resolution).",
+                "Sets shadows, grass, smooth edges and trees below together. High: \
+                 the lot. Medium: softer shadows, less grass, lighter smoothing, \
+                 trees become flat pictures sooner. Low: no shadows, grass or \
+                 smoothing, for older graphics cards (and, with Resolution on \
+                 Automatic, the world drawn at a lower resolution). Change any of \
+                 the four on its own and Detail shows Custom; the glow and light \
+                 shafts follow the level last picked.",
                 |ui| {
                     ui.add_enabled_ui(s.gpu_3d, |ui| {
                         ui.horizontal(|ui| {
                             let mut c = false;
+                            let level = s.graphics().level();
                             for q in crate::gfx::Quality::ALL {
-                                c |= ui.radio_value(&mut s.gfx_quality, q, q.label()).changed();
+                                if ui.radio(level == Some(q), q.label()).clicked() {
+                                    s.gfx_quality = q;
+                                    s.gfx_custom = None;
+                                    c = true;
+                                }
                             }
+                            // Shown, not picked: it is what changing one
+                            // of the settings below makes.
+                            let _ = ui.radio(level.is_none(), "Custom");
                             c
                         })
                         .inner
@@ -693,6 +705,66 @@ impl App {
                     .inner
                 },
             );
+            let mut g = s.graphics();
+            let before = g;
+            let choices = |ui: &mut egui::Ui, value: &mut u8, names: &[(u8, &str)]| {
+                ui.add_enabled_ui(s.gpu_3d, |ui| {
+                    ui.horizontal(|ui| {
+                        let mut c = false;
+                        for &(v, label) in names {
+                            c |= ui.radio_value(value, v, label).changed();
+                        }
+                        c
+                    })
+                    .inner
+                })
+                .inner
+            };
+            let three = |names: [&'static str; 3]| [(0, names[0]), (1, names[1]), (2, names[2])];
+            use crate::gfx::Graphics;
+            row(
+                ui,
+                "Shadows",
+                "Shadows of the trees, buildings, riders and hills. Sharp draws them \
+                 from a map twice as fine as Soft. On the test laptop (MX250, High) \
+                 Sharp shadows took about 3.3 ms of each frame's 23 ms.",
+                |ui| choices(ui, &mut g.shadows, &three(Graphics::SHADOWS)),
+            );
+            row(
+                ui,
+                "Grass",
+                "Tufts of grass in the fields near the road. Full has over twice the \
+                 tufts of Some. On the test laptop (MX250, High) Full grass took \
+                 about 4.5 ms of each frame's 23 ms.",
+                |ui| choices(ui, &mut g.grass, &three(Graphics::GRASS)),
+            );
+            row(
+                ui,
+                "Edge smoothing",
+                "Smooths the jagged edges of everything in the world by drawing each \
+                 pixel 2 or 4 times. Less noticeable on a sharp screen; Off is much \
+                 lighter work.",
+                |ui| choices(ui, &mut g.smoothing, &Graphics::SMOOTHING),
+            );
+            row(
+                ui,
+                "Whole trees",
+                "How far trees are drawn in full before they become flat pictures: \
+                 Near 150 m, Middle 200 m, Far 300 m. Nearer is lighter work; the \
+                 change shows most on wooded hills.",
+                |ui| choices(ui, &mut g.trees, &three(Graphics::TREES)),
+            );
+            if g != before {
+                // Back on a level when the four match one.
+                match g.level() {
+                    Some(q) => {
+                        s.gfx_quality = q;
+                        s.gfx_custom = None;
+                    }
+                    None => s.gfx_custom = Some(g),
+                }
+                changed = true;
+            }
             changed |= row(
                 ui,
                 "Resolution",
@@ -703,9 +775,13 @@ impl App {
                     ui.add_enabled_ui(s.gpu_3d, |ui| {
                         ui.horizontal(|ui| {
                             let mut c = false;
-                            for (pct, label) in
-                                [(0, "Automatic"), (100, "100%"), (75, "75%"), (50, "50%")]
-                            {
+                            for (pct, label) in [
+                                (0, "Automatic"),
+                                (100, "100%"),
+                                (85, "85%"),
+                                (75, "75%"),
+                                (50, "50%"),
+                            ] {
                                 c |= ui.radio_value(&mut s.resolution, pct, label).changed();
                             }
                             c

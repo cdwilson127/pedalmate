@@ -60,6 +60,9 @@ pub struct Settings {
     pub gpu_3d: bool,
     /// How much detail the GPU view draws.
     pub gfx_quality: crate::gfx::Quality,
+    /// Shadows, grass, smooth edges and trees set on their own (Custom),
+    /// or `None` to follow `gfx_quality`.
+    pub gfx_custom: Option<crate::gfx::Graphics>,
     /// How sharply the 3D world is drawn, in percent of the view; 0 picks
     /// by `gfx_quality`.
     pub resolution: u8,
@@ -121,6 +124,23 @@ impl Settings {
     }
 }
 
+impl Settings {
+    /// Shadows, grass, smooth edges and trees as the 3D view draws them.
+    pub fn graphics(&self) -> crate::gfx::Graphics {
+        self.gfx_custom
+            .unwrap_or_else(|| self.gfx_quality.graphics())
+    }
+
+    /// The level of detail's name, or Custom with what it is.
+    pub fn detail_label(&self) -> String {
+        let g = self.graphics();
+        match g.level() {
+            Some(q) => q.label().to_string(),
+            None => format!("Custom ({})", g.describe()),
+        }
+    }
+}
+
 impl Default for Settings {
     fn default() -> Self {
         Settings {
@@ -155,6 +175,7 @@ impl Default for Settings {
             volume: 0.6,
             gpu_3d: true,
             gfx_quality: Default::default(),
+            gfx_custom: None,
             resolution: 0,
             fps_limit: 60,
             window_system: crate::window::AUTOMATIC,
@@ -337,6 +358,33 @@ impl Store {
 mod tests {
     use super::*;
     use crate::route::Scenery;
+
+    /// Saved settings from before the separate graphics settings keep their
+    /// level; changing one part shows Custom, and matching a level again
+    /// names it.
+    #[test]
+    fn graphics_follow_the_level_until_set_on_their_own() {
+        use crate::gfx::{Graphics, Quality};
+        let old: Settings =
+            serde_json::from_value(serde_json::json!({ "gfx_quality": "Medium" })).unwrap();
+        assert_eq!(old.gfx_custom, None);
+        assert_eq!(old.graphics(), Quality::Medium.graphics());
+        assert_eq!(old.detail_label(), "Medium");
+        let mut s = old.clone();
+        let mut g = s.graphics();
+        g.grass = Graphics::OFF;
+        s.gfx_custom = Some(g);
+        assert_eq!(
+            s.detail_label(),
+            "Custom (shadows Soft, grass Off, edge smoothing 2×, whole trees Middle)"
+        );
+        // Each level is told apart from the others by its settings.
+        for q in Quality::ALL {
+            assert_eq!(q.graphics().level(), Some(q));
+        }
+        s.gfx_custom = Some(Quality::Low.graphics());
+        assert_eq!(s.detail_label(), "Low");
+    }
 
     /// Climb times set in a workout are forgotten; a free ride's stay.
     #[test]

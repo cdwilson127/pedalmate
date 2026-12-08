@@ -56,18 +56,27 @@ impl Quality {
             Quality::Low => "Low",
         }
     }
-    fn msaa(self) -> i32 {
+    /// The settings this level of detail stands for.
+    pub fn graphics(self) -> Graphics {
         match self {
-            Quality::High => 4,
-            Quality::Medium => 2,
-            Quality::Low => 0,
-        }
-    }
-    fn shadow_res(self) -> i32 {
-        match self {
-            Quality::High => 2048,
-            Quality::Medium => 1024,
-            Quality::Low => 0,
+            Quality::High => Graphics {
+                shadows: Graphics::SHARP,
+                grass: Graphics::FULL,
+                smoothing: 4,
+                trees: Graphics::FAR,
+            },
+            Quality::Medium => Graphics {
+                shadows: Graphics::SOFT,
+                grass: Graphics::SOME,
+                smoothing: 2,
+                trees: Graphics::MIDDLE,
+            },
+            Quality::Low => Graphics {
+                shadows: Graphics::OFF,
+                grass: Graphics::OFF,
+                smoothing: 0,
+                trees: Graphics::NEAR,
+            },
         }
     }
     /// The share of the view's width and height the world is drawn at. The
@@ -76,26 +85,6 @@ impl Quality {
         match self {
             Quality::High | Quality::Medium => 1.0,
             Quality::Low => 2.0 / 3.0,
-        }
-    }
-    /// Where trees change from their full meshes to cards (metres; every
-    /// tree's own is shifted by up to `LOD_JITTER` either way).
-    /// `VELOFORGE_CARD_AT=metres` overrides it, for trying distances.
-    fn tree_lod(self) -> TreeLod {
-        static CARD_AT: std::sync::OnceLock<Option<f32>> = std::sync::OnceLock::new();
-        let card_at = *CARD_AT.get_or_init(|| {
-            std::env::var("VELOFORGE_CARD_AT")
-                .ok()
-                .and_then(|v| v.parse::<f32>().ok())
-                .filter(|m| (20.0..1500.0).contains(m))
-        });
-        if let Some(card) = card_at {
-            return TreeLod { card };
-        }
-        match self {
-            Quality::High => TreeLod { card: 300.0 },
-            Quality::Medium => TreeLod { card: 200.0 },
-            Quality::Low => TreeLod { card: 150.0 },
         }
     }
     /// Levels of the blur pyramid (bloom and the frosted glass).
@@ -113,13 +102,108 @@ impl Quality {
             _ => 16,
         }
     }
-    fn grass(self) -> usize {
-        match self {
-            Quality::High => 30_000,
-            Quality::Medium => 13_000,
-            Quality::Low => 0,
+}
+
+/// The parts of the level of detail a rider can set on their own (the
+/// level sets them all; the glow, light shafts and resolution follow the
+/// level).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Graphics {
+    /// [`Self::OFF`], [`Self::SOFT`] or [`Self::SHARP`].
+    pub shadows: u8,
+    /// [`Self::OFF`], [`Self::SOME`] or [`Self::FULL`].
+    pub grass: u8,
+    /// Samples per pixel for smooth edges: 0, 2 or 4.
+    pub smoothing: u8,
+    /// How far trees stay whole before they become cards: [`Self::NEAR`],
+    /// [`Self::MIDDLE`] or [`Self::FAR`].
+    pub trees: u8,
+}
+
+impl Graphics {
+    /// Values of the settings: off, then lesser to greater.
+    pub const OFF: u8 = 0;
+    pub const SOFT: u8 = 1;
+    pub const SHARP: u8 = 2;
+    pub const SOME: u8 = 1;
+    pub const FULL: u8 = 2;
+    pub const NEAR: u8 = 0;
+    pub const MIDDLE: u8 = 1;
+    pub const FAR: u8 = 2;
+
+    /// Names of each setting's values, in order.
+    pub const SHADOWS: [&str; 3] = ["Off", "Soft", "Sharp"];
+    pub const GRASS: [&str; 3] = ["Off", "Some", "Full"];
+    pub const SMOOTHING: [(u8, &str); 3] = [(0, "Off"), (2, "2×"), (4, "4×")];
+    pub const TREES: [&str; 3] = ["Near", "Middle", "Far"];
+
+    /// The settings in a few words, e.g. for the benchmark's report.
+    pub fn describe(self) -> String {
+        let name = |names: &[&'static str; 3], v: u8| names[(v as usize).min(2)];
+        let smooth = Self::SMOOTHING
+            .iter()
+            .find(|s| s.0 == self.smoothing)
+            .map_or("?", |s| s.1);
+        format!(
+            "shadows {}, grass {}, edge smoothing {smooth}, whole trees {}",
+            name(&Self::SHADOWS, self.shadows),
+            name(&Self::GRASS, self.grass),
+            name(&Self::TREES, self.trees),
+        )
+    }
+
+    /// The level of detail these settings match, if any.
+    pub fn level(self) -> Option<Quality> {
+        Quality::ALL.into_iter().find(|q| q.graphics() == self)
+    }
+    fn msaa(self) -> i32 {
+        self.smoothing.min(8) as i32
+    }
+    fn shadow_res(self) -> i32 {
+        match self.shadows {
+            Self::OFF => 0,
+            Self::SOFT => 1024,
+            _ => 2048,
         }
     }
+    fn grass(self) -> usize {
+        match self.grass {
+            Self::OFF => 0,
+            Self::SOME => 13_000,
+            _ => 30_000,
+        }
+    }
+    /// Where trees change from their full meshes to cards (metres; every
+    /// tree's own is shifted by up to `LOD_JITTER` either way).
+    /// `VELOFORGE_CARD_AT=metres` overrides it, for trying distances.
+    fn tree_lod(self) -> TreeLod {
+        static CARD_AT: std::sync::OnceLock<Option<f32>> = std::sync::OnceLock::new();
+        let card_at = *CARD_AT.get_or_init(|| {
+            std::env::var("VELOFORGE_CARD_AT")
+                .ok()
+                .and_then(|v| v.parse::<f32>().ok())
+                .filter(|m| (20.0..1500.0).contains(m))
+        });
+        if let Some(card) = card_at {
+            return TreeLod { card };
+        }
+        let card = match self.trees {
+            Self::NEAR => 150.0,
+            Self::MIDDLE => 200.0,
+            _ => 300.0,
+        };
+        TreeLod { card }
+    }
+}
+
+/// What the 3D view is asked to draw: the level of detail, the parts of it
+/// set on their own, and the share of the view's width and height the world
+/// is drawn at.
+#[derive(Debug, Clone, Copy)]
+pub struct Detail {
+    pub level: Quality,
+    pub graphics: Graphics,
+    pub render_scale: f32,
 }
 
 /// A HUD panel the 3D view frosts the glass behind: rectangle and corner
@@ -406,6 +490,7 @@ struct FrameData {
     /// Camera velocity, for rain streaks.
     cam_vel: V3,
     quality: Quality,
+    graphics: Graphics,
     /// Share of the view's width and height the world is drawn at.
     render_scale: f32,
     /// HUD panels relative to the view's top left corner, in points.
@@ -707,12 +792,11 @@ impl GpuWorld {
         painter: &egui::Painter,
         rect: Rect,
         scene: &Scene,
-        quality: Quality,
-        render_scale: f32,
+        detail: Detail,
         glass: &[Glass],
     ) {
         let t0 = std::time::Instant::now();
-        self.prepare(painter, rect, scene, quality, render_scale, glass);
+        self.prepare(painter, rect, scene, detail, glass);
         self.prep_ms = t0.elapsed().as_secs_f32() * 1000.0;
     }
 
@@ -721,10 +805,14 @@ impl GpuWorld {
         painter: &egui::Painter,
         rect: Rect,
         scene: &Scene,
-        quality: Quality,
-        render_scale: f32,
+        detail: Detail,
         glass: &[Glass],
     ) {
+        let Detail {
+            level: quality,
+            graphics,
+            render_scale,
+        } = detail;
         let (route, dt) = (scene.route, scene.dt);
         let d = scene.riders.first().map(|r| r.d).unwrap_or(0.0);
         self.time += dt;
@@ -1265,7 +1353,7 @@ impl GpuWorld {
             None => (-1.0e9, 1.0e9),
         };
         let (light_vp, shadow_texels) =
-            shadow_cascades(eye, fwd, look.sun_dir, quality.shadow_res() as f32);
+            shadow_cascades(eye, fwd, look.sun_dir, graphics.shadow_res() as f32);
         let frame = FrameData {
             light_vp,
             shadow_texels,
@@ -1291,6 +1379,7 @@ impl GpuWorld {
             rider_shadow,
             cam_vel,
             quality,
+            graphics,
             render_scale: render_scale.clamp(0.25, 1.0),
             glass: glass
                 .iter()
@@ -1636,7 +1725,7 @@ struct GlState {
     grass: Vec<Buffers>,
     /// The sparse ring of grass around the dense patch.
     grass_ring: Vec<Buffers>,
-    grass_for: Option<Quality>,
+    grass_for: Option<usize>,
     rain: Option<Buffers>,
     /// Terrain heights for placing grass: height, road distance, forest.
     height_tex: Option<glow::Texture>,
@@ -2444,8 +2533,9 @@ impl GlState {
 
     /// Grass tufts for the chosen quality: a few variants of the tuft, each
     /// with its share of positions inside the patch.
-    unsafe fn ensure_grass(&mut self, gl: &glow::Context, quality: Quality) -> Result<(), String> {
-        if self.grass_for == Some(quality) {
+    unsafe fn ensure_grass(&mut self, gl: &glow::Context, g: Graphics) -> Result<(), String> {
+        let total = g.grass();
+        if self.grass_for == Some(total) {
             return Ok(());
         }
         self.events.push("the grass".into());
@@ -2457,7 +2547,6 @@ impl GlState {
                     gl.delete_buffer(i);
                 }
             }
-            let total = quality.grass();
             let variants = [
                 (mesh::grass_tuft(6, 0, false, 1), 0.46),
                 (mesh::grass_tuft(7, 0, false, 2), 0.3),
@@ -2521,7 +2610,7 @@ impl GlState {
             }
             gl.bind_vertex_array(None);
         }
-        self.grass_for = Some(quality);
+        self.grass_for = Some(total);
         Ok(())
     }
 
@@ -2591,7 +2680,7 @@ impl GlState {
         let m = &f.vp;
         let reach_x = len([m[0], m[4], m[8]]);
         let reach_y = len([m[1], m[5], m[9]]);
-        let lod = f.quality.tree_lod();
+        let lod = f.graphics.tree_lod();
         let cards = self.card_tex.is_some();
         // Dissolves take real time, whatever the frame rate.
         let now = self
@@ -3508,14 +3597,12 @@ impl GlState {
     }
 
     /// Make sure the off-screen buffers match the view's size and quality.
-    unsafe fn ensure_targets(&mut self, gl: &glow::Context, w: i32, h: i32, quality: Quality) {
+    unsafe fn ensure_targets(&mut self, gl: &glow::Context, w: i32, h: i32, g: Graphics) {
         if self.direct {
             return;
         }
         unsafe {
-            let samples = quality
-                .msaa()
-                .min(gl.get_parameter_i32(glow::MAX_SAMPLES).max(0));
+            let samples = g.msaa().min(gl.get_parameter_i32(glow::MAX_SAMPLES).max(0));
             if let Some(t) = &self.targets {
                 // Fewer samples than asked for means the driver could not do more.
                 if t.w == w && t.h == h && t.samples <= samples {
@@ -3546,13 +3633,9 @@ impl GlState {
         }
     }
 
-    unsafe fn ensure_shadow_maps(
-        &mut self,
-        gl: &glow::Context,
-        quality: Quality,
-    ) -> Result<(), String> {
+    unsafe fn ensure_shadow_maps(&mut self, gl: &glow::Context, g: Graphics) -> Result<(), String> {
         // A tiny stand-in keeps the shadow samplers valid when shadows are off.
-        let res = quality.shadow_res().max(4);
+        let res = g.shadow_res().max(4);
         if self.shadow_maps.as_ref().is_some_and(|s| s.res == res) {
             return Ok(());
         }
@@ -3681,7 +3764,7 @@ impl GlState {
                 "u_ground_half",
                 if ground { self.height_map[0] } else { 0.0 },
             );
-            let strength = if f.quality == Quality::Low {
+            let strength = if f.graphics.shadows == Graphics::OFF {
                 0.0
             } else {
                 l.shadow
@@ -4264,8 +4347,8 @@ impl GlState {
             let view = info.viewport_in_pixels();
             let (w, h) = (view.width_px.max(1), view.height_px.max(1));
             if let Err(e) = self
-                .ensure_shadow_maps(gl, f.quality)
-                .and_then(|_| self.ensure_grass(gl, f.quality))
+                .ensure_shadow_maps(gl, f.graphics)
+                .and_then(|_| self.ensure_grass(gl, f.graphics))
             {
                 self.error = Some(e);
                 return;
@@ -4275,7 +4358,7 @@ impl GlState {
                 ((w as f32 * scale).round() as i32).max(1),
                 ((h as f32 * scale).round() as i32).max(1),
             );
-            self.ensure_targets(gl, rw, rh, f.quality);
+            self.ensure_targets(gl, rw, rh, f.graphics);
 
             // Per-frame geometry.
             let road = self.road.as_mut().unwrap();
@@ -4305,7 +4388,7 @@ impl GlState {
             self.time_stage(gl, 0);
             self.cloud_pass(gl, f);
             self.ground_pass(gl, f);
-            let shadows = f.quality != Quality::Low && f.look.shadow > 0.0;
+            let shadows = f.graphics.shadows != Graphics::OFF && f.look.shadow > 0.0;
             if shadows {
                 self.shadow_pass(gl, f);
             }
