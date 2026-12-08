@@ -161,23 +161,36 @@ impl Settings {
         self.aero_bike = id != crate::catalogue::CLASSIC;
     }
 
-    /// Put back what is not earned: a design, frame or wheels this rider
-    /// has not unlocked (a hand-edited file, or rides deleted since) is
-    /// replaced by Plain and today's frame and wheels. True if anything
-    /// changed.
-    pub fn keep_to(&mut self, reach: &crate::catalogue::Reach) -> bool {
-        use crate::catalogue::{allowed, Kind, AERO};
-        let before = (self.jersey_design, self.frame, self.wheels, self.aero_bike);
-        self.jersey_design = allowed(Kind::Design, self.jersey_design, reach, 0);
+    /// The design, frame and wheels this rider wears today: the saved
+    /// choice if it exists and is unlocked, else Plain, the aero frame and
+    /// that frame's own wheels. Worked out every time from what is earned;
+    /// the saved choice is never changed, so it comes back when it is
+    /// unlocked again (rides deleted, then earned back).
+    pub fn worn_choices(&self, reach: &crate::catalogue::Reach) -> (u8, u8, u8) {
+        use crate::catalogue::{allowed, default_wheels, Kind, AERO};
+        let design = allowed(Kind::Design, self.jersey_design, reach, 0);
         let frame = allowed(Kind::Frame, self.frame_id(), reach, AERO);
+        let wheels = match self.wheels {
+            Some(w) => allowed(Kind::Wheels, w, reach, default_wheels(frame)),
+            None => default_wheels(frame),
+        };
+        (design, frame, wheels)
+    }
+
+    /// These settings as worn: the same, with a locked design, frame or
+    /// wheels replaced (see `worn_choices`). For the ride, the preview and
+    /// the wire; never saved.
+    pub fn worn_to(&self, reach: &crate::catalogue::Reach) -> Settings {
+        let (design, frame, wheels) = self.worn_choices(reach);
+        let mut w = self.clone();
+        w.jersey_design = design;
         if frame != self.frame_id() {
-            self.set_frame(frame);
+            w.set_frame(frame);
         }
-        if let Some(w) = self.wheels {
-            let fallback = crate::catalogue::default_wheels(self.frame_id());
-            self.wheels = Some(allowed(Kind::Wheels, w, reach, fallback));
+        if self.wheels.is_some() {
+            w.wheels = Some(wheels);
         }
-        before != (self.jersey_design, self.frame, self.wheels, self.aero_bike)
+        w
     }
 
     /// Which side of the road riders keep to.
@@ -692,41 +705,65 @@ mod tests {
     }
 
     /// A locked choice (a hand-edited state.json, or rides deleted since)
-    /// falls back to Plain and today's frame and wheels; an open one stays.
+    /// is not worn: Plain and today's frame and wheels stand in. It stays
+    /// saved as it was, and is worn again once it is unlocked; an open one
+    /// is worn as chosen.
     #[test]
-    fn a_locked_choice_falls_back() {
+    fn a_locked_choice_stays_saved_and_is_not_worn() {
         use crate::catalogue::{Reach, AERO, CLIMBING};
         let mut v = serde_json::to_value(Store::default()).unwrap();
         v["settings"]["jersey_design"] = 8.into(); // Yoke: an award
         v["settings"]["frame"] = (CLIMBING as u64).into(); // an award
         v["settings"]["wheels"] = 3.into(); // an award
-        let mut s = serde_json::from_value::<Store>(v).unwrap().settings;
+        let s = serde_json::from_value::<Store>(v).unwrap().settings;
+        let none = Reach::new(1, &[]);
+        assert_eq!(s.worn_choices(&none), (0, AERO, 2));
+        let w = s.worn_to(&none);
+        assert_eq!((w.jersey_design, w.frame_id(), w.wheels_id()), (0, AERO, 2));
+        assert!(w.aero_bike);
+        // The saved choice is untouched.
         assert_eq!(
             (s.jersey_design, s.frame_id(), s.wheels_id()),
             (8, CLIMBING, 3)
         );
-        assert!(s.keep_to(&Reach::new(1, &[])));
-        assert_eq!((s.jersey_design, s.frame_id(), s.wheels_id()), (0, AERO, 2));
-        assert!(s.aero_bike);
-        assert!(!s.keep_to(&Reach::new(1, &[])), "nothing left to put back");
 
-        // Earned, they stay.
-        let mut s = Settings {
+        // Earned, it is worn as chosen.
+        let s = Settings {
             jersey_design: 8,
             wheels: Some(1),
             ..Settings::default()
         };
+        let mut s = s;
         s.set_frame(CLIMBING);
         let got = Reach::new(12, &["ride_100km", "climb_ride_1000"]);
-        assert!(!s.keep_to(&got));
-        assert_eq!(
-            (s.jersey_design, s.frame_id(), s.wheels_id()),
-            (8, CLIMBING, 1)
-        );
+        assert_eq!(s.worn_choices(&got), (8, CLIMBING, 1));
         // A design id that does not exist is plain.
         s.jersey_design = 77;
-        s.keep_to(&got);
-        assert_eq!(s.jersey_design, 0);
+        assert_eq!(s.worn_choices(&got).0, 0);
+    }
+
+    /// Delete rides, drop below the level, earn it back: the choice made
+    /// is still there.
+    #[test]
+    fn a_choice_comes_back_when_it_is_unlocked_again() {
+        use crate::catalogue::{Reach, AERO};
+        let wheels = crate::catalogue::Kind::Wheels
+            .items()
+            .iter()
+            .find(|i| matches!(i.unlock, crate::catalogue::Unlock::Level(n) if n > 1))
+            .expect("a wheel set that opens at a level");
+        let crate::catalogue::Unlock::Level(n) = wheels.unlock else {
+            unreachable!()
+        };
+        let s = Settings {
+            wheels: Some(wheels.id),
+            ..Settings::default()
+        };
+        assert_eq!(s.worn_choices(&Reach::new(n, &[])).2, wheels.id);
+        assert_ne!(s.worn_choices(&Reach::new(n - 1, &[])).2, wheels.id);
+        assert_eq!(s.worn_choices(&Reach::new(n - 1, &[])).1, AERO);
+        assert_eq!(s.wheels, Some(wheels.id), "still saved");
+        assert_eq!(s.worn_choices(&Reach::new(n, &[])).2, wheels.id, "and back");
     }
 
     /// Anything else that cannot be read loses only itself: one setting,

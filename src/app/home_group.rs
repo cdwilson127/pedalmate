@@ -131,12 +131,10 @@ impl App {
             return;
         }
         let ctx = self.egui_ctx.clone();
-        self.lobby.sync(
-            want.as_ref(),
-            &self.store.settings,
-            &self.paths.data,
-            || Arc::new(move || ctx.request_repaint()),
-        );
+        self.lobby
+            .sync(want.as_ref(), &self.worn, &self.paths.data, || {
+                Arc::new(move || ctx.request_repaint())
+            });
         self.lobby.pump();
         if home && !self.ride_active() {
             self.join_group = false;

@@ -327,7 +327,7 @@ impl App {
             ui.ctx().request_repaint();
         }
         card(ui, "Your bike", |ui| {
-            if s.frame_id() != crate::catalogue::CLASSIC {
+            if self.worn.frame_id() != crate::catalogue::CLASSIC {
                 changed |= row(ui, "Frame colour", "", |ui| {
                     ui.color_edit_button_srgb(&mut s.bike_colour).changed()
                 });
@@ -368,7 +368,7 @@ impl App {
         // What you wear on the road: your club's kit if you chose one, and
         // whatever Garage tile the pointer is over.
         let tried = self.garage_hover.map(|(kind, id)| {
-            let mut t = s.clone();
+            let mut t = self.worn.clone();
             match kind {
                 crate::catalogue::Kind::Design => t.jersey_design = id,
                 crate::catalogue::Kind::Frame => t.set_frame(id),
@@ -376,7 +376,7 @@ impl App {
             }
             t
         });
-        let worn = crate::group::me::kit_from(tried.as_ref().unwrap_or(s));
+        let worn = crate::group::me::kit_from(tried.as_ref().unwrap_or(&self.worn));
         if s.gpu_3d && self.gpu_capable && self.gpu.error().is_none() {
             let look = crate::gfx::Preview {
                 jersey: worn.jersey,

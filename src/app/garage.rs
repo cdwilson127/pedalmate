@@ -221,10 +221,12 @@ fn tiles(
     hover: &mut Hover,
 ) -> bool {
     let mut changed = false;
+    // What is worn, not what is saved: a locked choice shows no tick.
+    let (design, frame, wheels) = s.worn_choices(reach);
     let worn = match kind {
-        Kind::Design => s.jersey_design,
-        Kind::Frame => s.frame_id(),
-        Kind::Wheels => s.wheels_id(),
+        Kind::Design => design,
+        Kind::Frame => frame,
+        Kind::Wheels => wheels,
     };
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = Vec2::new(8.0, 8.0);

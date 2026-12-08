@@ -93,7 +93,7 @@ impl App {
                 Some(spec) => group::Origin::Random(spec),
                 None => group::Origin::from(route::builtin().iter().any(|r| r.id == base)),
             },
-            &self.store.settings,
+            &self.worn,
             &self.paths.data,
             sample,
             || Arc::new(move || ctx.request_repaint()),

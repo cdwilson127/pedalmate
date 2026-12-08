@@ -221,6 +221,9 @@ pub struct App {
     /// Everything earned over the saved rides (XP, awards, goal, challenges);
     /// worked out again when rides, the goal or the day change.
     xp_cache: Option<crate::earn::Progress>,
+    /// The settings as worn (see `refresh_worn`): the saved ones with any
+    /// locked design, frame or wheels replaced.
+    worn: crate::store::Settings,
     /// This ride so far, for what it will be saved with.
     ride_stats: RideStats,
     /// Awards already toasted on this ride, and when the last toast was.
@@ -443,6 +446,7 @@ impl App {
             toast: None,
             modal: None,
             xp_cache: None,
+            worn: store.settings.clone(),
             ride_stats: RideStats::default(),
             award_toasted: Vec::new(),
             award_toast_at: None,
@@ -1382,7 +1386,7 @@ impl eframe::App for App {
         }
         self.frame_marks.0 = Some(now);
         self.pump_events();
-        self.keep_choices_earned();
+        self.refresh_worn();
         self.auto_start();
         self.tick_ride();
         self.check_auto_finish();

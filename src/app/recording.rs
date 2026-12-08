@@ -270,13 +270,13 @@ impl App {
         })
     }
 
-    /// Put back any jersey design, frame or wheels the rider has not
-    /// unlocked (a hand-edited file, or rides deleted since).
-    pub(super) fn keep_choices_earned(&mut self) {
+    /// The settings as worn: a jersey design, frame or wheels the rider has
+    /// not unlocked (a hand-edited file, or rides deleted since) stands in
+    /// as Plain and today's frame and wheels, but stays saved as chosen. Taken
+    /// again every frame; the ride, the preview and the wire read this.
+    pub(super) fn refresh_worn(&mut self) {
         let reach = crate::catalogue::Reach::of(self.earned());
-        if self.store.settings.keep_to(&reach) {
-            self.mark_dirty();
-        }
+        self.worn = self.store.settings.worn_to(&reach);
     }
 
     /// Total XP: the rides, awards, weekly goal and challenges.

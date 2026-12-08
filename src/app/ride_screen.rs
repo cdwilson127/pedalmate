@@ -629,7 +629,7 @@ impl App {
         self.swing_camera(dt);
         let riders = self.scene_riders();
         let mut scene = Self::scene_of(
-            &self.store.settings,
+            &self.worn,
             &self.routes[self.route_idx],
             riders,
             self.still,
@@ -711,7 +711,7 @@ impl App {
 
     /// You, and whoever you ride with, for the 3D views.
     pub(super) fn scene_riders(&self) -> Vec<Figure> {
-        let worn = crate::group::me::kit_from(&self.store.settings);
+        let worn = crate::group::me::kit_from(&self.worn);
         let [r, g, b] = worn.jersey;
         // Whoever is behind moves into the other's line to draft: from
         // 15 m back, but never on top of them when level.

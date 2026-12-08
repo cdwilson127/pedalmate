@@ -266,7 +266,7 @@ impl App {
         if others.is_empty() && self.group_status_text().is_none() {
             return Vec::new();
         }
-        let worn = crate::group::me::kit_from(&self.store.settings);
+        let worn = crate::group::me::kit_from(&self.worn);
         let [r, g, b] = worn.jersey;
         let you = Row {
             id: None,
