@@ -27,12 +27,15 @@ struct Atmo {
 @group(0) @binding(13) var shadow_out: texture_storage_2d<rgba16float, write>;
 
 const R_E: f32 = 6360000.0;
-const SHAPE_SCALE: f32 = 1.0 / 9000.0;
-const DETAIL_SCALE: f32 = 1.0 / 1100.0;
+const SHAPE_SCALE: f32 = 1.0 / 6500.0;
+const DETAIL_SCALE: f32 = 1.0 / 800.0;
 const WEATHER_SCALE: f32 = 1.0 / 20000.0;
-const SIGMA: f32 = 0.045;
+const SIGMA: f32 = 0.14;
+// Lighter extinction toward the sun: light finds its way through a real
+// cloud by many scatterings, so its shade is deep but not black.
+const SIGMA_L: f32 = 0.05;
 const SHADOW_RES: u32 = 512u;
-const FADE_M: f32 = 60000.0;
+const FADE_M: f32 = 85000.0;
 // Light scattered many times inside a cloud brightens it well past what
 // the few lobes above carry; this stands in for the rest.
 const SUN_GAIN: f32 = 3.0;
@@ -164,7 +167,8 @@ fn weather(xz: vec2f) -> vec2f {
 }
 
 fn height_grad(hf: f32, tall: f32) -> f32 {
-    let bottom = smoothstep(0.0, 0.08, hf);
+    // Flat bases (the condensation level), rounded tops.
+    let bottom = smoothstep(0.0, 0.035, hf);
     let top = 1.0 - smoothstep(tall * 0.55, tall, hf);
     return bottom * top;
 }
@@ -196,23 +200,44 @@ fn density(p: vec3f, hf: f32, cheap: bool) -> f32 {
     let df = dt.r * 0.625 + dt.g * 0.25 + dt.b * 0.125;
     // Wispy underneath, billowing on top.
     let dm = mix(df, 1.0 - df, clamp(hf * 6.0, 0.0, 1.0));
-    return clamp(remap(d, dm * 0.45, 1.0, 0.0, 1.0), 0.0, 1.0);
+    let e = clamp(remap(d, dm * 0.6, 1.0, 0.0, 1.0), 0.0, 1.0);
+    // Thin fringes clear away, so the edges are crisp.
+    return e * smoothstep(0.0, 0.12, e);
 }
 
 fn sun_through(p: vec3f, sun: vec3f) -> f32 {
+    // Short first steps, so each billow shades its own far side.
     var od = 0.0;
-    var step = 70.0;
+    var step = 30.0;
     var q = p;
-    for (var k = 0; k < 6; k++) {
+    for (var k = 0; k < 8; k++) {
         q += sun * step;
         let hf = (q.y - C_BASE) / (C_TOP - C_BASE);
         if (hf >= 1.0) {
             break;
         }
-        od += density(q, hf, k > 2) * step;
-        step *= 1.85;
+        od += density(q, hf, k > 3) * step;
+        step *= 1.7;
     }
-    return od * SIGMA;
+    return od * SIGMA_L;
+}
+
+// Cloud above a point: where the cloud is thicker overhead, less of the
+// sky's light gets down to it, so a base is darker under the tall parts.
+fn up_through(p: vec3f) -> f32 {
+    var od = 0.0;
+    var q = p;
+    var step = 120.0;
+    for (var k = 0; k < 4; k++) {
+        q.y += step;
+        let hf = (q.y - C_BASE) / (C_TOP - C_BASE);
+        if (hf >= 1.0) {
+            break;
+        }
+        od += density(q, hf, true) * step;
+        step *= 2.0;
+    }
+    return od * SIGMA_L;
 }
 
 fn trans_at(h_m: f32, mu: f32) -> vec3f {
@@ -229,27 +254,57 @@ fn shell_far(o: vec3f, d: vec3f, r: f32) -> f32 {
     return -b + sqrt(disc);
 }
 
+// High ice cloud at about 8.5 km: thin wisps drawn out along the wind.
+// Light toward the eye, and its cover.
+fn cirrus(dir: vec3f, sun_c: vec3f, cs: f32, amb: vec3f) -> vec4f {
+    if (dir.y <= 0.0) {
+        return vec4f(0.0);
+    }
+    let o = vec3f(0.0, R_E + F.cam_pos.y, 0.0);
+    let t = shell_far(o, dir, R_E + 8500.0);
+    let ps = o + dir * t;
+    let xz = F.cam_pos.xz + ps.xz + drift().xz * 2.5;
+    let wl = length(F.wind.xy);
+    let w = select(vec2f(0.8, 0.6), F.wind.xy / wl, wl > 1e-3);
+    let a = vec2f(dot(xz, w), dot(xz, vec2f(-w.y, w.x)));
+    let warp = textureSampleLevel(weather_t, samp3, a * vec2f(1.0 / 50000.0, 1.0 / 26000.0) + 0.21, 0.0).rg - 0.5;
+    let q = a * vec2f(1.0 / 45000.0, 1.0 / 5500.0) + warp * vec2f(0.7, 0.22);
+    let n1 = textureSampleLevel(weather_t, samp3, q, 0.0).g;
+    let n2 = textureSampleLevel(weather_t, samp3, q * vec2f(2.3, 3.7) + 0.31, 0.0).a;
+    // Fine fibres along the streaks.
+    let n3 = textureSampleLevel(weather_t, samp3, q * vec2f(3.0, 11.0) + 0.57, 0.0).r;
+    let big = textureSampleLevel(weather_t, samp3, xz / 140000.0 + 0.7, 0.0).b;
+    let v = n1 * 0.55 + n2 * 0.3 + n3 * 0.15;
+    var cover = smoothstep(0.6, 0.8, v) * smoothstep(0.5, 0.68, big) * (0.55 + 0.45 * n3) * 0.22;
+    cover *= exp(-t / 110000.0) * smoothstep(0.0, 0.06, dir.y);
+    let ph = mix(phase_hg(cs, 0.75), phase_hg(cs, -0.2), 0.35) + 0.06;
+    return vec4f((sun_c * ph * SUN_GAIN + amb) * cover, cover);
+}
+
 // Premultiplied light scattered toward the eye, and what of the sky shows through.
 fn march(dir: vec3f, jit: f32) -> vec4f {
     let sun = F.sun_dir.xyz;
     let o = vec3f(0.0, R_E + F.cam_pos.y, 0.0);
-    let t0 = shell_far(o, dir, R_E + C_BASE);
-    let t1 = shell_far(o, dir, R_E + C_TOP);
-    if (t0 < 0.0 || t0 > 150000.0) {
-        return vec4f(0.0, 0.0, 0.0, 1.0);
-    }
-    let len = min(t1 - t0, 24000.0);
-    let steps = i32(clamp(len / 60.0, 40.0, 128.0));
-    let dt = len / f32(steps);
     let cs = dot(dir, sun);
     let mid = (C_BASE + C_TOP) * 0.5;
     let sun_c = F.sun_color.rgb * trans_at(mid, sun.y) * smoothstep(-0.03, 0.02, sun.y);
+    // Bases lit only by the sky below and the ground, so grey; tops by the
+    // whole sky.
+    let amb_lo = atmo.horizon.rgb * 0.1 + atmo.zenith.rgb * 0.1;
+    let amb_hi = atmo.zenith.rgb * 0.75 + atmo.horizon.rgb * 0.2;
+    let ci = cirrus(dir, F.sun_color.rgb * trans_at(8500.0, sun.y) * smoothstep(-0.03, 0.02, sun.y), cs, amb_hi);
+    let t0 = shell_far(o, dir, R_E + C_BASE);
+    let t1 = shell_far(o, dir, R_E + C_TOP);
+    if (t0 < 0.0 || t0 > 150000.0) {
+        return vec4f(ci.rgb, 1.0 - ci.a);
+    }
+    let len = min(t1 - t0, 24000.0);
+    let steps = i32(clamp(len / 45.0, 48.0, 160.0));
+    let dt = len / f32(steps);
     // Light scattered once, twice, three times: each weaker, wider, reaching deeper.
     let ph0 = mix(phase_hg(cs, 0.8), phase_hg(cs, -0.25), 0.3);
     let ph1 = mix(phase_hg(cs, 0.45), phase_hg(cs, -0.12), 0.3);
     let ph2 = mix(phase_hg(cs, 0.22), phase_hg(cs, -0.06), 0.3);
-    let amb_lo = atmo.horizon.rgb * 0.3 + atmo.zenith.rgb * 0.15;
-    let amb_hi = atmo.zenith.rgb * 0.9 + atmo.horizon.rgb * 0.45;
     var T = 1.0;
     var L = vec3f(0.0);
     var t = t0 + dt * jit;
@@ -265,8 +320,9 @@ fn march(dir: vec3f, jit: f32) -> vec4f {
             let od = sun_through(pw, sun);
             let powder = 1.0 - exp(-d * 24.0);
             let pw_mix = mix(powder, 1.0, 0.5 + 0.5 * cs);
-            let sl = ph0 * exp(-od) + 0.45 * ph1 * exp(-od * 0.5) + 0.2 * ph2 * exp(-od * 0.25);
-            let amb = mix(amb_lo, amb_hi, sqrt(hf));
+            let up = exp(-up_through(pw) * 0.35);
+            let sl = ph0 * exp(-od) + (0.4 * ph1 * exp(-od * 0.5) + 0.18 * ph2 * exp(-od * 0.25)) * mix(0.35, 1.0, up);
+            let amb = mix(amb_lo, amb_hi, smoothstep(0.0, 0.8, hf)) * mix(0.3, 1.0, up);
             let S = (sun_c * sl * pw_mix * SUN_GAIN + amb) * d * SIGMA;
             let ext = max(d * SIGMA, 1e-7);
             let tr = exp(-ext * dt);
@@ -283,7 +339,9 @@ fn march(dir: vec3f, jit: f32) -> vec4f {
     // Far clouds sink into the haze of the sky behind them.
     let td = select(t0, tw / max(ws, 1e-5), ws > 1e-4);
     let f = exp(-td / FADE_M);
-    return vec4f(L * f, 1.0 - f * (1.0 - T));
+    let sky = 1.0 - f * (1.0 - T);
+    // The cirrus is far above and behind.
+    return vec4f(L * f + sky * ci.rgb, sky * (1.0 - ci.a));
 }
 
 @compute @workgroup_size(8, 8)

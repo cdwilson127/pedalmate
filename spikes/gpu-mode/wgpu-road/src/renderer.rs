@@ -1,6 +1,10 @@
 //! Every pass of the spike renderer and the resources they share.
 
-use crate::assets::{self, MESH_COUNT, Mesh, MeshVertex};
+use crate::assets::{self, Mesh, MeshVertex};
+
+/// The meshes the culling shader knows: 3 tree species x (full, lighter,
+/// card), the wall at three levels, then shrub, fern and boulder x 2.
+pub const MESH_COUNT: usize = 18;
 use crate::scene::{self, Land, Road, Thing};
 use glam::{Mat4, Vec2, Vec3, Vec4};
 use std::path::Path;
@@ -679,7 +683,17 @@ impl Renderer {
         let t0 = std::time::Instant::now();
         let usage_rw = wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST;
         // ---------------------------------------------------- content
-        let meshes: Vec<Mesh> = assets::load_meshes(art);
+        // Trees grown in code (full, lighter, card per species), then walls.
+        let dump = std::env::var_os("TREEGEN_DUMP").map(std::path::PathBuf::from);
+        let grown = crate::treegen::grow_all(
+            &assets::png(&art.join("leaves-real-albedo.png")),
+            assets::png(&art.join("bark-real-albedo.png")),
+            dump.as_deref(),
+        );
+        let mut meshes: Vec<Mesh> = grown.meshes;
+        meshes.extend(assets::load_walls(art));
+        meshes.extend(grown.under);
+        assert_eq!(meshes.len(), MESH_COUNT);
         let mut mv: Vec<MeshVertex> = Vec::new();
         let mut mi: Vec<u32> = Vec::new();
         let mut infos = Vec::new();
@@ -694,7 +708,10 @@ impl Renderer {
             mv.extend_from_slice(&m.vertices);
             mi.extend_from_slice(&m.indices);
         }
-        let (albedo_l, nrm_l) = assets::load_textures(art);
+        // Layers 0..3 from files, 4 leaves, 5..7 the cards, 8 needles.
+        let (mut albedo_l, mut nrm_l) = assets::load_base_textures(art);
+        albedo_l.extend(grown.albedo);
+        nrm_l.extend(grown.normal);
         let mesh_vb = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("mesh vb"),
             contents: bytemuck::cast_slice(&mv),

@@ -116,7 +116,7 @@ fn cull_things(@builtin(global_invocation_id) id: vec3u) {
             lod = 2u;
         }
         mesh = th.kind * 3u + lod;
-    } else {
+    } else if (th.kind == 3u) {
         if (d < 35.0) {
             lod = 0u;
         } else if (d < 140.0) {
@@ -125,6 +125,20 @@ fn cull_things(@builtin(global_invocation_id) id: vec3u) {
             lod = 2u;
         }
         mesh = 9u + lod;
+    } else {
+        // Undergrowth (4 shrub, 5 fern, 6 boulder): near and far meshes.
+        if (!has(F_TREES)) {
+            return;
+        }
+        let k = th.kind - 4u;
+        let near_d = select(select(45.0, 30.0, k == 1u), 60.0, k == 0u);
+        let far_d = select(select(350.0, 140.0, k == 1u), 450.0, k == 0u);
+        if (d < near_d) {
+            lod = 0u;
+        } else if (d < far_d) {
+            lod = 1u;
+        }
+        mesh = 12u + k * 2u + lod;
     }
     if (lod > 2u) {
         return;
@@ -138,7 +152,7 @@ fn cull_things(@builtin(global_invocation_id) id: vec3u) {
     let views = select(1u, C.counts.w, has(F_SHADOWS));
     for (var v = 0u; v < views; v++) {
         // Small walls need not cast into the far cascades.
-        if (th.kind == 3u && v >= 3u) {
+        if (th.kind >= 3u && v >= 3u) {
             continue;
         }
         if (!sphere_in(v, centre, r)) {
@@ -326,7 +340,7 @@ fn grass(@builtin(workgroup_id) wg: vec3u, @builtin(local_invocation_id) lid: ve
     let road_d = m.r * 64.0;
     let r0 = C.grass.z;
     var keep = min(1.0, (r0 * r0) / max(d * d, 1.0)) * C.grass.w;
-    keep *= mix(1.0, 0.18, m.g);
+    keep *= mix(1.0, 0.1, smoothstep(0.15, 0.65, m.g));
     keep *= smoothstep(4.35, 4.8, road_d);
     keep *= 1.0 - smoothstep(C.grass.y * 0.85, C.grass.y, d);
     let r = hash21(seed + 3.1);

@@ -3,6 +3,8 @@
 use std::path::Path;
 
 /// Texture layers, in the order the shaders expect.
+// The Bevy build still loads the trees from art files.
+#[allow(dead_code)]
 pub const LAYERS: [&str; 8] = [
     "ground", "rock", "asphalt", "bark", "leaves", "card1", "card2", "card3",
 ];
@@ -31,6 +33,8 @@ pub struct Mesh {
 
 /// The 12 meshes the culling shader knows: 3 tree species x (full, lighter,
 /// card), then the wall at three levels of detail.
+// The Bevy build still loads the trees from art files.
+#[allow(dead_code)]
 pub const MESH_COUNT: usize = 12;
 
 /// Blender's exporter writes `"texCoord":-1` into the walls' materials, which
@@ -84,6 +88,11 @@ fn load_glb(path: &Path, mat_for: impl Fn(usize) -> u32) -> Mesh {
             indices.extend(r.read_indices().unwrap().into_u32().map(|i| i + base));
         }
     }
+    finish(vertices, indices)
+}
+
+/// A mesh from its vertices and triangles, with its bounding sphere.
+pub fn finish(vertices: Vec<MeshVertex>, indices: Vec<u32>) -> Mesh {
     let mut lo = [f32::MAX; 3];
     let mut hi = [f32::MIN; 3];
     for v in &vertices {
@@ -111,6 +120,8 @@ fn load_glb(path: &Path, mat_for: impl Fn(usize) -> u32) -> Mesh {
     }
 }
 
+// The Bevy build still loads the trees from art files.
+#[allow(dead_code)]
 pub fn load_meshes(dir: &Path) -> Vec<Mesh> {
     let glb = dir.join("glb");
     let mut out = Vec::new();
@@ -130,13 +141,21 @@ pub fn load_meshes(dir: &Path) -> Vec<Mesh> {
             move |_| layer | ALPHA | FOLIAGE,
         ));
     }
+    out.extend(load_walls(dir));
+    assert_eq!(out.len(), MESH_COUNT);
+    out
+}
+
+/// The dry-stone wall at its three levels of detail.
+pub fn load_walls(dir: &Path) -> Vec<Mesh> {
+    let glb = dir.join("glb");
+    let mut out = Vec::new();
     for lod in 0..3 {
         out.push(load_glb(
             &glb.join(format!("wall-lod{lod}-real.glb")),
             |_| 1 | TRIPLANAR,
         ));
     }
-    assert_eq!(out.len(), MESH_COUNT);
     out
 }
 
@@ -145,7 +164,7 @@ pub struct Mipped {
     pub levels: Vec<Vec<u8>>,
 }
 
-fn mips(mut img: image::RgbaImage) -> Mipped {
+pub fn mips(mut img: image::RgbaImage) -> Mipped {
     if img.width() != TEX || img.height() != TEX {
         img = image::imageops::resize(&img, TEX, TEX, image::imageops::FilterType::Triangle);
     }
@@ -176,7 +195,7 @@ fn mips(mut img: image::RgbaImage) -> Mipped {
 /// Mips for cut-out leaves and cards: scale each level's alpha so the same
 /// share of texels passes the 0.5 cut as at full size, so thin twigs and
 /// trunks don't fade away with distance.
-fn mips_cutout(mut img: image::RgbaImage) -> Mipped {
+pub fn mips_cutout(mut img: image::RgbaImage) -> Mipped {
     // Fill the colour under clear texels with the mean leaf colour, so
     // filtering doesn't pull a white fringe in from the background.
     let (mut sum, mut n) = ([0f64; 3], 0f64);
@@ -218,12 +237,14 @@ fn mips_cutout(mut img: image::RgbaImage) -> Mipped {
     m
 }
 
-fn png(path: &Path) -> image::RgbaImage {
+pub fn png(path: &Path) -> image::RgbaImage {
     image::open(path)
         .unwrap_or_else(|e| panic!("{}: {e}", path.display()))
         .to_rgba8()
 }
 
+// The Bevy build still loads the trees from art files.
+#[allow(dead_code)]
 fn card_image(path: &Path) -> image::RgbaImage {
     let (_, _, images) = import(path);
     let im = &images[0];
@@ -240,18 +261,10 @@ fn card_image(path: &Path) -> image::RgbaImage {
 }
 
 /// Albedo layers (sRGB, alpha for cut-outs) and normal+roughness layers.
+// The Bevy build still loads the trees from art files.
+#[allow(dead_code)]
 pub fn load_textures(dir: &Path) -> (Vec<Mipped>, Vec<Mipped>) {
-    let mut albedo = Vec::new();
-    let mut nrm = Vec::new();
-    for name in ["ground", "rock", "asphalt", "bark"] {
-        albedo.push(mips(png(&dir.join(format!("{name}-real-albedo.png")))));
-        let mut n = png(&dir.join(format!("{name}-real-normal.png")));
-        let r = png(&dir.join(format!("{name}-real-rough.png")));
-        for (p, q) in n.pixels_mut().zip(r.pixels()) {
-            p[3] = q[0];
-        }
-        nrm.push(mips(n));
-    }
+    let (mut albedo, mut nrm) = load_base_textures(dir);
     albedo.push(mips_cutout(png(&dir.join("leaves-real-albedo.png"))));
     for t in 1..=3 {
         albedo.push(mips_cutout(card_image(
@@ -262,6 +275,22 @@ pub fn load_textures(dir: &Path) -> (Vec<Mipped>, Vec<Mipped>) {
     let flat = image::RgbaImage::from_pixel(TEX, TEX, image::Rgba([128, 128, 255, 150]));
     for _ in 0..4 {
         nrm.push(mips(flat.clone()));
+    }
+    (albedo, nrm)
+}
+
+/// The ground, rock, asphalt and bark layers (albedo, and normal+rough).
+pub fn load_base_textures(dir: &Path) -> (Vec<Mipped>, Vec<Mipped>) {
+    let mut albedo = Vec::new();
+    let mut nrm = Vec::new();
+    for name in ["ground", "rock", "asphalt", "bark"] {
+        albedo.push(mips(png(&dir.join(format!("{name}-real-albedo.png")))));
+        let mut n = png(&dir.join(format!("{name}-real-normal.png")));
+        let r = png(&dir.join(format!("{name}-real-rough.png")));
+        for (p, q) in n.pixels_mut().zip(r.pixels()) {
+            p[3] = q[0];
+        }
+        nrm.push(mips(n));
     }
     (albedo, nrm)
 }

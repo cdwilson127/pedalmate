@@ -12,6 +12,7 @@
 mod assets;
 mod renderer;
 mod scene;
+mod treegen;
 
 use glam::Vec3;
 use renderer::{Camera, Look, PARTS, Renderer, Settings};
@@ -34,6 +35,7 @@ struct Args {
     frames: u32,
     up: f32,
     yaw: f32,
+    pitch: f32,
 }
 
 fn parse() -> Args {
@@ -52,6 +54,7 @@ fn parse() -> Args {
         frames: 240,
         up: 0.0,
         yaw: 0.0,
+        pitch: 0.0,
     };
     let v: Vec<String> = std::env::args().skip(1).collect();
     let mut i = 0;
@@ -82,6 +85,7 @@ fn parse() -> Args {
             "--frames" => a.frames = next(i).parse().unwrap(),
             "--up" => a.up = next(i).parse().unwrap(),
             "--yaw" => a.yaw = next(i).parse().unwrap(),
+            "--pitch" => a.pitch = next(i).parse().unwrap(),
             f => panic!("unknown argument {f}"),
         }
         i += 2;
@@ -102,6 +106,9 @@ fn build_world() -> World {
     let mut things = scene::place_trees(&land, 1000.0);
     let trees = things.len();
     things.extend(scene::place_walls(&land, &road));
+    let under = scene::place_undergrowth(&land, 1000.0);
+    eprintln!("undergrowth: {} shrubs, ferns and boulders", under.len());
+    things.extend(under);
     eprintln!(
         "world built in {:.2} s: road {:.0} m, {} trees, {} wall pieces",
         t.elapsed().as_secs_f32(),
@@ -177,6 +184,13 @@ fn camera(world: &World, s: f32, lane: f32, up: f32) -> Camera {
     let d = look - eye;
     let (c, sn) = (yaw.cos(), yaw.sin());
     look = eye + Vec3::new(d.x * c + d.z * sn, d.y, -d.x * sn + d.z * c);
+    // Tilt the view up (for looking at the sky).
+    let pitch = PITCH.with(|p| p.get()).to_radians();
+    if pitch != 0.0 {
+        let d = look - eye;
+        let flat = Vec3::new(d.x, 0.0, d.z).normalize() * d.length();
+        look = eye + flat * pitch.cos() + Vec3::Y * d.length() * pitch.sin();
+    }
     eye.y += up;
     Camera {
         eye,
@@ -186,6 +200,7 @@ fn camera(world: &World, s: f32, lane: f32, up: f32) -> Camera {
 }
 
 thread_local!(static YAW: std::cell::Cell<f32> = const { std::cell::Cell::new(0.0) });
+thread_local!(static PITCH: std::cell::Cell<f32> = const { std::cell::Cell::new(0.0) });
 
 fn settings_for(a: &Args) -> Settings {
     let mut s = Settings::preset(&a.preset);
@@ -637,6 +652,7 @@ mod window {
 fn main() {
     let a = parse();
     YAW.with(|y| y.set(a.yaw));
+    PITCH.with(|p| p.set(a.pitch));
     let _ = Vec3::ZERO;
     if a.bench.is_some() || a.shot.is_some() {
         offscreen(a);

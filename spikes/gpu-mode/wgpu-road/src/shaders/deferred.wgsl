@@ -268,6 +268,28 @@ fn lighting(@builtin(global_invocation_id) id: vec3u) {
 
 // ------------------------------------------------------------ volumetric light
 
+// Low mist lying in the hollows below the road, in banks that drift with
+// the wind. The spike puts its top 6 m below the eye.
+const MIST_K: f32 = 32.0;
+const MIST_H: f32 = 4.0;
+
+fn mist_top() -> f32 {
+    return F.fog.z + 19.0;
+}
+
+fn mist_bank(xz: vec2f, tt: f32) -> f32 {
+    let drift = F.wind.xy * tt * 1.2;
+    return 0.12 + 0.88 * smoothstep(0.32, 0.56, fbm2((xz + drift) * 0.005, 3));
+}
+
+fn mist(p: vec3f, tt: f32) -> f32 {
+    let h = p.y - mist_top();
+    if (h > 45.0) {
+        return 0.0;
+    }
+    return F.fog.x * MIST_K * exp(-max(h, 0.0) / MIST_H) * mist_bank(p.xz, tt);
+}
+
 @compute @workgroup_size(8, 8)
 fn volumetric(@builtin(global_invocation_id) id: vec3u) {
     let hs = vec2u(ceil(F.screen.xy * 0.5));
@@ -313,11 +335,14 @@ fn volumetric(@builtin(global_invocation_id) id: vec3u) {
         let p = cam + dir * tm;
         var dens = F.fog.x * exp(-max(p.y - F.fog.z, 0.0) * F.fog.y);
         dens *= 0.55 + 0.9 * vnoise(p.xz * 0.035 + F.wind.xy * tt * 0.6);
+        let dm = mist(p, tt);
         let vis = min(shadow_tap(p, tm * fwd_dot), terrain_shadow(p, tm * fwd_dot)) * cloud_shadow(p);
         let lin = sun_e * ph * vis + amb;
-        let ext = dens * 1.05;
+        // Dense mist scatters light many times over, so it glows almost evenly.
+        let lin_m = sun_e * (0.2 + ph) * vis + amb * 1.6;
+        let ext = (dens + dm) * 1.05;
         let ts = exp(-ext * dt);
-        L += T * lin * dens * (1.0 - ts) / max(ext, 1e-7);
+        L += T * (lin * dens + lin_m * dm) * (1.0 - ts) / max(ext, 1e-7);
         T *= ts;
     }
     // Beyond the marched reach: height fog without shadows, worked out exactly.
@@ -332,10 +357,20 @@ fn volumetric(@builtin(global_invocation_id) id: vec3u) {
         if (abs(dy) > 1e-5) {
             od = a * (1.0 - exp(-dy * len)) / dy;
         }
-        od = max(od, 0.0) * 1.05;
-        let t2 = exp(-od);
-        let lin = sun_e * ph + amb;
-        L += T * lin * (1.0 - t2) / 1.05;
+        // The mist layer the same way, as thick as its bank where the ray ends.
+        let k2 = 1.0 / MIST_H;
+        let y2 = cam.y + dir.y * reach - mist_top();
+        let a2 = F.fog.x * MIST_K * exp(-max(y2, 0.0) * k2);
+        let dy2 = dir.y * k2;
+        var od2 = a2 * len;
+        if (abs(dy2) > 1e-5) {
+            od2 = a2 * (1.0 - exp(-max(dy2 * len, -6.0))) / dy2;
+        }
+        od = max(od, 0.0);
+        od2 = max(od2, 0.0) * mist_bank((cam + dir * far_end).xz, tt);
+        let t2 = exp(-(od + od2) * 1.05);
+        let lin = (sun_e * ph + amb) * od + (sun_e * (0.2 + ph) + amb * 1.6) * od2;
+        L += T * lin / max(od + od2, 1e-7) * (1.0 - t2) / 1.05;
         T *= t2;
     }
     textureStore(vol_out, id.xy, vec4f(L, T));

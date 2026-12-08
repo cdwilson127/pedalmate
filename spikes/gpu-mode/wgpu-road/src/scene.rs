@@ -493,6 +493,72 @@ pub fn place_trees(land: &Land, extent: f32) -> Vec<Thing> {
     out
 }
 
+/// Shrubs, ferns and boulders in the band either side of the road (the
+/// only place they show): shrubs along the edges of the woods and in
+/// clumps, ferns under the trees, boulders scattered, more on steep ground.
+/// Kinds 4, 5 and 6.
+pub fn place_undergrowth(land: &Land, extent: f32) -> Vec<Thing> {
+    let mut rng = Rng::new(23);
+    let mut out = Vec::new();
+    let cell = 3.0;
+    let n = (extent * 2.0 / cell) as i32;
+    for zi in 0..n {
+        for xi in 0..n {
+            let x = -extent + (xi as f32 + rng.next()) * cell;
+            let z = -extent + (zi as f32 + rng.next()) * cell;
+            let m = land.mask(x, z);
+            let road_d = m[0] as f32 / 255.0 * 64.0;
+            if !(4.0..62.0).contains(&road_d) {
+                continue;
+            }
+            let forest = m[1] as f32 / 255.0;
+            let h = land.height(x, z);
+            let hx = land.height(x + 1.5, z) - land.height(x - 1.5, z);
+            let hz = land.height(x, z + 1.5) - land.height(x, z - 1.5);
+            let slope = (hx * hx + hz * hz).sqrt() / 3.0;
+            if slope > 1.2 || h > 1150.0 {
+                continue;
+            }
+            let clump = smoothstep(
+                0.45,
+                0.75,
+                fbm(Vec2::new(x, z) * 0.03 + Vec2::splat(5.0), 3),
+            );
+            let edge = smoothstep(0.08, 0.45, forest) * (1.0 - smoothstep(0.75, 1.0, forest));
+            let p_bush = if road_d > 5.5 {
+                0.015 + 0.2 * edge + 0.1 * clump
+            } else {
+                0.0
+            };
+            let p_fern = if road_d > 4.5 {
+                0.6 * smoothstep(0.2, 0.65, forest)
+            } else {
+                0.0
+            };
+            let p_rock = 0.008 + 0.12 * smoothstep(0.3, 0.9, slope);
+            let r = rng.next();
+            let (kind, scale, sink) = if r < p_bush {
+                (4, 0.6 + 0.7 * rng.next(), 0.1)
+            } else if r < p_bush + p_fern {
+                (5, 0.9 + 0.7 * rng.next(), 0.02)
+            } else if r < p_bush + p_fern + p_rock {
+                (6, 0.25 + 1.3 * rng.next().powf(2.5), 0.0)
+            } else {
+                continue;
+            };
+            out.push(Thing {
+                pos: [x, h - sink, z],
+                scale,
+                yaw: rng.next() * std::f32::consts::TAU,
+                kind,
+                seed: rng.next(),
+                _pad: 0.0,
+            });
+        }
+    }
+    out
+}
+
 /// Dry-stone walls along stretches of both sides of the road.
 pub fn place_walls(land: &Land, road: &Road) -> Vec<Thing> {
     let mut out = Vec::new();

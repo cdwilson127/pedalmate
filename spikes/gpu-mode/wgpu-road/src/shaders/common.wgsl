@@ -47,6 +47,10 @@ const SHADOW_SPAN: f32 = 32000.0;
 // Per-vertex material word (see assets.rs).
 const M_ALPHA: u32 = 256u;
 const M_FOLIAGE: u32 = 512u;
+// Normal baked to the crown's (never flipped); bits 24..31 baked shade.
+const M_BAKED: u32 = 2048u;
+// Faces the camera; normal and shade come from the normal layer.
+const M_CARD: u32 = 4096u;
 const M_TRIPLANAR: u32 = 1024u;
 
 fn has(f: u32) -> bool {

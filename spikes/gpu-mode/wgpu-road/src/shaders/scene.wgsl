@@ -342,7 +342,7 @@ fn shape_local(p: vec3f, th: Thing, mat: u32) -> vec3f {
     var q = p;
     if (th.kind < 3u) {
         q.y *= 0.86 + 0.34 * fract(th.seed * 7.13);
-        if ((mat & 255u) < 5u) {
+        if ((mat & M_CARD) == 0u) {
             let lean = (vec2f(fract(th.seed * 3.71), fract(th.seed * 5.37)) - 0.5) * 0.09;
             q.x += q.y * lean.x;
             q.z += q.y * lean.y;
@@ -355,18 +355,35 @@ fn yaw_rot(p: vec3f, c: f32, s: f32) -> vec3f {
     return vec3f(p.x * c + p.z * s, p.y, -p.x * s + p.z * c);
 }
 
+// Each grown species' height at scale 1 (treegen prints them).
+fn tree_h(kind: u32) -> f32 {
+    return select(select(select(select(1.0, 2.0, kind == 4u), 17.0, kind == 2u), 15.9, kind == 1u), 13.0, kind == 0u);
+}
+
+// Bark colour per species, as treegen's BARK_TINT.
+fn bark_tint(kind: u32) -> vec3f {
+    return select(
+        select(vec3f(0.4, 0.29, 0.23), vec3f(0.5, 0.49, 0.46), kind == 1u),
+        vec3f(0.36, 0.31, 0.27),
+        kind == 0u,
+    );
+}
+
 fn tree_wind(local: vec3f, n: vec3f, mat: u32, th: Thing, t: f32) -> vec3f {
-    if (th.kind >= 3u) {
+    if (th.kind == 3u || th.kind == 6u) {
         return vec3f(0.0);
     }
-    let height = 10.5 * th.scale;
+    let height = tree_h(th.kind) * th.scale;
     let hf = clamp(local.y / height, 0.0, 1.2);
     let g = gust(th.pos.xz, t);
     let dir = vec3f(F.wind.x, 0.0, F.wind.y);
     let side = vec3f(-F.wind.y, 0.0, F.wind.x);
     var off = dir * hf * hf * g * 0.32 * height / 10.0;
     off += side * hf * hf * sin(t * 1.1 + th.seed * 6.28) * 0.06 * g;
-    if ((mat & M_FOLIAGE) != 0u) {
+    // Branches sway more out toward their tips.
+    let reach = length(local.xz) / (0.45 * height);
+    off += dir * reach * reach * sin(t * 1.7 + th.seed * 9.0 + local.y * 0.3) * 0.08 * g;
+    if ((mat & M_FOLIAGE) != 0u && (mat & M_CARD) == 0u) {
         let ph = dot(local, vec3f(1.3, 0.7, 1.1)) + th.seed * 40.0;
         off += n * sin(t * 6.3 + ph) * 0.035 * (0.3 + g);
         off += dir * sin(t * 2.1 + ph * 0.3) * 0.05 * g;
@@ -376,7 +393,7 @@ fn tree_wind(local: vec3f, n: vec3f, mat: u32, th: Thing, t: f32) -> vec3f {
 
 // Far cards turn to face the camera, so the crown never shows edge-on.
 fn thing_yaw(th: Thing, mat: u32) -> f32 {
-    if ((mat & 255u) >= 5u) {
+    if ((mat & M_CARD) != 0u) {
         let d = F.cam_pos.xz - th.pos.xz;
         return atan2(d.x, d.y);
     }
@@ -417,8 +434,10 @@ fn cut_alpha(a: f32, uv: vec2f) -> f32 {
 @fragment
 fn mesh_fs(i: MeshOut, @builtin(front_facing) ff: bool) -> GOut {
     let layer = i32(i.mat & 255u);
+    let baked = (i.mat & M_BAKED) != 0u;
+    let bao = f32(i.mat >> 24u) / 255.0;
     var gn = normalize(i.normal);
-    if (!ff) {
+    if (!ff && !baked) {
         gn = -gn;
     }
     let tex = textureSample(albedo_tex, samp, i.uv, layer);
@@ -442,13 +461,30 @@ fn mesh_fs(i: MeshOut, @builtin(front_facing) ff: bool) -> GOut {
         rough = trin.w;
         // Stones darken toward the ground.
         ao = mix(0.55, 1.0, smoothstep(0.0, 0.9, i.world.y - land_height(i.world.xz)));
-    } else if ((i.mat & M_FOLIAGE) != 0u) {
-        // Foliage shades as a soft ball, so the crown reads as one shape.
-        let sph = normalize(i.world - i.centre + vec3f(0.0, 1.0, 0.0));
-        n = normalize(mix(gn, sph, 0.65));
+    } else if ((i.mat & M_CARD) != 0u) {
+        // A far card: the full tree's normals and shade, painted in.
+        let t = normalize(vec3f(gn.z, 0.0, -gn.x));
+        let nl = ntex.xyz * 2.0 - 1.0;
+        n = normalize(t * nl.x + vec3f(0.0, nl.y, 0.0) + gn * nl.z);
         rough = 0.6;
         trans = 0.85;
-        ao = mix(0.45, 1.0, clamp(dot(sph, vec3f(0.0, 1.0, 0.0)) * 0.5 + 0.6, 0.0, 1.0));
+        ao = ntex.w;
+        let hue = fract(i.seed * 13.7);
+        let val = 0.78 + 0.4 * fract(i.seed * 29.1);
+        albedo *= mix(vec3f(0.72, 0.92, 0.66), vec3f(1.0, 1.0, 0.62), hue) * val;
+    } else if ((i.mat & M_FOLIAGE) != 0u) {
+        if (baked) {
+            // Grown trees: the normal already leans to the crown's.
+            n = gn;
+            ao = bao;
+        } else {
+            // Foliage shades as a soft ball, so the crown reads as one shape.
+            let sph = normalize(i.world - i.centre + vec3f(0.0, 1.0, 0.0));
+            n = normalize(mix(gn, sph, 0.65));
+            ao = mix(0.45, 1.0, clamp(dot(sph, vec3f(0.0, 1.0, 0.0)) * 0.5 + 0.6, 0.0, 1.0));
+        }
+        rough = 0.6;
+        trans = 0.85;
         // No two crowns quite the same green.
         let hue = fract(i.seed * 13.7);
         let val = 0.78 + 0.4 * fract(i.seed * 29.1);
@@ -460,8 +496,11 @@ fn mesh_fs(i: MeshOut, @builtin(front_facing) ff: bool) -> GOut {
         let b = cross(gn, t);
         n = tnormal(ntex, t, b, gn, 1.0);
         // The bark material's own tint (baseColorFactor in the glb).
-        albedo *= vec3f(0.36, 0.31, 0.27) * (0.8 + 0.4 * fract(i.seed * 17.3));
+        albedo *= bark_tint((i.mat >> 16u) & 3u) * (0.8 + 0.4 * fract(i.seed * 17.3));
         ao = mix(0.5, 1.0, smoothstep(0.0, 3.0, i.world.y - land_height(i.world.xz)));
+        if (baked) {
+            ao *= bao;
+        }
     }
     var o: GOut;
     o.albedo = vec4f(albedo, 1.0);
