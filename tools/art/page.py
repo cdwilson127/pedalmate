@@ -209,6 +209,9 @@ if KITS:
         'JUNGLE_SHEETS': kit_img('jungle-plants', 'The jungle kit: buttress-root canopy tree with its vines, coconut palm, nikau, tree fern, banana and three undergrowth clumps')
         + kit_img('jungle-lods', 'Levels of detail: coconut palm, tree fern and broadleaf clump at lod 0, 1, 2 and the far card'),
         'JUNGLE_COUNTS': kit_table('jungle'),
+        'FARM_SHEETS': kit_img('farm-pieces', 'The farmland kit by a back road: post-and-wire fence runs with the gate in the middle, the letterbox at the gate, a water trough, flax, wrapped and straw bales, a cabbage tree, a macrocarpa and the hay barn')
+        + kit_img('farm-lods', 'Levels of detail: macrocarpa, hay barn, cabbage tree and flax at lod 0, 1, 2 and the far card'),
+        'FARM_COUNTS': kit_table('farm'),
         'KIT_TEXTURES': kit_textures(),
     }
 

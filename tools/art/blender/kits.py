@@ -1,7 +1,7 @@
 """PedalMate biome kits: build, export and render (Blender 5.2, headless).
 
   blender -b --factory-startup -P kits.py -- --tex <textures dir> --out <out dir>
-          --what town|jungle|town-close|town-scene|jungle-scene [--size 2560x1440] [--quick]
+          --what town|jungle|farm|town-close|town-scene|jungle-scene [--size 2560x1440] [--quick]
 
 --what town     every town piece (seven example houses with their gardens, and
                 the road furniture) at levels of detail 0, 1 and 2 plus a far
@@ -10,6 +10,7 @@
                 counted in <out>/town-kit.json; renders town-houses,
                 town-furniture and town-lods (.png) at golden hour.
 --what jungle   the same for the jungle kit: jungle-plants, jungle-lods.
+--what farm     the same for the farmland kit: farm-pieces, farm-lods.
 --what town-close  three houses at full detail, close up.
 --what town-scene / jungle-scene
                 a road through a small New Zealand town / through jungle, at
@@ -132,7 +133,7 @@ def piece(kit, name, build, kind, card=True, leaf=False, length_m=None, wire_poi
         out['card'] = [cd]
         nodes[cd.name] = cd
         c['card'] = K.tris([cd])
-    folder = 'jungle' if kit == 'jungle' else 'town'
+    folder = kit.split('-')[0]  # town-parts go in town
     side = {'kind': kind, 'biomes': [folder], 'licence': LICENCE,
             'source': f'own (tools/art/blender/{folder}.py)', 'credit': ''}
     if length_m:
@@ -463,6 +464,78 @@ def jungle_kit():
     render('jungle-lods')
 
 
+# ---------------------------------------------------------------- farmland
+
+# name, farm.py builder, kind, piece() options; runs go x 0..length_m, road toward -y
+FARM = [('fence-post-wire-5m', 'fence_post_wire', 'roadside', dict(card=False, length_m=5.0)),
+        ('farm-gate-3.6m', 'farm_gate', 'roadside', dict(card=False, length_m=3.6)),
+        ('hay-bale-wrapped', 'hay_bale_wrapped', 'prop', {}),
+        ('hay-bale-straw', 'hay_bale_straw', 'prop', {}),
+        ('water-trough', 'water_trough', 'prop', {}),
+        ('farm-letterbox', 'farm_letterbox', 'prop', {}),
+        ('hay-barn', 'hay_barn', 'building', {}),
+        ('macrocarpa', 'macrocarpa', 'tree', dict(leaf=True)),
+        ('cabbage-tree', 'cabbage_tree', 'palm', dict(leaf=True)),
+        ('flax', 'flax', 'shrub', dict(leaf=True))]
+
+
+def farm_kit():
+    import farm as F
+    golden(12, 235)
+    crisp()
+    L.setup_render()
+    grass = L.material('ground', None, rough=0.95, tile=3.0, bump=0.5, macro=True)
+    pcs = {}
+    for i, (name, fn, kind, opts) in enumerate(FARM):
+        build = getattr(F, fn)
+        pcs[name] = piece('farm', name, lambda lod, b=build, s=20 + i, n=name: b(lod, seed=s, name=n), kind, **opts)
+    K.save_counts(COUNTS['farm'], 'farm-kit')
+    K.glow_leaves()
+    L.haze()
+    floor(400, grass)
+
+    # sheet 1: a farm road's edge: fence runs with a gate, the letterbox at
+    # the road, bales, trough, barn and the plants behind
+    def run(name, x, y):
+        src = pcs[name][0][0]
+        o = bpy.data.objects.new(f'{name}@{x}', src.data)
+        o.location = (x, y, 0)
+        bpy.context.scene.collection.objects.link(o)
+        return o
+    runs = [run('fence-post-wire-5m', x, 0) for x in (-16.0, -11.0, -6.0)]
+    runs += [run('farm-gate-3.6m', -1.0, 0)]
+    runs += [run('fence-post-wire-5m', x, 0) for x in (2.6, 7.6, 12.6)]
+    for name in ('fence-post-wire-5m', 'farm-gate-3.6m'):
+        K.hide(pcs[name][0])
+    spots = {'farm-letterbox': (4.0, -1.6), 'hay-bale-wrapped': (8.0, 6.0), 'hay-bale-straw': (11.0, 5.0),
+             'water-trough': (-9.0, 5.5), 'flax': (-3.5, 4.0), 'cabbage-tree': (-15.0, 8.0),
+             'hay-barn': (9.0, 18.0), 'macrocarpa': (-8.0, 22.0)}
+    for name, (x, y) in spots.items():
+        move(pcs[name][0], x, y)
+    road = K.Mesh('road')
+    road.face([(-30, -9, 0.01), (30, -9, 0.01), (30, -3, 0.01), (-30, -3, 0.01)],
+              L.material('asphalt', (0.3, 0.3, 0.31), rough=0.85, tile=4.0, bump=0.3, macro=True))
+    road = road.finish()
+    camera((-1, -30, 6.5), (0, 8, 4.5), 26)
+    render('farm-pieces')
+    for name in spots:
+        K.hide(pcs[name][0])
+    K.hide(runs + [road])
+
+    # sheet 2: the plants (and the barn) at each level of detail and the far card
+    for y, name, sp in ((30, 'macrocarpa', 19), (12, 'hay-barn', 16), (0, 'cabbage-tree', 11), (-9, 'flax', 7)):
+        for k, key in enumerate((0, 1, 2, 'card')):
+            objs = pcs[name][key]
+            for o in objs:
+                o.location = ((k - 1.5) * sp, y, 0)
+            K.hide(objs, False)
+            n = COUNTS['farm'][name]['card' if key == 'card' else f'lod{key}']
+            K.label(f'{name} {"far card" if key == "card" else f"lod {key}"}: {n:,}',
+                    ((k - 1.5) * sp, y - 3.0 - (4.0 if name in ('macrocarpa', 'hay-barn') else 0.0), 0.05), size=0.6)
+    camera((0, -52, 16), (0, 10, 6), 30)
+    render('farm-lods')
+
+
 def jungle_scene():
     golden(9, 80)
     # under a canopy the sky's sun disc lights through every leaf: off, so
@@ -483,7 +556,7 @@ def jungle_scene():
 def main():
     bpy.ops.wm.read_factory_settings(use_empty=True)
     os.makedirs(os.path.join(L.OUT, 'cards'), exist_ok=True)
-    {'town': town_kit, 'jungle': jungle_kit, 'town-close': town_close, 'town-scene': town_scene,
+    {'town': town_kit, 'jungle': jungle_kit, 'farm': farm_kit, 'town-close': town_close, 'town-scene': town_scene,
      'jungle-scene': jungle_scene, 'town-map': town_map}[L.WHAT]()
 
 

@@ -41,7 +41,9 @@ towns can be built from map data rather than modelled by hand.
   `-normal` (+Y, OpenGL), `-height`, `-rough` and `-orm` (red occlusion,
   green roughness, blue metal). A material's `strength` sets how strongly
   its normal map is worked out, `rough` the middle of its roughness and
-  `metal` its metal (corrugated iron).
+  `metal` its metal (corrugated iron). `"turn": true` gives the finished
+  picture a quarter turn, for when the model drew it lying the wrong way
+  (the fence post's grain ran across). `--only name,name` makes just those.
 - Tiling: the picture's far edges are laid over its near ones and joined
   along the path where the two differ least (as in image quilting), so
   every part of the picture is used once and nothing repeats inside a
@@ -49,10 +51,10 @@ towns can be built from map data rather than modelled by hand.
   the picture, which made every tile repeat itself two by two: a 2048 px
   tile held 1024 px of picture.) `--from-raw` works over the saved
   pictures (`-raw.png`) again without the image model.
-- `blender/kits.py --what town|town-close|jungle|town-scene|jungle-scene|town-map`
+- `blender/kits.py --what town|town-close|jungle|farm|town-scene|jungle-scene|town-map`
   (add `--quick` for a small, fast test): builds a kit, exports every piece
   to `<out>/<kit>/glb/<piece>.glb` with its sidecar `<piece>.json` and its
-  pictures stored once in `<out>/<kit>/textures` (`town` or `jungle`; see
+  pictures stored once in `<out>/<kit>/textures` (`town`, `jungle` or `farm`; see
   `shared_textures.py` below), writes
   `<out>/<kit>-kit.json` (triangles for
   each level) and renders the kit's sheets; `town-close` renders three
@@ -112,7 +114,7 @@ towns can be built from map data rather than modelled by hand.
     roofs' sizes, the main trunk's, the kerb's and the berm's).
     The kits went from 1.6 GB of `.glb` to 8 MB of models and 438 MB of
     textures (the 21 at 4096 px are 252 MB of it).
-  - `python check_glb.py <out>/town/glb <out>/jungle/glb` checks each piece
+  - `python check_glb.py <out>/town/glb <out>/jungle/glb <out>/farm/glb` checks each piece
     against the spec with the same rules as the renderer's own checker
     (`cargo run -p render-gpu --bin asset-check`): ERROR for what the
     renderer won't load (names, the LOD nodes, the sidecar and its fields,
@@ -160,6 +162,13 @@ towns can be built from map data rather than modelled by hand.
   a curtain of vines for the scene, and three undergrowth clumps (taro,
   fern, shrub).
   Each frond, leaf and strand is its own part for the wind data.
+- `blender/farm.py`: NZ farmland by a back road: a 5 m post-and-wire
+  fence (seven wires, battens) and a 3.6 m farm gate on its strainer post,
+  both runs along +x like the town's garden runs and with no far card;
+  wrapped and straw round bales, a concrete water trough, a cream-can
+  letterbox, an open-fronted hay barn (rusty iron roof, bales in two bays),
+  a macrocarpa, a cabbage tree and a flax bush with flower stalks. Its
+  bark and timber pictures came out pale, so their materials carry a tint.
 - `blender/scenes.py`: the two scenes. Each piece picks its level by
   distance (by default level 0 nearer than 60 m, level 1 to 160 m, level 2
   to 420 m, then the card); far land and cards cast no shadow.
@@ -208,7 +217,7 @@ ssh simrig-render "powershell -NoProfile -ExecutionPolicy Bypass -File C:\llm\la
    `make_textures.py C:\pedalmate-art\textures --config kits.json` (about
    60 s a 2048 px texture and two minutes a 4096 px one on the 9070 XT;
    after a change to the tiling or maps, add `--from-raw`: no image model,
-   about 15 s a texture), then for each of `town`, `town-close`, `jungle`,
+   about 15 s a texture), then for each of `town`, `town-close`, `jungle`, `farm`,
    `town-scene`, `jungle-scene`, `town-map`:
    `blender -b --factory-startup -P tools\art\blender\kits.py -- --tex C:\pedalmate-art\textures --out C:\pedalmate-art\kits --what town`,
    and `python -I tools\art\check_glb.py C:\pedalmate-art\kits\glb`.

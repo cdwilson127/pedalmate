@@ -1,6 +1,6 @@
 """Make PedalMate's material textures with the local image model.
 
-  python make_textures.py <out dir> [--comfy http://127.0.0.1:8188] [--only name]
+  python make_textures.py <out dir> [--comfy http://127.0.0.1:8188] [--only name,name...]
                            [--config kits.json] [--from-raw]
 
 Needs ComfyUI running with FLUX.2 [klein] 4B (files in materials.json). For
@@ -12,7 +12,9 @@ doubled by the config's upscale model (kits.json: Real-ESRGAN x2, 4096).
   leaves (tile false): the white background turned into transparency, with
     normal and roughness maps from the picture too.
 --from-raw works over the pictures already in <out dir> (<name>-<style>-raw.png)
-again without the image model, after a change to the steps below.
+again without the image model, after a change to the steps below. A
+material with "turn": true is given a quarter turn first (grain the model
+drew across that should run along).
 Writes <name>-<style>-albedo|height|normal|rough|orm.png: albedo is sRGB
 (with alpha for leaves); normal is tangent space, +Y up (OpenGL, as glTF
 wants); orm packs occlusion (R), roughness (G) and metallic (B), as glTF's
@@ -35,7 +37,7 @@ CONFIG = argv[argv.index('--config') + 1] if '--config' in argv else 'materials.
 CFG = json.load(open(os.path.join(HERE, CONFIG), encoding='utf-8'))
 OUT = argv[0]
 COMFY = argv[argv.index('--comfy') + 1] if '--comfy' in argv else 'http://127.0.0.1:8188'
-ONLY = argv[argv.index('--only') + 1] if '--only' in argv else None
+ONLY = set(argv[argv.index('--only') + 1].split(',')) if '--only' in argv else None
 FROM_RAW = '--from-raw' in argv
 os.makedirs(OUT, exist_ok=True)
 
@@ -226,7 +228,7 @@ def dilate(rgb, keep):
 def main():
     m = CFG['model']
     for name, mat in CFG['materials'].items():
-        if ONLY and name != ONLY:
+        if ONLY and name not in ONLY:
             continue
         for style, lead in CFG['styles'].items():
             prompt = mat['prompt'][style] if 'prompt' in mat else lead + mat['what']
@@ -239,6 +241,8 @@ def main():
             else:
                 img, secs = generate(prompt, mat['seed'], hero)
                 img.save(base + '-raw.png')
+            if mat.get('turn'):  # the model drew it lying the wrong way: a quarter turn
+                img = img.transpose(Image.Transpose.ROTATE_90)
             strength = mat.get('strength', 6.0 if name in ('rock', 'bark') else 3.0)
             if mat['tile']:
                 t = make_tile(img)

@@ -55,7 +55,7 @@ h3{font-size:20px;margin:30px 0 6px;font-weight:800}
 <body>
 <header class="band"><div class="text">
 <h1>PedalMate look-dev</h1>
-<p class="lede">Round 2 (8 December 2026): the first two biome kits for the new GPU renderer (ultra mode), near-real: a small New Zealand town and jungle. Each has a golden-hour ride through it, its pieces laid out, close-ups at full detail, levels of detail with triangle counts, and the textures made for it. Round 1's comparison of near-real and stylised is further down.</p>
+<p class="lede">Round 2 (8 December 2026): the first two biome kits for the new GPU renderer (ultra mode), near-real: a small New Zealand town and jungle; and on 9 December a third, New Zealand farmland. Each has a golden-hour ride through it, its pieces laid out, close-ups at full detail, levels of detail with triangle counts, and the textures made for it. Round 1's comparison of near-real and stylised is further down.</p>
 <p class="small">Look-dev only: nothing here is in the app yet. Every shape is made by script (Blender 5.2, its real-time renderer Eevee); every texture by a local image model (FLUX.2 [klein] 4B, Apache-2.0) on SimRig, the largest doubled by Real-ESRGAN (BSD-3-Clause). No outside models or pictures.</p>
 </div></header>
 <main class="band">
@@ -90,7 +90,7 @@ h3{font-size:20px;margin:30px 0 6px;font-weight:800}
 <div class="text">
 <h3>What the renderer gets</h3>
 <ul>
-<li>One <code>.glb</code> per piece, in metres, with nodes <code>&lt;name&gt;-lod0</code>, <code>-lod1</code>, <code>-lod2</code> and <code>-card</code>, in <code>town/glb</code> or <code>jungle/glb</code>. Beside each, a small <code>.json</code> tells the renderer what it is (tree, palm, shrub, groundcover, prop, roadside, window or door, whole house), where it grows, its height and spread, its licence and where it came from, and for runs their length or for poles where the wires leave.</li>
+<li>One <code>.glb</code> per piece, in metres, with nodes <code>&lt;name&gt;-lod0</code>, <code>-lod1</code>, <code>-lod2</code> and <code>-card</code>, in <code>town/glb</code>, <code>jungle/glb</code> or <code>farm/glb</code>. Beside each, a small <code>.json</code> tells the renderer what it is (tree, palm, shrub, groundcover, prop, roadside, window or door, whole house), where it grows, its height and spread, its licence and where it came from, and for runs their length or for poles where the wires leave.</li>
 <li>glTF metallic-roughness: albedo (sRGB, with a cut-out for leaves at 0.5), a normal map (+Y) and one ORM picture (occlusion, roughness, metallic). Paint colours ride on <code>baseColorFactor</code>, so one weatherboard picture serves every house. UV scale is in the UVs: no texture transforms.</li>
 <li>Each texture is stored once, as a PNG beside the kits, and every model that uses it points to it, so the renderer loads it once: the kits went from 1.6 GB of models with their textures inside to 8 MB of models and 438 MB of textures.</li>
 <li>Tiling textures at 2048 px; the hero ones (weatherboard, corrugated iron, brick, stone, rainforest bark, palm frond and banana leaf) at 4096.</li>
@@ -104,6 +104,12 @@ h3{font-size:20px;margin:30px 0 6px;font-weight:800}
 </div>
 <!--JUNGLE_SHEETS-->
 <!--JUNGLE_COUNTS-->
+<div class="text">
+<h2>Farmland kit</h2>
+<p>What lines a back road through New Zealand farmland: a 5 m post-and-wire fence (seven wires, a post at each end and battens between) and a 3.6 m galvanised farm gate hung on its strainer post, both runs the renderer lays end to end along the road from their sidecar length, like the town's garden runs; wrapped baleage and a straw round bale; a concrete water trough; a cream-can letterbox on its post at the gate; an open-fronted hay barn with a rusty iron roof and bales stacked in two of its bays; and three plants: a macrocarpa (the big shelter-belt cypress), a cabbage tree and a flax bush (harakeke) with its flower stalks. The fence and gate have no far card: they run along the road.</p>
+</div>
+<!--FARM_SHEETS-->
+<!--FARM_COUNTS-->
 <h2>Kit textures from the local image model</h2>
 <p>Each with its normal and ORM maps beside it. Tiling ones are shown 2 &times; 2: each is joined at its edges along the line where the picture differs least, so the whole picture is used once and nothing repeats inside a tile (until this version every tile repeated itself two by two, so a 2048 px texture held only 1024 px of picture); height, normal, occlusion and roughness are worked out from the picture; leaves and fronds have their white background turned into transparency, with the leaf's own colour spread under the clear parts so edges don't fringe. Colours of walls, roofs and doors are the texture times a paint colour.</p>
 <!--KIT_TEXTURES-->
@@ -124,7 +130,7 @@ h3{font-size:20px;margin:30px 0 6px;font-weight:800}
 <p>Each took about two seconds on the 9070 XT. Ground, rock, asphalt and bark are shown tiled 2 × 2 (made to repeat without a seam, with height, normal and roughness maps worked out from the picture); the leaves have their white background turned into transparency. The prompt is under each one.</p>
 <!--TEXTURES-->
 </main>
-<footer class="band small"><div class="text">Scripts: tools/art (round 1 on the art-lookdev branch; the kits on art-biome-kits: blender/kits.py, town.py, jungle.py, scenes.py, textures/kits.json, page.py).</div></footer>
+<footer class="band small"><div class="text">Scripts: tools/art (round 1 on the art-lookdev branch; the kits on art-biome-kits: blender/kits.py, town.py, jungle.py, farm.py, scenes.py, textures/kits.json, page.py).</div></footer>
 <script>
 document.querySelectorAll('.cmp').forEach(f => {
   const r = f.querySelector('input');
