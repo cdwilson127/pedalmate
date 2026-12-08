@@ -54,7 +54,7 @@ impl App {
             (self.friend.ask.is_some() || self.near_finding()) && self.ride.mode == Mode::Route;
         let target = group::target(
             self.join_group || private,
-            &s.group_server,
+            group::server_for(s),
             self.relay_arg.as_deref(),
             self.riding_route() || private,
         );
@@ -141,12 +141,27 @@ impl App {
             };
         }
         card(ui, "", |ui| {
-            ui.label(
-                RichText::new("You ride with others only when you press Join on Home.").size(15.0),
+            row(
+                ui,
+                "Ride with others online",
+                "On: Home shows how many are riding, and you can join them. Off: the app \
+                 never connects to any server.",
+                |ui| {
+                    if ui
+                        .checkbox(&mut self.store.settings.group_online, "On")
+                        .changed()
+                    {
+                        self.mark_dirty();
+                    }
+                },
             );
             ui.label(
                 RichText::new(
-                    "Until then, and on every solo ride, the app makes no connection to                      anyone. Home asks the server how many are riding while it is showing.",
+                    "While this is on, Home connects to the server whenever it is showing, to \
+                     count who is riding. That sends your name, your kit and a number made for \
+                     this installation, and no room is joined. You join a ride only when you \
+                     press Join; riding sends what is listed under \"What the server is sent\" \
+                     below. On solo rides nothing is sent.",
                 )
                 .color(theme::TEXT_DIM),
             );
@@ -163,12 +178,12 @@ impl App {
             row(
                 ui,
                 "Address",
-                "The PedalMate server to ride with, like wss://rides.example.com. \
-                 Leave it empty until a PedalMate server is listed.",
+                "Leave it empty to use the PedalMate server. To use another one, type its \
+                 address, like wss://rides.example.com. Clear it to go back.",
                 |ui| {
                     let r = ui.add(
                         egui::TextEdit::singleline(&mut self.group_edit.server)
-                            .hint_text("Leave empty until a PedalMate server is listed")
+                            .hint_text(group::DEFAULT_SERVER)
                             .desired_width(340.0),
                     );
                     commit_server = r.lost_focus();
@@ -177,10 +192,7 @@ impl App {
             match net::parse_server(&self.group_edit.server) {
                 Ok(_) => {}
                 Err(net::UrlError::Empty) => {
-                    ui.label(
-                        RichText::new("No server set, so nothing will connect.")
-                            .color(theme::TEXT_DIM),
-                    );
+                    ui.label(RichText::new("Using the PedalMate server.").color(theme::TEXT_DIM));
                 }
                 Err(e) => {
                     ui.colored_label(theme::WARN, e.message());
@@ -315,7 +327,8 @@ impl App {
                     "A number made once for this installation, which only the server \
                      sees; your name; the colours of your kit and bike; a code for the \
                      road you are on; and, twice a second, where you are on it, your \
-                     speed and power, whether you are paused and whether you are riding the                      road the other way. Nothing else: not \
+                     speed and power, whether you are paused and whether you are riding the \
+                     road the other way. Nothing else: not \
                      your heart rate, weight, FTP or past rides.",
                 )
                 .color(theme::TEXT_DIM),

@@ -4,7 +4,8 @@
 //! once a frame). Nothing here touches the graphics card.
 //!
 //! A ride is solo until the rider presses Join on Home (or starts Ride now on
-//! a road with people on it), and nothing connects until a server is set.
+//! a road with people on it), and nothing connects while the rider has
+//! riding with others switched off.
 //! While a ride is solo `Link` never starts the network thread: no socket
 //! is opened, no name is resolved, nothing is sent. (Home's own look at the
 //! room counts is `lobby`, which never joins a room.)
@@ -43,29 +44,51 @@ use std::time::Instant;
 pub enum Target {
     /// A solo ride (or nothing is being ridden): no connection.
     Off,
-    /// Joining, but no server is set.
-    NoServer,
     /// Joining, but the server's address is no good.
     BadServer(UrlError),
     /// Ride with this server.
     Ride(ServerUrl),
 }
 
+/// PedalMate's own relay: what an empty server address means.
+pub const DEFAULT_SERVER: &str = "wss://5-223-89-208.sslip.io/v1";
+
+/// The server riding with others uses: `None` when the rider has switched
+/// riding with others off; the address they typed, if any; else the default.
+/// Every place that connects asks here.
+pub fn server_for(settings: &Settings) -> Option<&str> {
+    if !settings.group_online {
+        return None;
+    }
+    let typed = settings.group_server.trim();
+    Some(if typed.is_empty() {
+        DEFAULT_SERVER
+    } else {
+        typed
+    })
+}
+
 /// Whether to be connected now. `joined` is whether the rider chose to ride
-/// with others on this ride (Join on Home); `relay_arg` is the benchmark's
-/// `--relay`, which stands in for that for one run. Only a route ride joins
-/// a road (a workout has no road to share).
-pub fn target(joined: bool, server: &str, relay_arg: Option<&str>, riding_route: bool) -> Target {
-    let (on, server) = match relay_arg {
-        Some(a) => (true, a),
-        None => (joined, server),
+/// with others on this ride (Join on Home); `server` is `server_for`;
+/// `relay_arg` is the benchmark's `--relay`, which stands in for both for
+/// one run, whatever the switch says. Only a route ride joins a road (a
+/// workout has no road to share).
+pub fn target(
+    joined: bool,
+    server: Option<&str>,
+    relay_arg: Option<&str>,
+    riding_route: bool,
+) -> Target {
+    let (on, server) = match (relay_arg, server) {
+        (Some(a), _) => (true, a),
+        (None, Some(s)) => (joined, s),
+        (None, None) => (false, ""),
     };
     if !on || !riding_route {
         return Target::Off;
     }
     match net::parse_server(server) {
         Ok(url) => Target::Ride(url),
-        Err(UrlError::Empty) => Target::NoServer,
         Err(e) => Target::BadServer(e),
     }
 }

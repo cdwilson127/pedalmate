@@ -113,9 +113,11 @@ pub struct Settings {
     pub gear: usize,
     /// The name other riders see when riding with others (empty: "Rider N").
     pub rider_name: String,
-    /// The relay to ride with (`wss://host` or `host`). Empty: none, and
-    /// nothing connects. No relay is built in.
+    /// A relay of the rider's own (`wss://host` or `host`). Empty: the
+    /// PedalMate server (`group::DEFAULT_SERVER`).
     pub group_server: String,
+    /// Ride with others online. Off: nothing connects, Home included.
+    pub group_online: bool,
     /// Name tags over the other riders in the 3D view.
     pub show_names: bool,
     /// Reactions from other riders (bubbles over them, a line in the
@@ -340,6 +342,7 @@ impl Default for Settings {
             gear: crate::gears::START_GEAR,
             rider_name: String::new(),
             group_server: String::new(),
+            group_online: true,
             show_names: true,
             show_reactions: true,
             goal_history: Vec::new(),

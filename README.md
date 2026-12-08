@@ -178,13 +178,13 @@ Shortcuts: **Space** start/pause, **↑/↓** intensity / slope / difficulty / t
 
 ### Riding with others
 
-1. Put the server's address in **Settings → Connections → Group riding** (for example `wss://rides.example.org/v1`, from whoever runs it, or your own: see [relay/README.md](relay/README.md)). There is no default server yet.
+1. Nothing to set up: PedalMate uses its own server (`wss://5-223-89-208.sslip.io/v1`), and Home connects to it straight away to show who is riding. To turn it all off, untick **Ride with others online** in **Settings → Connections → Group riding**. To use another server, type its address in the same place (for example `wss://rides.example.org/v1`, from whoever runs it, or your own: see [relay/README.md](relay/README.md)); clear the box to go back to the PedalMate one.
 2. **Home** then shows **Ride with others**: how many are riding now, the busiest roads and a road of the day. Press **Join** on one. On an open road, **Start near the riders** puts you a few metres behind the bunch.
 3. **Ride with a friend** starts a private ride and shows its code; read it out or text it. Your friend types it into **Join a friend** on Home and lands on the same road. Pick a rider in the list to start beside them.
 4. While you ride, the list on the right shows who's near, their power and the gap. **All ▾** unfolds it, with a button on each row to hide that rider; **Names on** turns the name tags off. Riders coming the other way are marked *oncoming*; **U-turn** (or **U**) turns you round to ride with them.
 5. If nobody else is on the road, a card offers **Ride with 3 virtual riders**. Your choice is for that ride only.
 
-The server sees your name, kit and where you are on the road while you ride, passes them only to riders on the same road, and forgets them when you leave; nothing is written to disk (details in [relay/README.md](relay/README.md)).
+The server sees your name, kit and where you are on the road while you ride, passes them only to riders on the same road, and forgets them when you leave; nothing is written to disk (details in [relay/README.md](relay/README.md)). Home connects while it shows, to count who is riding (counts only, no room joined); it sends your name, kit and a number made for this install, and you join a room only when you press **Join**.
 
 ### Virtual shifting and the Zwift Click
 
