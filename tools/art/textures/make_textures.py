@@ -1,7 +1,7 @@
 """Make PedalMate's material textures with the local image model.
 
   python make_textures.py <out dir> [--comfy http://127.0.0.1:8188] [--only name]
-                           [--config kits.json]
+                           [--config kits.json] [--from-raw]
 
 Needs ComfyUI running with FLUX.2 [klein] 4B (files in materials.json). For
 each material and style it asks ComfyUI for a picture of the config's size
@@ -11,6 +11,8 @@ doubled by the config's upscale model (kits.json: Real-ESRGAN x2, 4096).
     out from the picture;
   leaves (tile false): the white background turned into transparency, with
     normal and roughness maps from the picture too.
+--from-raw works over the pictures already in <out dir> (<name>-<style>-raw.png)
+again without the image model, after a change to the steps below.
 Writes <name>-<style>-albedo|height|normal|rough|orm.png: albedo is sRGB
 (with alpha for leaves); normal is tangent space, +Y up (OpenGL, as glTF
 wants); orm packs occlusion (R), roughness (G) and metallic (B), as glTF's
@@ -34,6 +36,7 @@ CFG = json.load(open(os.path.join(HERE, CONFIG), encoding='utf-8'))
 OUT = argv[0]
 COMFY = argv[argv.index('--comfy') + 1] if '--comfy' in argv else 'http://127.0.0.1:8188'
 ONLY = argv[argv.index('--only') + 1] if '--only' in argv else None
+FROM_RAW = '--from-raw' in argv
 os.makedirs(OUT, exist_ok=True)
 
 
@@ -101,23 +104,57 @@ def blur_wrap(a, sigma):
     return np.real(np.fft.ifft2(np.fft.fft2(a) * g))
 
 
+def wrap_cut(t, band):
+    """Make the columns of `t` wrap round: its last `band` columns are laid
+    over its first ones and joined along the path down the overlap where the
+    two differ least (as in image quilting), with a few pixels of feather.
+    The path starts and ends on the same column, so the rows wrap too. Every
+    column of the picture is used once, so nothing repeats; the result is
+    `band` columns narrower."""
+    h, w, _ = t.shape
+    m = w - band
+    a, b = t[:, m:], t[:, :band]          # a sits left of the cut, b right
+    err = ((a - b) ** 2).sum(2)
+    start = int(np.argmin(err.sum(0)[band // 4: 3 * band // 4])) + band // 4
+    cost = np.full(band, np.inf)
+    cost[start] = err[0, start]
+    back = np.zeros((h, band), dtype=np.int32)
+    for y in range(1, h):
+        left = np.concatenate([[np.inf], cost[:-1]])
+        right = np.concatenate([cost[1:], [np.inf]])
+        stack = np.stack([left, cost, right])
+        k = np.argmin(stack, 0)
+        back[y] = np.arange(band) + k - 1
+        cost = stack[k, np.arange(band)] + err[y]
+    path = np.empty(h, dtype=np.int32)
+    path[-1] = start
+    for y in range(h - 1, 0, -1):
+        path[y - 1] = back[y, path[y]]
+    x = np.arange(band)[None, :]
+    feather = max(2.0, band / 64)
+    k = np.clip((x - path[:, None]) / feather + 0.5, 0, 1)[..., None]
+    out = t[:, :m].copy()
+    out[:, :band] = a * (1 - k) + b * k
+    return out
+
+
 def make_tile(img):
-    """Offset-and-blend: the picture and a copy moved by half its size, mixed
-    so each edge comes from the copy's middle. Then the large-scale light
-    is evened out so the tile does not show as a repeating blotch."""
+    """Seamless tile: the picture's far edges are joined onto its near ones
+    by a least-difference cut (columns, then rows), and the tile is sized
+    back to the picture's size (an eighth is cut away, so it grows by 8/7).
+    Then the large-scale light is evened out so the tile does not show as a
+    repeating blotch."""
     t = np.asarray(img, dtype=np.float32) / 255
     h, w, _ = t.shape
-    # one direction at a time: a tent and the tent moved by half never are
-    # both zero, so every pixel gets a weight
-    for axis, n in ((1, w), (0, h)):
-        s = np.linspace(0, 1, n, endpoint=False) + 0.5 / n
-        wa = np.minimum(s, 1 - s) ** 2
-        wb = np.roll(wa, n // 2)
-        k = wa / (wa + wb)
-        k = k[None, :, None] if axis == 1 else k[:, None, None]
-        t = t * k + np.roll(t, n // 2, axis) * (1 - k)
+    t = wrap_cut(t, w // 8)
+    t = wrap_cut(t.transpose(1, 0, 2), h // 8).transpose(1, 0, 2)
+    # sized with 7 wrapped pixels round it (8 once grown), so the edges
+    # resample from their neighbours across the wrap
+    p = np.pad(np.clip(t, 0, 1), ((7, 7), (7, 7), (0, 0)), mode='wrap')
+    big = Image.fromarray((p * 255 + 0.5).astype(np.uint8)).resize((w + 16, h + 16), Image.LANCZOS)
+    t = np.asarray(big, dtype=np.float32)[8:-8, 8:-8] / 255
     for c in range(3):
-        low = blur_wrap(t[..., c], 90)
+        low = blur_wrap(t[..., c], 90 * w / 1024)
         t[..., c] = t[..., c] - low + low.mean()
     return np.clip(t, 0, 1)
 
@@ -194,9 +231,14 @@ def main():
         for style, lead in CFG['styles'].items():
             prompt = mat['prompt'][style] if 'prompt' in mat else lead + mat['what']
             hero = bool(mat.get('hero')) and 'upscale' in CFG
-            img, secs = generate(prompt, mat['seed'], hero)
             base = os.path.join(OUT, f'{name}-{style}')
-            img.save(base + '-raw.png')
+            if FROM_RAW:  # the picture made before, worked over again
+                img = Image.open(base + '-raw.png').convert('RGB')
+                old = base + '.json'
+                secs = json.load(open(old, encoding='utf-8'))['seconds'] if os.path.exists(old) else 0.0
+            else:
+                img, secs = generate(prompt, mat['seed'], hero)
+                img.save(base + '-raw.png')
             strength = mat.get('strength', 6.0 if name in ('rock', 'bark') else 3.0)
             if mat['tile']:
                 t = make_tile(img)
@@ -218,7 +260,7 @@ def main():
                 'steps': m['steps'], 'cfg': m['cfg'], 'size': img.width, 'seconds': round(secs, 1),
                 'upscale': CFG['upscale'] if hero else None,
                 'made': time.strftime('%Y-%m-%d %H:%M'), 'files': files,
-                'post': ('tiling: offset-and-blend, low-frequency light evened; ' if mat['tile'] else 'white background to alpha; ')
+                'post': ('tiling: edges joined by a least-difference cut, low-frequency light evened; ' if mat['tile'] else 'white background to alpha; ')
                         + 'height, normal (+Y), roughness and ORM worked out from the picture',
             }
             json.dump(manifest, open(base + '.json', 'w', encoding='utf-8'), indent=1)

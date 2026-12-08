@@ -42,6 +42,13 @@ towns can be built from map data rather than modelled by hand.
   green roughness, blue metal). A material's `strength` sets how strongly
   its normal map is worked out, `rough` the middle of its roughness and
   `metal` its metal (corrugated iron).
+- Tiling: the picture's far edges are laid over its near ones and joined
+  along the path where the two differ least (as in image quilting), so
+  every part of the picture is used once and nothing repeats inside a
+  tile. (Until this round the edges were blended with a copy moved by half
+  the picture, which made every tile repeat itself two by two: a 2048 px
+  tile held 1024 px of picture.) `--from-raw` works over the saved
+  pictures (`-raw.png`) again without the image model.
 - `blender/kits.py --what town|town-close|jungle|town-scene|jungle-scene|town-map`
   (add `--quick` for a small, fast test): builds a kit, exports every piece
   to `<out>/glb/<piece>.glb`, writes `<out>/<kit>-kit.json` (triangles for
@@ -149,9 +156,10 @@ ssh simrig-render "powershell -NoProfile -ExecutionPolicy Bypass -File C:\llm\la
    `textures/kits.json`: address and SHA-256) into
    `ComfyUI\models\upscale_models\` and check its SHA-256, then
    `make_textures.py C:\pedalmate-art\textures --config kits.json` (about
-   60 s a 2048 px texture and two minutes a 4096 px one on the 9070 XT),
-   then for each of `town`, `town-close`, `jungle`, `town-scene`,
-   `jungle-scene`:
+   60 s a 2048 px texture and two minutes a 4096 px one on the 9070 XT;
+   after a change to the tiling or maps, add `--from-raw`: no image model,
+   about 15 s a texture), then for each of `town`, `town-close`, `jungle`,
+   `town-scene`, `jungle-scene`, `town-map`:
    `blender -b --factory-startup -P tools\art\blender\kits.py -- --tex C:\pedalmate-art\textures --out C:\pedalmate-art\kits --what town`,
    and `python -I tools\art\check_glb.py C:\pedalmate-art\kits\glb`.
 5. Page: `python page.py C:\pedalmate-art\renders C:\pedalmate-art\textures <out> --kits C:\pedalmate-art\kits`.
