@@ -27,6 +27,9 @@ const STRIP: f32 = 80.0;
 /// this far apart, and the XP notes under them need this much more room.
 const WORK_ROW_H: f32 = 54.0;
 const WORK_EXTRA_H: f32 = WORK_ROW_H + 40.0;
+/// On a short window the distance and XP share one line of this height, so
+/// the riders list keeps its rows.
+const WORK_TIGHT_H: f32 = 28.0;
 /// A row of the riders list.
 const ROW_H: f32 = 24.0;
 /// The Hide / Show button on a row of the unfolded list, and the Names
@@ -69,6 +72,8 @@ pub(super) enum Layout {
 /// What the plan adds for this HUD: the layout and the riders list.
 pub(super) struct Extra {
     layout: Layout,
+    /// A workout panel on a window too short for the distance and XP rows.
+    tight: bool,
     pub(super) list: Option<ListPlan>,
 }
 
@@ -318,8 +323,21 @@ impl App {
         if layout == Layout::Free && self.hud_target().is_some() {
             left_h += 40.0;
         }
+        let rows = self.fork_rows();
+        let status = self.status_plan(view.right() - MARGIN, top);
+        let below = Self::status_room(&status);
+        let room_right = room - below;
+        // The workout panel's distance and XP rows go to one line when the
+        // list could not keep its folded rows beside them.
+        let list_h = if rows.is_empty() {
+            0.0
+        } else {
+            HEAD_H + (FOLDED_WORKOUT + 1).min(rows.len()) as f32 * ROW_H + 10.0
+        };
+        let tight = layout == Layout::Workout && 212.0 + WORK_EXTRA_H + list_h > room_right;
         let mut right_h = match layout {
             Layout::Free => 158.0,
+            Layout::Workout if tight => 212.0 + WORK_TIGHT_H,
             Layout::Workout => 212.0 + WORK_EXTRA_H,
         };
         if layout == Layout::Free && self.companion_status().is_some() {
@@ -327,11 +345,7 @@ impl App {
         }
 
         // The readouts sit at the top right, the panel under them.
-        let status = self.status_plan(view.right() - MARGIN, top);
-        let below = Self::status_room(&status);
-        let rows = self.fork_rows();
         let right_top = top + below;
-        let room_right = room - below;
         let mut list = None;
         if !rows.is_empty() {
             let expanded = self.fork_open();
@@ -403,7 +417,11 @@ impl App {
                 .trainer_message()
                 .map(|_| Self::banner_rect(view, true)),
             middle: (view.width() - 2.0 * (side + MARGIN + 6.0)).max(300.0),
-            fork: Some(Extra { layout, list }),
+            fork: Some(Extra {
+                layout,
+                tight,
+                list,
+            }),
             status,
         }
     }
@@ -537,7 +555,11 @@ impl App {
             }
             Layout::Workout => {
                 self.fork_workout_effort(&painter.with_clip_rect(plan.left), plan.left);
-                self.fork_workout_interval(&painter.with_clip_rect(plan.right), plan.right);
+                self.fork_workout_interval(
+                    &painter.with_clip_rect(plan.right),
+                    plan.right,
+                    extra.tight,
+                );
             }
         }
         if let Some(list) = &extra.list {
@@ -898,7 +920,7 @@ impl App {
     }
 
     /// Workout, right: the interval clock and what comes next.
-    fn fork_workout_interval(&self, painter: &egui::Painter, r: Rect) {
+    fn fork_workout_interval(&self, painter: &egui::Painter, r: Rect, tight: bool) {
         let s = &self.store.settings;
         let (x0, x1) = (r.left() + PAD, r.right() - PAD);
         let y0 = r.top() + 12.0;
@@ -1001,6 +1023,35 @@ impl App {
             "",
             theme::measure::TIME,
         );
+        if tight {
+            // One line: the distance, and the XP so far.
+            let y = y0 + 146.0 + WORK_ROW_H + 4.0;
+            let xp = self.live_xp().filter(|x| x.earns);
+            fit_text(
+                painter,
+                Pos2::new(x0, y + 9.0),
+                &format!(
+                    "{:.2} {}",
+                    units.distance(self.ride.distance),
+                    units.distance_unit()
+                ),
+                theme::medium(scale::BODY),
+                theme::measure::DISTANCE,
+                half - 4.0,
+            );
+            fit_text(
+                painter,
+                Pos2::new(x0 + half + 4.0, y + 9.0),
+                &format!(
+                    "Ride XP so far {}",
+                    xp.map_or("—".to_string(), |x| crate::xp::fmt_xp(x.earned))
+                ),
+                theme::medium(scale::BODY),
+                theme::ACCENT,
+                half - 4.0,
+            );
+            return;
+        }
         cell(
             0,
             1,
@@ -1049,7 +1100,8 @@ impl App {
                 Layout::Free => FOLDED_FREE,
                 Layout::Workout => FOLDED_WORKOUT,
             };
-            folded(rows, others)
+            // Short of room, fewer others, never your own row.
+            folded(rows, others.min(list.fits.saturating_sub(1)))
                 .into_iter()
                 .take(list.fits.max(1))
                 .collect()

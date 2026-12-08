@@ -1301,31 +1301,30 @@ impl App {
                         small.clone(),
                         Color32::from_gray(210),
                     );
+                    // The XP so far shares the line with the time left (the
+                    // notes about what is to come are on the HUD).
+                    let mut edge = right;
+                    if let Some(xp) = self.live_xp() {
+                        let said = painter.text(
+                            right + Vec2::new(0.0, h2 * 0.1),
+                            Align2::RIGHT_CENTER,
+                            if xp.earns {
+                                format!("Ride XP so far {}", crate::xp::fmt_xp(xp.earned))
+                            } else {
+                                "No XP on demo".to_string()
+                            },
+                            small.clone(),
+                            theme::ACCENT,
+                        );
+                        edge = Pos2::new(said.left() - 14.0, right.y);
+                    }
                     painter.text(
-                        right + Vec2::new(0.0, h2 * 0.1),
+                        edge + Vec2::new(0.0, h2 * 0.1),
                         Align2::RIGHT_CENTER,
                         format!("Workout left {}", fmt_dur(w.duration() - t)),
                         small.clone(),
                         Color32::from_gray(160),
                     );
-                    if let Some(xp) = self.live_xp() {
-                        // The first note only: the rest is on the HUD.
-                        let note = xp.notes().into_iter().next().unwrap_or_default();
-                        painter.text(
-                            right + Vec2::new(0.0, h2 * 0.3),
-                            Align2::RIGHT_CENTER,
-                            if xp.earns {
-                                format!(
-                                    "Ride XP so far {}  ·  {note}",
-                                    crate::xp::fmt_xp(xp.earned)
-                                )
-                            } else {
-                                note
-                            },
-                            small.clone(),
-                            theme::ACCENT,
-                        );
-                    }
                     let col = if seg.free {
                         Color32::GRAY
                     } else {

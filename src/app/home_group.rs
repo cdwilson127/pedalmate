@@ -802,7 +802,8 @@ impl App {
                 ui.label(
                     RichText::new(
                         "While Home shows, it asks the server who is riding (counts only, no \
-                         room joined). You only join a ride when you press Join.",
+                         room joined). You only join a ride when you press Join, or tick Ride it with \
+                         others on a workout.",
                     )
                     .color(theme::TEXT_FAINT),
                 );
