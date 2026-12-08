@@ -938,4 +938,5 @@ def main():
     print('WROTE', sc.render.filepath)
 
 
-main()
+if __name__ == '__main__':  # kits.py imports this file for its helpers
+    main()

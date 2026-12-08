@@ -1,6 +1,7 @@
-"""Build the look-dev page: both styles of each scene side by side.
+"""Build the look-dev page: the biome kits, then both styles of each
+first-round scene side by side.
 
-  python page.py <renders dir> <textures dir> <out dir>
+  python page.py <renders dir> <textures dir> <out dir> [--kits <kits dir>]
 
 Writes <out>/index.html with JPEGs next to it, ready to publish as an
 artifact. Each scene is one picture with a wipe between the two styles;
@@ -15,6 +16,8 @@ import sys
 from PIL import Image
 
 renders, textures, out = sys.argv[1:4]
+KITS = sys.argv[sys.argv.index('--kits') + 1] if '--kits' in sys.argv else None
+HERE = os.path.dirname(os.path.abspath(__file__))
 os.makedirs(out, exist_ok=True)
 for f in os.listdir(out):
     os.remove(os.path.join(out, f))
@@ -109,7 +112,73 @@ def ctable():
     return f'<table><tr><th>Triangles</th>{head}</tr>{body}</table>'
 
 
-tpl = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'page.html'), encoding='utf-8').read()
+def kit_img(name, alt, width=2048):
+    p = os.path.join(KITS, name + '.png')
+    if not os.path.exists(p):
+        return ''
+    jpg(p, f'kit-{name}.jpg', width)
+    return f'<figure class="wide"><img src="kit-{name}.jpg" alt="{html.escape(alt)}" loading="lazy"><figcaption>{html.escape(alt)}</figcaption></figure>'
+
+
+def kit_table(kit):
+    p = os.path.join(KITS, f'{kit}-kit.json')
+    if not os.path.exists(p):
+        return ''
+    c = json.load(open(p))
+    rows = ''
+    for piece, v in c.items():
+        cells = ''.join(f'<td class="n">{v[k]:,}</td>' if k in v else '<td class="n">-</td>'
+                        for k in ('lod0', 'lod1', 'lod2', 'card'))
+        rows += f'<tr><td>{piece}</td>{cells}</tr>'
+    return ('<table><tr><th>Triangles</th><th class="n">lod 0</th><th class="n">lod 1</th><th class="n">lod 2</th>'
+            f'<th class="n">far card</th></tr>{rows}</table>')
+
+
+def kit_textures():
+    cfg = json.load(open(os.path.join(HERE, 'textures', 'kits.json'), encoding='utf-8'))
+    cells = []
+    for mat in cfg['materials']:
+        man = os.path.join(textures, f'{mat}-real.json')
+        if not os.path.exists(man):
+            continue
+        m = json.load(open(man, encoding='utf-8'))
+        alb = Image.open(os.path.join(textures, m['files']['albedo']))
+        s = 300
+        if alb.mode == 'RGBA':
+            bg = Image.new('RGB', alb.size, (40, 46, 52))
+            bg.paste(alb, mask=alb.split()[3])
+            tile = bg.resize((s, s), Image.LANCZOS)
+        else:
+            small = alb.convert('RGB').resize((s // 2, s // 2), Image.LANCZOS)
+            tile = Image.new('RGB', (s, s))
+            for x in (0, s // 2):
+                for y in (0, s // 2):
+                    tile.paste(small, (x, y))
+        tile.save(os.path.join(out, f'ktex-{mat}.jpg'), quality=84)
+        cells.append(f'<figure class="tex"><img src="ktex-{mat}.jpg" alt="{mat}" loading="lazy">'
+                     f'<figcaption><b>{mat}</b> · {m["seconds"]} s<br><span>{html.escape(m["prompt"])}</span></figcaption></figure>')
+    return '<div class="texgrid">' + ''.join(cells) + '</div>'
+
+
+kits = {}
+if KITS:
+    kits = {
+        'TOWN_SCENE': kit_img('town-scene', 'A road through a small New Zealand town, golden hour', 2560),
+        'JUNGLE_SCENE': kit_img('jungle-scene', 'A road through jungle, golden hour', 2560),
+        'TOWN_SHEETS': kit_img('town-houses', 'Houses made from footprints: NZ weatherboard, brick and European stone, each with its garden fence, wall or hedge')
+        + kit_img('town-furniture', 'Road furniture: kerb and channel with berm and footpath, power poles and lines, the 50 sign, a street light, a letterbox, and the four kinds of garden boundary')
+        + kit_img('town-lods', 'Levels of detail: a villa and a street light at lod 0, 1, 2 and the far card'),
+        'TOWN_COUNTS': kit_table('town'),
+        'JUNGLE_SHEETS': kit_img('jungle-plants', 'The jungle kit: buttress-root canopy tree, coconut palm, nikau, tree fern, banana, vines and three undergrowth clumps')
+        + kit_img('jungle-lods', 'Levels of detail: coconut palm, tree fern and broadleaf clump at lod 0, 1, 2 and the far card'),
+        'JUNGLE_COUNTS': kit_table('jungle'),
+        'KIT_TEXTURES': kit_textures(),
+    }
+
+
+tpl = open(os.path.join(HERE, 'page.html'), encoding='utf-8').read()
+for k, v in kits.items():
+    tpl = tpl.replace(f'<!--{k}-->', v)
 page = (tpl.replace('<!--FIGURES-->', '\n'.join(figs))
            .replace('<!--ASSETS-->', '\n'.join(assets))
            .replace('<!--TEXTURES-->', '\n'.join(f'<div class="texrow">{r}</div>' for r in rows))

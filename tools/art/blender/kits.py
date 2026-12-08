@@ -1,0 +1,316 @@
+"""PedalMate biome kits: build, export and render (Blender 5.2, headless).
+
+  blender -b --factory-startup -P kits.py -- --tex <textures dir> --out <out dir>
+          --what town|jungle|town-scene|jungle-scene [--size 2560x1440] [--quick]
+
+--what town     every town piece (six example houses with their gardens, and
+                the road furniture) at levels of detail 0, 1 and 2 plus a far
+                card; each exported as .glb (<out>/glb), triangles counted in
+                <out>/town-kit.json; renders town-houses, town-furniture and
+                town-lods (.png) at golden hour.
+--what jungle   the same for the jungle kit: jungle-plants, jungle-lods.
+--what town-scene / jungle-scene
+                a road through a small New Zealand town / through jungle, at
+                golden hour, as a rider sees it.
+--quick         small and fast, for checking the script.
+
+Near-real look only. Textures come from the art pipeline
+(textures/make_textures.py --config kits.json, plus the first round's
+ground, asphalt, rock, bark and leaves); a missing one falls back to a
+plain colour.
+"""
+
+import math
+import os
+import random
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import bpy  # noqa: E402
+from mathutils import Vector  # noqa: E402
+
+import lookdev as L  # noqa: E402
+
+L.TIME = 'sunset'  # lookdev's low-sun exposure and warm haze; the sun itself is set below
+QUICK = '--quick' in L.argv
+
+import kit_common as K  # noqa: E402
+import town as T  # noqa: E402
+
+COUNTS = {}
+
+
+# ---------------------------------------------------------------- light
+
+def golden(elev, az):
+    """Golden hour: the sun `elev` degrees up, toward compass angle `az`
+    (degrees from +x, counter-clockwise; 90 = straight down the road)."""
+    L.sun_angles = lambda: (math.radians(elev), math.radians(az))
+    L.setup_world()
+    sun = bpy.data.objects['sun']
+    sun.data.color = (1.0, 0.7, 0.45)
+    sun.data.energy = 3.8
+    return sun
+
+
+def camera(pos, look, lens):
+    sc = bpy.context.scene
+    cam = bpy.data.objects.new('cam', bpy.data.cameras.new('cam'))
+    sc.collection.objects.link(cam)
+    sc.camera = cam
+    cam.location = pos
+    cam.rotation_euler = (Vector(look) - Vector(pos)).to_track_quat('-Z', 'Y').to_euler()
+    cam.data.lens = lens
+    cam.data.clip_end = 9000
+    return cam
+
+
+def render(name):
+    sc = bpy.context.scene
+    if QUICK:
+        sc.render.resolution_percentage = 35
+        if hasattr(sc.eevee, 'taa_render_samples'):
+            sc.eevee.taa_render_samples = 16
+    sc.render.filepath = os.path.join(L.OUT, name + '.png')
+    bpy.ops.render.render(write_still=True)
+    print('WROTE', sc.render.filepath, flush=True)
+
+
+# ---------------------------------------------------------------- building pieces
+
+def piece(kit, name, build, card=True):
+    """Build a piece at lod 0, 1 and 2 (build(lod) gives an object or a list
+    of objects), make the far card from lod 0, export each and count its
+    triangles. Returns {lod: [objects]} with lod 1, 2 and the card hidden."""
+    out, c = {}, {}
+    for lod in (0, 1, 2):
+        objs = build(lod)
+        objs = list(objs) if isinstance(objs, (list, tuple)) else [objs]
+        out[lod] = objs
+        c[f'lod{lod}'] = K.tris(objs)
+        K.export(objs, f'{name}-lod{lod}')
+        if lod:
+            K.hide(objs)
+    if card:
+        K.hide(out[0], False)
+        cd = K.far_card(out[0], f'{name}-card')
+        K.export([cd], f'{name}-card')
+        c['card'] = K.tris([cd])
+        out['card'] = [cd]
+        K.hide([cd])
+    COUNTS.setdefault(kit, {})[name] = c
+    print('PIECE', kit, name, c, flush=True)
+    return out
+
+
+def move(objs, dx, dy, dz=0.0, yaw=None):
+    for o in objs:
+        o.location.x += dx
+        o.location.y += dy
+        o.location.z += dz
+        if yaw is not None:
+            o.rotation_euler.z += yaw
+
+
+def floor(size, mat):
+    me = K.Mesh('floor')
+    h = size / 2
+    me.face([(-h, -h, 0), (h, -h, 0), (h, h, 0), (-h, h, 0)], mat)
+    return me.finish()
+
+
+# ---------------------------------------------------------------- town
+
+HOUSES = [
+    # name, style, levels, footprint (front toward -y)
+    ('nz-villa', 'nz', 1, [(-6, -4.5), (1.4, -4.5), (1.4, -6.9), (6, -6.9), (6, 4.5), (-6, 4.5)]),
+    ('nz-bungalow', 'nz', 1, [(-6.5, -4.2), (6.5, -4.2), (6.5, 4.2), (-6.5, 4.2)]),
+    ('nz-odd-lot', 'nz', 1, [(-5.5, -4.5), (5.0, -4.0), (6.2, 4.5), (-5.0, 4.8)]),
+    ('brick-t', 'brick', 1, [(-7.5, -1.5), (-2.5, -1.5), (-2.5, -5.5), (2.5, -5.5), (2.5, -1.5), (7.5, -1.5),
+                             (7.5, 4.5), (-7.5, 4.5)]),
+    ('brick-two-storey', 'brick', 2, [(-5.5, -4.3), (5.5, -4.3), (5.5, 4.3), (-5.5, 4.3)]),
+    ('stone-house', 'stone', 2, [(-6, -3.8), (6, -3.8), (6, 3.8), (-6, 3.8)]),
+    ('stone-l', 'stone', 2, [(-6, -3.5), (6, -3.5), (6, 3.5), (2, 3.5), (2, 8.5), (-3, 8.5), (-3, 3.5), (-6, 3.5)]),
+]
+
+
+def town_kit():
+    golden(12, 235)
+    L.setup_render()
+    pal = {'grass': L.material('ground', None, rough=0.95, tile=3.0, bump=0.5, macro=True)}
+    houses = {}
+    for i, (name, style, levels, fp) in enumerate(HOUSES):
+        def build(lod, fp=fp, style=style, levels=levels, i=i, name=name):
+            h, g, _ = T.house(fp, levels, style, seed=100 + i, lod=lod, name=name)
+            return [h, g]
+        houses[name] = piece('town', name, build)
+    furn = {
+        'letterbox': piece('town', 'letterbox', lambda lod: T.letterbox(lod, 0)),
+        'kerb-footpath': piece('town', 'kerb-footpath', lambda lod: T.kerb(lod), card=False),
+        'power-pole': piece('town', 'power-pole', lambda lod: T.power_pole(lod)[0]),
+        'power-pole-transformer': piece('town', 'power-pole-transformer',
+                                        lambda lod: T.power_pole(lod, transformer=True, name='power-pole-transformer')[0]),
+        'road-sign-50': piece('town', 'road-sign-50', lambda lod: T.road_sign(lod)),
+        'street-lamp': piece('town', 'street-lamp', lambda lod: T.street_lamp(lod)),
+    }
+    tmp, holds = T.power_pole(0, name='holds')
+    bpy.data.objects.remove(tmp)
+    span = piece('town', 'power-lines-40m', lambda lod: T.wires([h for h in holds],
+                                                               [h + Vector((0, 40, 0)) for h in holds], lod),
+                 card=False)
+    K.save_counts(COUNTS['town'], 'town-kit')
+    K.glow_leaves()
+    L.haze()
+
+    # sheet 1: the houses, with their gardens
+    fl = floor(400, pal['grass'])
+    spots = [(-33, 12), (-11, 12), (11, 12), (33, 12), (-22, -14), (0, -14), (22, -14)]
+    labels = []
+    for (name, style, levels, fp), (x, y) in zip(HOUSES, spots):
+        move(houses[name][0], x, y)
+        labels.append(K.label(f'{name}  ({T.STYLES[style]["label"]}, {levels} level{"s" * (levels > 1)})',
+                              (x, y - 10.5, 0.4), size=0.9))
+    K.hide(span[0])
+    for k in furn:
+        K.hide(furn[k][0])
+    camera((0, -75, 34), (0, 4, 2), 32)
+    render('town-houses')
+    for (name, *_), (x, y) in zip(HOUSES, spots):
+        K.hide(houses[name][0])
+    K.hide(labels)
+
+    # sheet 2: road furniture, on a stretch of kerb and footpath
+    kerbs = []
+    for k in range(6):
+        o = bpy.data.objects.new(f'kerb.{k}', furn['kerb-footpath'][0][0].data)
+        o.location = (-10 + 4 * k, 0, 0)
+        o.rotation_euler = (0, 0, -math.pi / 2)
+        bpy.context.scene.collection.objects.link(o)
+        kerbs.append(o)
+    road = K.Mesh('road')
+    asphalt = L.material('asphalt', (0.3, 0.3, 0.31), rough=0.85, tile=4.0, bump=0.3, macro=True)
+    road.face([(-12, 0, 0), (16, 0, 0), (16, 8, 0), (-12, 8, 0)], asphalt)
+    road = road.finish()
+    fl.location.z = -0.02
+    pole = furn['power-pole'][0]
+    move(pole, -8, -1.0)
+    pole2 = furn['power-pole-transformer'][0]
+    move(pole2, 12, -1.0)
+    K.hide(pole + pole2, False)
+    wires = T.wires([h + Vector((-8, -1.0, 0)) for h in holds], [h + Vector((12, -1.0, 0)) for h in holds], 0)
+    lamp = furn['street-lamp'][0]
+    move(lamp, 4, -1.0, yaw=math.pi / 2)
+    sign = furn['road-sign-50'][0]
+    move(sign, -3, -1.0)
+    lb = furn['letterbox'][0]
+    move(lb, 1.0, -3.6)
+    K.hide(lamp + sign + lb, False)
+    fences = []
+    for k, kind in enumerate(('picket', 'hedge', 'brickwall', 'stonewall')):
+        me = K.Mesh(f'fence-{kind}')
+        p = T.choose('nz', 3 + k, 1, None)
+        getattr(T, kind)(me, Vector((-10 + 6.2 * k, -4.6)), Vector((-4.2 + 6.2 * k, -4.6)), p, 0, random.Random(k))
+        fences.append(me.finish())
+    camera((-2, -22, 5.5), (1, 2, 3.2), 28)
+    render('town-furniture')
+    K.hide(kerbs + [road, wires] + pole + pole2 + lamp + sign + lb + fences)
+
+    # sheet 3: levels of detail, side by side
+    name = 'nz-villa'
+    row = [houses[name][0], houses[name][1], houses[name][2], houses[name]['card']]
+    for k, objs in enumerate(row):
+        for o in objs:
+            o.location = (-27 + 18 * k, 10, 0)
+        K.hide(objs, False)
+        lab = ('lod 0', 'lod 1', 'lod 2', 'far card')[k]
+        n = COUNTS['town'][name]['card' if k == 3 else f'lod{k}']
+        K.label(f'{lab}: {n:,} triangles', (-27 + 18 * k, -1.5, 0.05), size=1.0)
+    for k, objs in enumerate([furn['street-lamp'][0], furn['street-lamp'][1], furn['street-lamp'][2],
+                              furn['street-lamp']['card']]):
+        for o in objs:
+            o.location = (-27 + 18 * k + 8, 2, 0)
+            o.rotation_euler.z = math.pi / 2
+        K.hide(objs, False)
+    camera((0, -48, 16), (0, 6, 3.5), 30)
+    render('town-lods')
+
+
+def town_scene():
+    golden(8, 38)
+    L.setup_render()
+    import scenes
+    T_scene = scenes.Town()
+    T_scene.build()
+    K.glow_leaves()
+    L.haze()
+    camera(T_scene.CAM, T_scene.LOOK, 24)
+    render('town-scene')
+
+
+# ---------------------------------------------------------------- jungle
+
+PLANTS = ['palm-coconut', 'palm-nikau', 'tree-fern', 'banana', 'buttress-tree', 'vines',
+          'undergrowth-broadleaf', 'undergrowth-fern', 'undergrowth-shrub']
+
+
+def jungle_kit():
+    import jungle as J
+    golden(12, 235)
+    L.setup_render()
+    floor_mat = K.mat('forest-floor', 'forest-floor', None, tile=2.5, rough=0.95, normal=1.0)
+    plants = {}
+    for i, name in enumerate(PLANTS):
+        fn = getattr(J, name.replace('-', '_'))
+        plants[name] = piece('jungle', name, lambda lod, fn=fn, i=i, name=name: fn(lod, seed=10 + i, name=name))
+    K.save_counts(COUNTS['jungle'], 'jungle-kit')
+    K.glow_leaves()
+    L.haze()
+    floor(400, floor_mat)
+    spots = {'buttress-tree': (-6, 30), 'palm-coconut': (-24, 14), 'palm-nikau': (-13, 10), 'tree-fern': (-2, 8),
+             'banana': (8, 7), 'vines': (20, 16), 'undergrowth-broadleaf': (-14, -3), 'undergrowth-fern': (-4, -4),
+             'undergrowth-shrub': (6, -4)}
+    for name, (x, y) in spots.items():
+        move(plants[name][0], x, y)
+        K.label(name, (x, y - 2.8, 0.05), size=0.7)
+    camera((0, -34, 9), (0, 10, 9), 26)
+    render('jungle-plants')
+    for name in spots:
+        K.hide(plants[name][0])
+    for o in [o for o in bpy.data.objects if o.name.startswith('label:')]:
+        K.hide([o])
+    for y, name in ((10, 'palm-coconut'), (0, 'tree-fern'), (-8, 'undergrowth-broadleaf')):
+        for k, key in enumerate((0, 1, 2, 'card')):
+            objs = plants[name][key]
+            for o in objs:
+                o.location = (-21 + 14 * k, y, 0)
+            K.hide(objs, False)
+            n = COUNTS['jungle'][name]['card' if key == 'card' else f'lod{key}']
+            K.label(f'{name} {"far card" if key == "card" else f"lod {key}"}: {n:,}',
+                    (-21 + 14 * k, objs[0].location.y - 2.5, 0.05), size=0.55)
+    camera((0, -44, 11), (0, 0, 5), 30)
+    render('jungle-lods')
+
+
+def jungle_scene():
+    golden(9, 80)
+    L.setup_render()
+    import scenes
+    J_scene = scenes.Jungle()
+    J_scene.build()
+    K.glow_leaves(0.5)
+    L.haze()
+    camera(J_scene.CAM, J_scene.LOOK, 24)
+    render('jungle-scene')
+
+
+# ---------------------------------------------------------------- main
+
+def main():
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    for d in ('glb', 'cards'):
+        os.makedirs(os.path.join(L.OUT, d), exist_ok=True)
+    {'town': town_kit, 'jungle': jungle_kit, 'town-scene': town_scene, 'jungle-scene': jungle_scene}[L.WHAT]()
+
+
+main()

@@ -25,6 +25,59 @@ here is used by the app yet.
 
 Generated pictures, models and renders stay out of git.
 
+## Biome kits (round 2, near-real)
+
+Two kits of models for real-road scenery, made in Blender from code so
+towns can be built from map data rather than modelled by hand.
+
+- `textures/kits.json`: the kits' textures (wall boards, corrugated iron,
+  roof tiles, slate, brick, stone, concrete, timber, hedge; palm, fern,
+  banana, rainforest and vine leaves; palm, tree-fern and rainforest bark;
+  forest floor). Run `make_textures.py --config kits.json`. A material's
+  `strength` sets how strongly its normal map is worked out.
+- `blender/kits.py --what town|jungle|town-scene|jungle-scene` (add
+  `--quick` for a small, fast test): builds a kit, exports every piece at
+  three levels of detail plus a far card to `<out>/glb/<piece>-lod0|lod1|lod2|card.glb`,
+  writes `<out>/<kit>-kit.json` (triangles for each) and renders the kit's
+  sheets; the `-scene` ones render a stretch of road at golden hour.
+  The far card is two crossed quads with a front and a side picture of the
+  full model (`<out>/cards/`). The kerb and the power lines run along the
+  road, so they have no card.
+- `blender/town.py`: `house(footprint, levels, style, seed, lod, front)`
+  takes a map footprint (a polygon in metres), a level count and a style
+  (`nz` weatherboard and corrugated iron, `brick`, `stone`) and returns the
+  house, its garden fence or hedge, and where the gate and letterbox go.
+  - The house is built square to the footprint's main direction (its
+    smallest bounding rectangle). Outlines with near-square corners are
+    snapped square and split into rectangles, largest first: the largest
+    gets the main roof (hip or gable by seed and style), the rest become
+    wings whose ridges run into it, so an L or T reads as a cross gable.
+    Other convex outlines get a roof sloping up from every wall; anything
+    else a flat roof behind a parapet.
+  - Each style has its own windows (sash, aluminium, or cross bars with
+    shutters), sizes and spacing, wall recess, floor height, overhang,
+    roof pitch, chimney chance and garden (picket fence, hedge, brick or
+    stone wall). The front door goes on the longest wall facing the road;
+    NZ houses on a long enough front get a bullnose veranda.
+  - Everything that must match between levels of detail is picked once
+    from the seed. Level 0 cuts real openings with reveals, sills and
+    frames; level 1 puts the windows on the wall; level 2 is the walls and
+    roof as plain faces.
+  - Road furniture: letterbox, kerb and footpath (4 m piece), power pole
+    (with a transformer on some) and the lines between poles, NZ 50 sign,
+    street lamp.
+- `blender/jungle.py`: coconut palm, nikau palm, tree fern, banana,
+  buttress-root canopy tree (with lianas and bird's-nest ferns), hanging
+  vines, and three undergrowth clumps (taro, fern, shrub).
+- `blender/scenes.py`: the two scenes. Each piece picks its level by
+  distance (by default level 0 nearer than 60 m, level 1 to 160 m, level 2
+  to 420 m, then the card); far land and cards cast no shadow.
+- `blender/kit_common.py`: the shared mesh and material helpers, far
+  cards, export and triangle counts.
+
+`page.py ... --kits <out>` adds the kits' scenes, sheets, triangle tables
+and textures to the look-dev page.
+
 ## Where it runs
 
 On SimRig (RX 9070 XT, 16 GB), under `C:\pedalmate-art\`:
@@ -57,6 +110,10 @@ ssh simrig-render "powershell -NoProfile -ExecutionPolicy Bypass -File C:\llm\la
    (about 2 s a texture on the 9070 XT).
 3. Render, e.g.
    `blender -b --factory-startup -P tools\art\blender\lookdev.py -- --tex C:\pedalmate-art\textures --out C:\pedalmate-art\renders --what scene --style real --time sunset --engine cycles`.
+4. Kits: `make_textures.py C:\pedalmate-art\textures --config kits.json`,
+   then for each of `town`, `jungle`, `town-scene`, `jungle-scene`:
+   `blender -b --factory-startup -P tools\art\blender\kits.py -- --tex C:\pedalmate-art\textures --out C:\pedalmate-art\kits --what town`.
+5. Page: `python page.py C:\pedalmate-art\renders C:\pedalmate-art\textures <out> --kits C:\pedalmate-art\kits`.
 
 Processes started over SSH end with the session, so start long jobs
 detached (`Invoke-CimMethod Win32_Process Create`).

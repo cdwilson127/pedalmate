@@ -42,20 +42,56 @@ figcaption{color:var(--mute);font-size:14px;margin-top:6px}
 .tex img{width:180px;height:180px;border-radius:4px;display:block}
 .tex figcaption{margin:0}
 .tex figcaption span{font-size:13px}
+h3{font-size:20px;margin:30px 0 6px;font-weight:800}
+.wide{margin:22px 0 8px}
+.wide img{width:100%;display:block;border-radius:6px}
+.texgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(430px,1fr));gap:16px;margin:8px 0 18px}
+.round{border-top:1px solid var(--line);margin-top:56px;padding-top:8px}
 @media (max-width:900px){.texrow{grid-template-columns:1fr}}
 </style>
 </head>
 <body>
 <header class="band"><div class="text">
-<h1>Look-dev: near-real or stylised?</h1>
-<p class="lede">The same stretch of road, built and lit the same way, in two looks. Drag across each picture: left of the yellow line is near-real, right of it stylised. Everything here was made on SimRig (RX 9070 XT) by script: textures by a local image model (FLUX.2 [klein] 4B, Apache-2.0), shapes and pictures by Blender 5.2's real-time renderer (Eevee), which is close to what a game engine can draw.</p>
+<h1>PedalMate look-dev</h1>
+<p class="lede">Round 2 (8 December 2026): the first two biome kits, near-real: a small New Zealand town and jungle, each with a golden-hour ride through it, the pieces laid out, their levels of detail and triangle counts, and the textures made for them. Round 1's comparison of near-real and stylised is further down.</p>
+<p class="small">Look-dev only: nothing here is in the app yet. Every shape is made by script (Blender 5.2, its real-time renderer Eevee); every texture by a local image model (FLUX.2 [klein] 4B, Apache-2.0) on SimRig. No outside models or pictures.</p>
+</div></header>
+<main class="band">
+<h2>A road through a small New Zealand town</h2>
+<!--TOWN_SCENE-->
+<h2>A road through jungle</h2>
+<!--JUNGLE_SCENE-->
+<div class="text">
+<h2>Town kit</h2>
+<p>Each house is made from the three things map data gives: the outline of the building (a polygon in metres), its number of levels, and the region's style: <b>NZ weatherboard</b> with a corrugated-iron roof, <b>brick</b> with a tiled roof, or <b>European stone</b> with slate or clay tiles. The street's footprints are made up for now, in the shapes OpenStreetMap has (rectangles, L and T shapes, the odd skewed lot), until the map corridor feeds real ones in.</p>
+<ul>
+<li><b>Roofs from the outline.</b> Square-cornered outlines are split into rectangles, each with its own hipped or gabled roof; where they meet, the roofs run into each other the way real cross gables do. Other convex outlines get a hipped roof rising from every wall; anything else a flat roof behind a parapet. Eaves and barge boards overhang, with fascia, gutters and soffits.</li>
+<li><b>Windows and doors per wall and level</b>, sized and glazed by style (sash windows, aluminium joinery, casements with shutters), the front door on the wall facing the road. NZ villas often get a veranda with a curved iron roof; some houses get a chimney.</li>
+<li><b>A garden boundary</b> along the front with a gap for the gate: picket fence, hedge, brick wall or stone wall, and the letterbox placed at the gate.</li>
+<li><b>Road furniture:</b> kerb and channel with grass berm and footpath (a 4 m length that repeats), concrete power poles (one with a transformer) and the lines between them, the 50 sign, a street light, a letterbox.</li>
+<li><b>Levels of detail:</b> lod 0 has windows set into the wall with frames and sills, gutters and soffits; lod 1 lays the windows flat on plain walls; lod 2 is walls and roof with dark window panes; the far card is two crossed pictures of the piece (the kerb and the lines have none: they run along the road).</li>
+</ul>
+</div>
+<!--TOWN_SHEETS-->
+<!--TOWN_COUNTS-->
+<p class="small">Houses are counted with their garden boundary. A picket fence is most of a weatherboard house's lod 0 (each picket is modelled); from lod 1 it is one picture of pickets.</p>
+<div class="text">
+<h2>Jungle kit</h2>
+<p>Coconut palm and nikau, tree fern (with its skirt of old fronds and koru at the top), banana clump with its bunch and bell, a buttress-root canopy tree with surface roots, lianas and bird's-nest ferns, a curtain of vines, and three undergrowth clumps (elephant-ear, ground fern, shrub). Leaves and fronds are bent strips and cards carrying pictures of real-looking leaves with cut-out edges; in the renders they let some light through from behind, which is what makes them glow against a low sun.</p>
+</div>
+<!--JUNGLE_SHEETS-->
+<!--JUNGLE_COUNTS-->
+<h2>Kit textures from the local image model</h2>
+<p>Tiling ones are shown 2 &times; 2 (made to repeat without a seam, with height, normal and roughness maps worked out from the picture); leaves and fronds have their white background turned into transparency. Colours of walls, roofs and doors are the texture times a paint colour, so one picture serves every house.</p>
+<!--KIT_TEXTURES-->
+<div class="round text">
+<h2>Round 1: near-real or stylised?</h2>
+<p>The same stretch of road, built and lit the same way, in two looks. Drag across each picture: left of the yellow line is near-real, right of it stylised. Everything here was made on SimRig (RX 9070 XT) by script: textures by a local image model (FLUX.2 [klein] 4B, Apache-2.0), shapes and pictures by Blender 5.2's real-time renderer (Eevee), which is close to what a game engine can draw.</p>
 <ul>
 <li><b>Near-real</b>: physical sky and sun, textures from photo-like prompts, leaf cards, fine grass, soft haze.</li>
 <li><b>Stylised</b>: painted textures, light in three flat bands, round leaf clumps, thin outlines, stronger haze.</li>
 </ul>
-<p class="small">Look-dev only: nothing here is in the app yet. Scenery, trees and walls are made by the script; no outside assets.</p>
-</div></header>
-<main class="band">
+</div>
 <!--FIGURES-->
 <h2>Trees, walls and grass</h2>
 <p>Three trees (full detail; the lighter version and a two-picture card are made for distance), a 4 m dry-stone wall at three levels of detail, and a grass tuft. Each is also exported as a .glb model.</p>
@@ -65,7 +101,7 @@ figcaption{color:var(--mute);font-size:14px;margin-top:6px}
 <p>Each took about two seconds on the 9070 XT. Ground, rock, asphalt and bark are shown tiled 2 × 2 (made to repeat without a seam, with height, normal and roughness maps worked out from the picture); the leaves have their white background turned into transparency. The prompt is under each one.</p>
 <!--TEXTURES-->
 </main>
-<footer class="band small"><div class="text">Scripts: tools/art on the art-lookdev branch (textures/make_textures.py, blender/lookdev.py, page.py).</div></footer>
+<footer class="band small"><div class="text">Scripts: tools/art (round 1 on the art-lookdev branch; the kits on art-biome-kits: blender/kits.py, town.py, jungle.py, scenes.py, textures/kits.json, page.py).</div></footer>
 <script>
 document.querySelectorAll('.cmp').forEach(f => {
   const r = f.querySelector('input');

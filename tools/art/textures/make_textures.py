@@ -1,6 +1,7 @@
 """Make PedalMate's material textures with the local image model.
 
   python make_textures.py <out dir> [--comfy http://127.0.0.1:8188] [--only name]
+                           [--config kits.json]
 
 Needs ComfyUI running with FLUX.2 [klein] 4B (files in materials.json). For
 each material and style it asks ComfyUI for a 1024 x 1024 picture, then:
@@ -21,8 +22,9 @@ import numpy as np
 from PIL import Image
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-CFG = json.load(open(os.path.join(HERE, 'materials.json'), encoding='utf-8'))
 argv = sys.argv[1:]
+CONFIG = argv[argv.index('--config') + 1] if '--config' in argv else 'materials.json'
+CFG = json.load(open(os.path.join(HERE, CONFIG), encoding='utf-8'))
 OUT = argv[0]
 COMFY = argv[argv.index('--comfy') + 1] if '--comfy' in argv else 'http://127.0.0.1:8188'
 ONLY = argv[argv.index('--only') + 1] if '--only' in argv else None
@@ -152,7 +154,7 @@ def main():
             files = {}
             if mat['tile']:
                 t = make_tile(img)
-                h, n, r = maps(t, 6.0 if name in ('rock', 'bark') else 3.0)
+                h, n, r = maps(t, mat.get('strength', 6.0 if name in ('rock', 'bark') else 3.0))
                 save(t, base + '-albedo.png')
                 save(h, base + '-height.png')
                 save(n, base + '-normal.png')
