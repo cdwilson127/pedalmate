@@ -4,11 +4,18 @@ Materials sit on each mesh's own UVs, so the exported .glb models carry
 their textures. Mesh builders write UVs in metres; `Mesh.finish` divides
 them by the material's tile size (metres per repeat). Leaf and card
 materials use 0..1 UVs (tile 1).
+
+Export (see export_piece): one .glb per piece, nodes <name>-lod0, -lod1,
+-lod2 and -card; glTF metallic-roughness with albedo (sRGB), normal (+Y)
+and one ORM image (occlusion, roughness, metallic); paint colours as
+baseColorFactor; foliage carries wind data in COLOR_0 (see Mesh.finish) and
+KHR_materials_diffuse_transmission.
 """
 
 import json
 import math
 import os
+import struct
 
 import bpy
 import bmesh
@@ -29,12 +36,26 @@ def tex(name, kind='albedo'):
 MATS = {}
 
 
+def gltf_output():
+    """The node group the glTF exporter reads occlusion from."""
+    g = bpy.data.node_groups.get('glTF Material Output')
+    if g is None:
+        g = bpy.data.node_groups.new('glTF Material Output', 'ShaderNodeTree')
+        g.interface.new_socket('Occlusion', in_out='INPUT', socket_type='NodeSocketFloat')
+    return g
+
+
 def mat(key, texname=None, colour=None, tile=1.0, rough=0.8, normal=0.6, alpha=False,
-        two_sided=False, metal=0.0, leaf=False, fallback=None):
-    """A near-real material. `colour` multiplies the texture (or is the plain
-    colour when there is no texture). Alpha is cut at 0.5, so the model
-    exports as a cut-out (glTF MASK). `leaf` marks leaves, which get light
-    through them from behind in renders (see glow_leaves)."""
+        two_sided=False, metal=0.0, leaf=False, fallback=None, flutter='mid'):
+    """A near-real material. `colour` multiplies the texture (exported as
+    baseColorFactor), or is the plain colour when there is no texture. With
+    the texture's ORM map, roughness and occlusion come from it and `rough`
+    is not used; its blue (the texture's metal) is multiplied by `metal`.
+    Alpha is cut at 0.5, so the model exports as a cut-out (glTF MASK).
+    `leaf` marks leaves: light comes through them from behind (glow_leaves
+    in renders, KHR_materials_diffuse_transmission in the .glb), and they
+    flutter in the wind from their stem ('mid', the picture's middle and
+    bottom) or their top ('hang'); 'none' for far cards."""
     if key in MATS:
         return MATS[key]
     m = bpy.data.materials.new(key)
@@ -46,6 +67,7 @@ def mat(key, texname=None, colour=None, tile=1.0, rough=0.8, normal=0.6, alpha=F
     bsdf.inputs['Metallic'].default_value = metal
     m['tile'] = tile
     m['leaf'] = leaf
+    m['flutter'] = flutter
     alb = tex(texname) if texname else None
     if alb:
         t = n.new('ShaderNodeTexImage')
@@ -74,6 +96,21 @@ def mat(key, texname=None, colour=None, tile=1.0, rough=0.8, normal=0.6, alpha=F
             nm.inputs['Strength'].default_value = normal
             nt.links.new(tn.outputs['Color'], nm.inputs['Color'])
             nt.links.new(nm.outputs['Normal'], bsdf.inputs['Normal'])
+        orm = tex(texname, 'orm')
+        if orm:
+            to = n.new('ShaderNodeTexImage')
+            to.image = L.image(orm, colour=False)
+            sep = n.new('ShaderNodeSeparateColor')
+            nt.links.new(to.outputs['Color'], sep.inputs[0])
+            nt.links.new(sep.outputs['Green'], bsdf.inputs['Roughness'])
+            mul = n.new('ShaderNodeMath')
+            mul.operation = 'MULTIPLY'
+            mul.inputs[1].default_value = metal
+            nt.links.new(sep.outputs['Blue'], mul.inputs[0])
+            nt.links.new(mul.outputs[0], bsdf.inputs['Metallic'])
+            occ = n.new('ShaderNodeGroup')
+            occ.node_tree = gltf_output()
+            nt.links.new(sep.outputs['Red'], occ.inputs['Occlusion'])
     else:
         bsdf.inputs['Base Color'].default_value = (*(fallback or colour or (0.5, 0.5, 0.5)), 1)
     m.surface_render_method = 'DITHERED'
@@ -175,6 +212,18 @@ class Mesh:
         self.bm = bmesh.new()
         self.uv = self.bm.loops.layers.uv.new('UVMap')
         self.mats = []
+        self.part = 0  # see new_part
+        self._part_layer = self.bm.faces.layers.int.new('part')
+        self._parted = 0
+
+    def new_part(self):
+        """The faces made since the last call are one part (a frond, a
+        branch, a leaf clump): they share a wind phase."""
+        self.bm.faces.ensure_lookup_table()
+        for i in range(self._parted, len(self.bm.faces)):
+            self.bm.faces[i][self._part_layer] = self.part
+        self._parted = len(self.bm.faces)
+        self.part += 1
 
     def mi(self, material):
         if material not in self.mats:
@@ -324,7 +373,12 @@ class Mesh:
             f.material_index = mi
             f.smooth = True
 
-    def finish(self, weld=False):
+    def finish(self, weld=False, wind=None):
+        """The object. `wind` ('plant', standing on z = 0, or 'hang', hanging
+        from its top) adds the wind data (see wind)."""
+        if wind:
+            self.new_part()
+            self.wind(wind)
         for f in self.bm.faces:
             t = self.mats[f.material_index].get('tile', 1.0)
             if t != 1.0:
@@ -332,7 +386,36 @@ class Mesh:
                     loop[self.uv].uv = loop[self.uv].uv / t
         if weld:
             bmesh.ops.remove_doubles(self.bm, verts=self.bm.verts, dist=1e-4)
-        return L.obj_from_bm(self.name, self.bm, self.mats)
+        o = L.obj_from_bm(self.name, self.bm, self.mats)
+        ca = o.data.color_attributes.get('wind')
+        if ca:
+            o.data.color_attributes.active_color = ca
+            o.data.color_attributes.render_color_index = o.data.color_attributes.active_color_index
+        return o
+
+    def wind(self, kind='plant'):
+        """Wind data for the renderer, in a colour layer (glTF COLOR_0):
+        R how far a point sways with the whole plant: 0 at the root, rising
+        to 1 at the top, a little more toward the outer tips ('hang': 0 at
+        the top it hangs from, 1 at the bottom); G its part's phase (0..1,
+        one per part); B leaf flutter: 0 at a leaf's stem, 1 at its edge
+        and tip (0 off the leaves)."""
+        zs = [v.co.z for v in self.bm.verts] or [0.0, 1.0]
+        lo, hi = min(zs), max(zs)
+        span = max(1e-3, hi - (0.0 if kind == 'plant' else lo))
+        reach = max([v.co.xy.length for v in self.bm.verts] + [1e-3])
+        col = self.bm.loops.layers.float_color.new('wind')
+        for f in self.bm.faces:
+            m = self.mats[f.material_index]
+            mode = m.get('flutter', 'mid') if m.get('leaf') else 'none'
+            phase = (math.sin(f[self._part_layer] * 12.9898 + 1.7) * 43758.5453) % 1.0
+            for loop in f.loops:
+                p = loop.vert.co
+                h = (hi - p.z) / span if kind == 'hang' else max(0.0, p.z) / span
+                r = min(1.0, 0.85 * h ** 1.5 + 0.15 * p.xy.length / reach)
+                u, v = loop[self.uv].uv
+                b = {'mid': min(1.0, 0.6 * abs(u - 0.5) * 2 + 0.4 * v), 'hang': 1.0 - v}.get(mode, 0.0)
+                loop[col] = (r, phase, max(0.0, min(1.0, b)), 1.0)
 
 
 def _rot(yaw, tilt):
@@ -353,11 +436,92 @@ def studio_world():
     return w
 
 
-def far_card(srcs, name, res=512):
+def dilate(rgb, keep):
+    """Fill the colour under clear texels from the nearest kept ones (push-pull),
+    so cut-out edges and mipmaps don't fringe (as make_textures.py)."""
+    import numpy as np
+    c, w = rgb * keep[..., None], keep.astype(np.float32)
+    levels = []
+    while min(c.shape[:2]) > 1:
+        levels.append((c, w))
+        c = np.pad(c, ((0, c.shape[0] % 2), (0, c.shape[1] % 2), (0, 0)), mode='edge')
+        w = np.pad(w, ((0, w.shape[0] % 2), (0, w.shape[1] % 2)), mode='edge')
+        c = c[::2, ::2] + c[1::2, ::2] + c[::2, 1::2] + c[1::2, 1::2]
+        w = w[::2, ::2] + w[1::2, ::2] + w[::2, 1::2] + w[1::2, 1::2]
+    fill = c / np.maximum(w, 1e-6)[..., None]
+    for c, w in reversed(levels):
+        up = np.repeat(np.repeat(fill, 2, 0), 2, 1)[:c.shape[0], :c.shape[1]]
+        fill = np.where(w[..., None] > 0, c / np.maximum(w, 1e-6)[..., None], up)
+    return fill
+
+
+def dilate_png(path):
+    """Spread the solid colour of a rendered cut-out picture under its edge
+    and clear texels (Blender writes them black or premultiplied)."""
+    import numpy as np
+    im = bpy.data.images.load(path)
+    w, h = im.size
+    a = np.array(im.pixels[:], dtype=np.float32).reshape(h, w, 4)
+    solid = a[..., 3] > 0.97
+    for ax in (0, 1):
+        solid &= np.roll(solid, 1, ax) & np.roll(solid, -1, ax)
+    if solid.any():
+        a[..., :3] = dilate(a[..., :3], solid)
+        im.pixels[:] = a.ravel()
+        im.save()
+    bpy.data.images.remove(im)
+
+
+def normals_on(srcs):
+    """Show every material on srcs as its surface's facing as colour, x
+    right, y up, z toward the camera: the card's normal map (+Y). Cut-outs stay cut out. Returns what undoes it."""
+    undo = []
+    for m in {s for o in srcs for s in o.data.materials if s}:
+        nt = m.node_tree
+        n = nt.nodes
+        out = next(x for x in n if x.type == 'OUTPUT_MATERIAL' and x.is_active_output)
+        old = out.inputs['Surface'].links[0].from_socket if out.inputs['Surface'].links else None
+        geo = n.new('ShaderNodeNewGeometry')
+        vt = n.new('ShaderNodeVectorTransform')
+        vt.vector_type, vt.convert_from, vt.convert_to = 'NORMAL', 'WORLD', 'CAMERA'
+        mp = n.new('ShaderNodeVectorMath')
+        mp.operation = 'MULTIPLY_ADD'
+        mp.inputs[1].default_value = (0.5, 0.5, -0.5)  # Blender's camera space has z away from the camera
+        mp.inputs[2].default_value = (0.5, 0.5, 0.5)
+        em = n.new('ShaderNodeEmission')
+        nt.links.new(geo.outputs['Normal'], vt.inputs[0])
+        nt.links.new(vt.outputs[0], mp.inputs[0])
+        nt.links.new(mp.outputs[0], em.inputs['Color'])
+        made = [geo, vt, mp, em]
+        shader = em.outputs[0]
+        bsdf = n.get('Principled BSDF')
+        if bsdf and bsdf.inputs['Alpha'].links:
+            tr = n.new('ShaderNodeBsdfTransparent')
+            mx = n.new('ShaderNodeMixShader')
+            nt.links.new(bsdf.inputs['Alpha'].links[0].from_socket, mx.inputs['Fac'])
+            nt.links.new(tr.outputs[0], mx.inputs[1])
+            nt.links.new(shader, mx.inputs[2])
+            shader = mx.outputs[0]
+            made += [tr, mx]
+        nt.links.new(shader, out.inputs['Surface'])
+        undo.append((m, out, old, made))
+
+    def back():
+        for m, out, old, made in undo:
+            nt = m.node_tree
+            if old is not None:
+                nt.links.new(old, out.inputs['Surface'])
+            for x in made:
+                nt.nodes.remove(x)
+    return back
+
+
+def far_card(srcs, name, res=512, leaf=False):
     """The far level of detail: two crossed quads, one with a picture of the
     piece from the front, one from the side. Pictures are taken under even
     white light with no tone curve, so they hold the colours (and the
-    shading of the piece's own nooks), and the game lights them again."""
+    shading of the piece's own nooks), and the game lights them again.
+    `leaf` (plants): the card lets light through and sways as one."""
     sc = bpy.context.scene
     keep = (sc.camera, sc.render.resolution_x, sc.render.resolution_y, sc.render.film_transparent,
             sc.render.filepath, sc.world, sc.view_settings.view_transform, sc.view_settings.look,
@@ -390,7 +554,19 @@ def far_card(srcs, name, res=512):
         path = os.path.join(L.OUT, 'cards', f'{name}-{view}.png')
         sc.render.filepath = path
         bpy.ops.render.render(write_still=True)
+        dilate_png(path)
+        # and its normal map: the same view, facing as colour, no tone curve
+        npath = os.path.join(L.OUT, 'cards', f'{name}-{view}-normal.png')
+        back = normals_on(srcs)
+        sc.view_settings.view_transform = 'Raw'
+        sc.render.filepath = npath
+        bpy.ops.render.render(write_still=True)
+        sc.view_settings.view_transform = 'Standard'
+        back()
+        dilate_png(npath)
         m = bpy.data.materials.new(f'{name}-{view}')
+        m['leaf'] = leaf
+        m['flutter'] = 'none'
         m.use_nodes = True
         nt = m.node_tree
         bsdf = nt.nodes['Principled BSDF']
@@ -403,6 +579,11 @@ def far_card(srcs, name, res=512):
         nt.links.new(t.outputs['Alpha'], cut.inputs[0])
         nt.links.new(cut.outputs[0], bsdf.inputs['Alpha'])
         bsdf.inputs['Roughness'].default_value = 0.9
+        tn = nt.nodes.new('ShaderNodeTexImage')
+        tn.image = L.image(npath, colour=False)
+        nm = nt.nodes.new('ShaderNodeNormalMap')
+        nt.links.new(tn.outputs['Color'], nm.inputs['Color'])
+        nt.links.new(nm.outputs['Normal'], bsdf.inputs['Normal'])
         m.surface_render_method = 'DITHERED'
         m.use_backface_culling = False
         mats.append(m)
@@ -421,21 +602,80 @@ def far_card(srcs, name, res=512):
            uvs=[(0, 0), (1, 0), (1, 1), (0, 1)])
     m.face([(cx, cy - h, cz - h), (cx, cy + h, cz - h), (cx, cy + h, cz + h), (cx, cy - h, cz + h)], mats[1],
            uvs=[(0, 0), (1, 0), (1, 1), (0, 1)])
-    card = m.finish()
+    card = m.finish(wind='plant' if leaf else None)
     card.location = o.copy()
     return card
 
 
 # ---------------------------------------------------------------- export and counts
 
-def export(objs, name):
+def join(objs, name):
+    """One object from several (a house and its garden), named `name`."""
+    objs = list(objs)
+    if len(objs) > 1:
+        with bpy.context.temp_override(active_object=objs[0], object=objs[0], selected_objects=objs,
+                                       selected_editable_objects=objs):
+            bpy.ops.object.join()
+    o = objs[0]
+    o.name = name
+    o.data.name = name
+    return o
+
+
+def export_piece(nodes, name):
+    """One .glb for a piece: `nodes` maps node names (<name>-lod0 ... -card)
+    to objects. Then fix_glb."""
     for x in bpy.context.scene.objects:
         x.select_set(False)
-    for o in objs:
+    for o in nodes.values():
+        o.hide_viewport = False
         o.select_set(True)
-    bpy.context.view_layer.objects.active = objs[0]
-    bpy.ops.export_scene.gltf(filepath=os.path.join(L.OUT, 'glb', name + '.glb'), use_selection=True,
-                              export_format='GLB', export_apply=True)
+    bpy.context.view_layer.objects.active = next(iter(nodes.values()))
+    path = os.path.join(L.OUT, 'glb', name + '.glb')
+    bpy.ops.export_scene.gltf(filepath=path, use_selection=True, export_format='GLB', export_apply=True,
+                              export_extras=True, export_vertex_color='ACTIVE')
+    fix_glb(path)
+    return path
+
+
+def fix_glb(path, transmission=0.35):
+    """What the exporter does not write, and checks a strict loader needs:
+    leaf materials get KHR_materials_diffuse_transmission (light through the
+    leaf, coloured by its own picture, warmed); material extras go; every
+    texture reads a real UV set and none uses KHR_texture_transform (UV
+    scale is baked into the UVs)."""
+    raw = open(path, 'rb').read()
+    jl = struct.unpack('<I', raw[12:16])[0]
+    js = json.loads(raw[20:20 + jl])
+    rest = raw[20 + jl:]
+    used = set(js.get('extensionsUsed', []))
+    for m in js.get('materials', []):
+        ex = m.pop('extras', None) or {}
+        if ex.get('leaf'):
+            dt = {'diffuseTransmissionFactor': transmission, 'diffuseTransmissionColorFactor': [1.0, 1.0, 0.6]}
+            base = m.get('pbrMetallicRoughness', {}).get('baseColorTexture')
+            if base:
+                dt['diffuseTransmissionColorTexture'] = dict(base)
+            m.setdefault('extensions', {})['KHR_materials_diffuse_transmission'] = dt
+            used.add('KHR_materials_diffuse_transmission')
+
+    def check(o):
+        if isinstance(o, dict):
+            assert o.get('texCoord', 0) >= 0, f'{path}: texCoord {o.get("texCoord")}'
+            assert 'KHR_texture_transform' not in (o.get('extensions') or {}), f'{path}: texture transform'
+            for v in o.values():
+                check(v)
+        elif isinstance(o, list):
+            for v in o:
+                check(v)
+    check(js)
+    assert 'KHR_texture_transform' not in used and not js.get('extensionsRequired'), path
+    if used:
+        js['extensionsUsed'] = sorted(used)
+    b = json.dumps(js, separators=(',', ':')).encode()
+    b += b' ' * (-len(b) % 4)
+    head = struct.pack('<4sII', b'glTF', 2, 20 + len(b) + len(rest)) + struct.pack('<I4s', len(b), b'JSON')
+    open(path, 'wb').write(head + b + rest)
 
 
 def tris(objs):

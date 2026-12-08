@@ -62,7 +62,7 @@ towns can be built from map data rather than modelled by hand.
   - Everything that must match between levels of detail is picked once
     from the seed. Level 0 cuts real openings with reveals, sills and
     frames; level 1 puts the windows on the wall; level 2 is the walls and
-    roof as plain faces.
+    roof as plain faces with dark panes for windows.
   - Road furniture: letterbox, kerb and footpath (4 m piece), power pole
     (with a transformer on some) and the lines between poles, NZ 50 sign,
     street lamp.

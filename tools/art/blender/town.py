@@ -53,6 +53,8 @@ STYLES = {
         garden=['stonewall', 'hedge'], veranda=0.0, shutters=0.75, fanlight=False),
 }
 
+CURTAINS = [(0.86, 0.82, 0.72), (0.92, 0.91, 0.88), (0.7, 0.62, 0.5), (0.55, 0.6, 0.5), (0.74, 0.68, 0.6),
+            (0.6, 0.45, 0.4)]
 DOORS = [(0.45, 0.1, 0.08), (0.12, 0.22, 0.32), (0.15, 0.3, 0.2), (0.85, 0.82, 0.74), (0.3, 0.2, 0.12)]
 SHUTTERS = [(0.22, 0.36, 0.3), (0.35, 0.45, 0.55), (0.45, 0.16, 0.12), (0.6, 0.6, 0.56)]
 
@@ -212,6 +214,7 @@ def choose(style, seed, levels, poly):
         veranda=r.random() < st['veranda'], door=r.choice(DOORS), shutter=r.choice(SHUTTERS),
         garden=r.choice(st['garden']), yard=r.uniform(4.0, 6.5), door_at=r.uniform(0.35, 0.65),
         hedge_h=r.uniform(1.1, 1.6), seed=seed,
+        curtain=r.randrange(len(CURTAINS)), aerial=r.random() < 0.55, pipes=r.random(),
     )
     p['floor'] = st['floor']
     p['top'] = st['floor'] + levels * LEVEL + 0.1
@@ -238,6 +241,9 @@ def mats(p):
         concrete=K.mat('concrete', 'concrete', None, tile=1.5, rough=0.9),
         shutter=K.paint(f'shutter-{p["shutter"]}', p['shutter'], rough=0.5),
         sill=K.paint('stone-sill', (0.78, 0.75, 0.68), rough=0.8) if name != 'nz' else K.paint(f'frame-{name}', st['frame'], rough=0.4),
+        # fabric seen through glass: its colour, glass's shine
+        curtain=K.paint(f'curtain-{p["curtain"]}', CURTAINS[p['curtain']], rough=0.12),
+        handle=K.paint('door-handle', (0.75, 0.62, 0.35), rough=0.3, metal=1.0),
     )
     m['reveal'] = m['frame'] if st['reveal'] == 'frame' else m['wall']
     m['base'] = K.mat(f'base-{name}-{p["wall_colour"]}', st['wall'], st['base'], tile=st['wall_tile'], rough=0.9) if st['base'] else m['wall']
@@ -271,6 +277,8 @@ def house(footprint, levels, style, seed, lod, front=(0, -1), name='house'):
         flat_roof(me, local, p, m, lod)
     if p['chimney'] and lod < 3:
         chimney(me, local, p, m, lod)
+    if lod == 0 and p['aerial'] and p['st']['reveal'] == 'frame' and 'ridge' in p:
+        aerial(me, p, m)
     front_edge = edges['front']
     if p['veranda'] and front_edge and front_edge['len'] >= 5.5:
         veranda(me, front_edge, p, m, lod)
@@ -288,6 +296,48 @@ def house(footprint, levels, style, seed, lod, front=(0, -1), name='house'):
             info[k] = Vector((q.x, q.y, 0))
     info['letterbox_yaw'] = ang + info.get('letterbox_yaw', 0.0)
     return obj, g, info
+
+
+def levels_from_height(height):
+    """Map data gives a building's height (to the top of its roof), not its
+    levels: under 6.5 m is one level with its roof, under 9.5 m two, else
+    three. No height (or 0): one."""
+    h = height or 0.0
+    return 1 if h < 6.5 else 2 if h < 9.5 else 3
+
+
+def house_from_map(ring, height, front, style, seed=None, lod=0, name='house'):
+    """A house straight from the corridor's map data: `ring` the outline in
+    the route's metres (x east, y north), `height` in metres, `front` the
+    unit vector toward its road, `style` by region. `seed`: the corridor's
+    hash of the centroid; without one it is made the same way here (the
+    centroid rounded to 0.1 m), so a house comes out the same every ride."""
+    if seed is None:
+        cx = sum(q[0] for q in ring) / len(ring)
+        cy = sum(q[1] for q in ring) / len(ring)
+        seed = (round(cx * 10) * 73856093 ^ round(cy * 10) * 19349663) & 0x7fffffff
+    return house(ring, levels_from_height(height), style, seed, lod, front=front, name=name)
+
+
+def unit(style, kind, lod, seed=1, name=None):
+    """One opening on its own, for a renderer that builds the walls itself:
+    a window or door with its reveals, frame, bars, sill, facings and
+    shutters as the style makes them. Its bottom middle is at the origin on
+    the wall's outer face, the wall runs along x and its outside faces -y.
+    Returns the object and the hole it needs (width, height); a window's
+    hole starts at the style's sill height above the floor."""
+    p = choose(style, seed, 1, None)
+    m = mats(p)
+    st = p['st']
+    door = kind == 'door'
+    w = 0.9 if door else p['win_w']
+    h = (2.5 if st['fanlight'] else 2.1) if door else p['win_h']
+    a, b = Vector((-w / 2 - 1.0, 0)), Vector((w / 2 + 1.0, 0))
+    ln, d, n, P = wall_frame(a, b)
+    e = dict(a=a, b=b, len=ln, d=d, n=n, P=P, door=None)
+    me = K.Mesh(name or f'{kind}-{style}-lod{lod}')
+    opening(me, e, dict(s0=1.0, s1=1.0 + w, z0=0.0, z1=h, kind=kind), p, m, lod)
+    return me.finish(), (w, h)
 
 
 def wall_frame(a, b):
@@ -350,7 +400,21 @@ def walls_and_openings(me, poly, p, m, fr, lod):
         for o in opens:
             opening(me, e, o, p, m, lod)
         s_run += ln
+    if st['reveal'] == 'frame' and lod < 2:
+        corner_boards(me, edges['list'], p, m)
     return edges
+
+
+def corner_boards(me, es, p, m):
+    """Weatherboard houses: a board up each outside corner, over the ends of
+    the weatherboards."""
+    for prev, cur in zip(es[-1:] + es[:-1], es):
+        if prev['d'].x * cur['d'].y - prev['d'].y * cur['d'].x <= 0:
+            continue  # an inside corner
+        for e, s0, s1 in ((cur, 0.0, 0.12), (prev, prev['len'] - 0.12, prev['len'])):
+            yaw = math.atan2(e['d'].y, e['d'].x)
+            me.box(e['P']((s0 + s1) / 2, (p['top'] - 0.3) / 2, -0.014), (0.12, 0.028, p['top'] + 0.3),
+                   m['frame'], rot=yaw, bottom=False)
 
 
 def wall(me, e, opens, p, m, lod, s_run):
@@ -407,34 +471,59 @@ def opening(me, e, o, p, m, lod):
                 rect(s0 - w / 2 - 0.05, s0 - 0.05, z0, z1, -0.025, m['shutter'])
                 rect(s1 + 0.05, s1 + w / 2 + 0.05, z0, z1, -0.025, m['shutter'])
         return
+    def bx(a0, a1, b0, b1, d0, d1, mat):  # a box in the wall's frame, d inward
+        me.box(P((a0 + a1) / 2, (b0 + b1) / 2, (d0 + d1) / 2), (a1 - a0, abs(d1 - d0), b1 - b0), mat, rot=yaw)
     r = st['recess']
+    nz = st['reveal'] == 'frame'
+    if nz:  # facings round the opening and a hood over it
+        fc = 0.11
+        bx(s0 - fc, s0, z0 - (0 if door else 0.02), z1 + fc, -0.022, 0.0, m['frame'])
+        bx(s1, s1 + fc, z0 - (0 if door else 0.02), z1 + fc, -0.022, 0.0, m['frame'])
+        bx(s0, s1, z1, z1 + fc, -0.022, 0.0, m['frame'])
+        bx(s0 - fc - 0.05, s1 + fc + 0.05, z1 + fc, z1 + fc + 0.06, -0.07, 0.0, m['frame'])
     # reveals: the sides of the hole, back to the frame
     me.face([P(s0, z0, 0), P(s0, z0, r), P(s0, z1, r), P(s0, z1, 0)], m['reveal'])
     me.face([P(s1, z0, r), P(s1, z0, 0), P(s1, z1, 0), P(s1, z1, r)], m['reveal'])
     me.face([P(s0, z1, 0), P(s0, z1, r), P(s1, z1, r), P(s1, z1, 0)], m['reveal'])
     if not door:
         me.face([P(s1, z0, 0), P(s1, z0, r), P(s0, z0, r), P(s0, z0, 0)], m['reveal'])
-    fd = r - 0.01
+    f0, f1 = r - 0.06, r + 0.01  # frame members: 6 cm proud of the glass
+
+    def member(a0, a1, b0, b1, depth, mat):  # bars() calls this: a box, not a flat strip
+        bx(a0, a1, b0, b1, r - 0.035, r, mat)
     if door:
         dz = z0 + 2.1 if st['fanlight'] else z1
         rect(s0, s1, z0, dz, r, m['door'])
-        # panels: two raised rectangles
+        # panels: raised, with a rail between
         for a, b in ((z0 + 0.15, z0 + 0.95), (z0 + 1.1, dz - 0.15)):
-            rect(s0 + 0.12, s1 - 0.12, a, b, r - 0.012, m['door'])
+            bx(s0 + 0.13, s1 - 0.13, a, b, r - 0.022, r, m['door'])
+        me.blob(P(s1 - 0.12, z0 + 1.0, r - 0.07), 0.03, m['handle'], subdiv=1)
+        bx(s1 - 0.14, s1 - 0.1, z0 + 0.93, z0 + 1.07, r - 0.04, r, m['handle'])
         if st['fanlight']:
             rect(s0, s1, dz, z1, r, m['glass'])
-            rect(s0, s1, dz - 0.03, dz + 0.05, fd, m['frame'])
+            bx(s0, s1, dz - 0.03, dz + 0.05, f0, f1, m['frame'])
         for a0, a1, b0, b1 in ((s0, s0 + fw, z0, z1), (s1 - fw, s1, z0, z1), (s0, s1, z1 - fw, z1)):
-            rect(a0, a1, b0, b1, fd, m['frame'])
+            bx(a0, a1, b0, b1, f0, f1, m['frame'])
         return
-    rect(s0, s1, z0, z1, r, m['glass'])
+    # the pane, with curtains drawn part way across some windows
+    rr = random.Random(hash((p['seed'], round(s0, 2), round(z0, 2), round(e['a'].x, 2))))
+    cl = rr.uniform(0.12, 0.38) if rr.random() < 0.65 else 0.0
+    cr = rr.uniform(0.12, 0.38) if rr.random() < 0.65 else 0.0
+    ga, gb = s0 + cl * w, s1 - cr * w
+    if cl:
+        rect(s0, ga, z0, z1, r + 0.004, m['curtain'])
+    if cr:
+        rect(gb, s1, z0, z1, r + 0.004, m['curtain'])
+    rect(ga, gb, z0, z1, r, m['glass'])
     for a0, a1, b0, b1 in ((s0, s1, z0, z0 + fw), (s0, s1, z1 - fw, z1), (s0, s0 + fw, z0 + fw, z1 - fw),
                            (s1 - fw, s1, z0 + fw, z1 - fw)):
-        rect(a0, a1, b0, b1, fd, m['frame'])
-    bars(rect, s0 + fw, s1 - fw, z0 + fw, z1 - fw, st['bars'], fd - 0.005, m['frame'])
-    # sill, a little proud of the wall
-    c = P((s0 + s1) / 2, z0 - 0.03, -0.04)
-    me.box(c, (w + 0.16, 0.12, 0.06), m['sill'], rot=yaw)
+        bx(a0, a1, b0, b1, f0, f1, m['frame'])
+    bars(member, s0 + fw, s1 - fw, z0 + fw, z1 - fw, st['bars'], 0, m['frame'])
+    # sill, proud of the wall; an apron under it on weatherboard houses
+    c = P((s0 + s1) / 2, z0 - 0.035, -0.05)
+    me.box(c, (w + (0.36 if nz else 0.16), 0.16, 0.07), m['sill'], rot=yaw)
+    if nz:
+        bx(s0 - 0.05, s1 + 0.05, z0 - 0.2, z0 - 0.07, -0.02, 0.0, m['frame'])
     if st['label'].startswith('European'):
         me.box(P((s0 + s1) / 2, z1 + 0.11, -0.015), (w + 0.3, 0.05, 0.22), m['sill'], rot=yaw)
     if st['shutters'] and random.Random(p['seed']).random() < st['shutters']:
@@ -575,6 +664,54 @@ def rect_roofs(me, poly, p, m, lod):
                 me.face(pts if sgn > 0 else pts[::-1], m['wall'])
         if idx == 0:
             p['ridge'] = (to_local, a, b, t, ends)
+        if lod == 0:
+            caps(me, to_local, a, b, t, ends, top, o, ob, p, m)
+            if idx == 0:
+                downpipes(me, to_local, a, b, t, top, o, p, m)
+
+
+def caps(me, to_local, a, b, t, ends, top, o, ob, p, m):
+    """Ridge and hip caps: folded flashing on iron, round ridge tiles on
+    tiles and slate."""
+    zr = top + t * b
+    r0 = {'hip': -(a - b), 'gable': -(a + ob), 'join': -a}[ends[1]]
+    r1 = {'hip': a - b, 'gable': a + ob, 'join': a}[ends[0]]
+    lines = []
+    if r1 - r0 > 0.05:
+        lines.append((Vector((r0, 0)), zr, Vector((r1, 0)), zr))
+    for sgn, e in ((1, ends[0]), (-1, ends[1])):
+        if e == 'hip':
+            for side in (-1, 1):
+                lines.append((Vector((sgn * max(0.0, a - b), 0)), zr,
+                              Vector((sgn * (a + o), side * (b + o))), top - t * o))
+    iron = p['roof'] == 'corrugated-iron'
+    for qa, za, qb, zb in lines:
+        pa, pb = to_local(qa, za + 0.03), to_local(qb, zb + 0.03)
+        if iron:
+            run = pb - pa
+            side = run.cross(Vector((0, 0, 1)))
+            if side.length < 1e-6:
+                continue
+            side.normalize()
+            drop = Vector((0, 0, -0.12 * t / math.sqrt(1 + t * t)))
+            for sg in (-1, 1):
+                sd = side * (0.12 * sg)
+                q = [pa, pb, pb + sd + drop, pa + sd + drop]
+                me.face(q if sg < 0 else q[::-1], m['roof'])
+        else:
+            me.tube([pa, pb], [0.1, 0.1], 8, m['roof'], cap=True, squash=1.0)
+
+
+def downpipes(me, to_local, a, b, t, top, o, p, m):
+    """Down from the gutter at two or four corners of the main roof."""
+    ze = top - t * o  # the eave edge; the gutter hangs from it, the soffit is 0.2 under it
+    corners = [(1, 1), (-1, -1)] if p['pipes'] < 0.6 else [(1, 1), (-1, -1), (1, -1), (-1, 1)]
+    for su, sv in corners:
+        u = su * (a - 0.25)
+        path = [to_local(Vector((u, sv * (b + 0.07))), z) for z in (0.0, ze - 0.6)]
+        path += [to_local(Vector((u, sv * (b + o + 0.07))), ze - 0.32), to_local(Vector((u, sv * (b + o + 0.07))), ze - 0.18)]
+        me.tube(path, [0.045] * 4, 8, m['gutter'])
+        me.box(path[0] + Vector((0, 0, 0.4)), (0.11, 0.11, 0.05), m['gutter'])  # a bracket
 
 
 def plane_roof(me, poly, p, m, lod):
@@ -620,10 +757,29 @@ def chimney(me, poly, p, m, lod):
     me.box(c, (big, big * 0.8, z1 - z0), m['chimney'])
     if lod < 2:
         me.box(to_local(Vector((u, v)), z1 + 0.04), (big + 0.12, big * 0.8 + 0.12, 0.08), m['chimney'])
+    if lod == 0:  # a band of corbelled brick or stone under the cap
+        me.box(to_local(Vector((u, v)), z1 - 0.22), (big + 0.08, big * 0.8 + 0.08, 0.12), m['chimney'])
     if lod == 0 and p['st']['chimney_mat'] == 'brick':
         for k in (-1, 1):
             q = to_local(Vector((u + k * big * 0.22, v)), z1 + 0.08)
             me.tube([q, q + Vector((0, 0, 0.32))], [0.08, 0.07], 8, m['pot'], cap=True)
+
+
+def aerial(me, p, m):
+    """The NZ roof's TV aerial: a mast off the ridge and a Yagi."""
+    to_local, a, b, t, ends = p['ridge']
+    u = -p['chimney_at'][0] * a * 0.5
+    zr = p['top'] + t * b
+    base = to_local(Vector((u, 0)), zr)
+    tip = base + Vector((0, 0, 1.9))
+    me.tube([base, tip], [0.022, 0.018], 6, m['gutter'])
+    boom = to_local(Vector((u + 0.7, 0)), zr + 1.75) - to_local(Vector((u - 0.7, 0)), zr + 1.75)
+    me.tube([tip - Vector((0, 0, 0.15)) - boom / 2, tip - Vector((0, 0, 0.15)) + boom / 2], [0.012, 0.012], 4, m['gutter'])
+    side = boom.cross(Vector((0, 0, 1))).normalized()
+    for k in range(7):
+        c = tip - Vector((0, 0, 0.15)) + boom * (k / 6 - 0.5)
+        half = 0.32 - 0.025 * k
+        me.tube([c - side * half, c + side * half], [0.006, 0.006], 4, m['gutter'])
 
 
 def veranda(me, e, p, m, lod):
@@ -641,7 +797,13 @@ def veranda(me, e, p, m, lod):
         posts = max(2, round((s1 - s0) / 2.4) + 1)
         for k in range(posts):
             s = s0 + 0.08 + (s1 - s0 - 0.16) * k / (posts - 1)
-            me.box(P(s, (fl + lo) / 2, -depth + 0.1), (0.1, 0.1, lo - fl), m['frame'], rot=yaw)
+            if lod == 0:  # turned posts
+                prof = [(0.0, 0.07), (0.25, 0.07), (0.27, 0.05), (0.45, 0.045), (0.5, 0.055), (0.53, 0.04),
+                        (0.85, 0.036), (0.88, 0.05), (0.92, 0.05), (0.94, 0.06), (1.0, 0.06)]
+                pts = [P(s, fl + (lo - fl) * f, -depth + 0.1) for f, _ in prof]
+                me.tube(pts, [rr for _, rr in prof], 8, m['frame'], cap=True)
+            else:
+                me.box(P(s, (fl + lo) / 2, -depth + 0.1), (0.1, 0.1, lo - fl), m['frame'], rot=yaw)
             if lod == 0:  # brackets
                 for sgn in (-1, 1):
                     q = [P(s, lo - 0.02, -depth + 0.1), P(s + sgn * 0.35, lo - 0.02, -depth + 0.1),

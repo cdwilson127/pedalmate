@@ -1,14 +1,15 @@
 """PedalMate biome kits: build, export and render (Blender 5.2, headless).
 
   blender -b --factory-startup -P kits.py -- --tex <textures dir> --out <out dir>
-          --what town|jungle|town-scene|jungle-scene [--size 2560x1440] [--quick]
+          --what town|jungle|town-close|town-scene|jungle-scene [--size 2560x1440] [--quick]
 
---what town     every town piece (six example houses with their gardens, and
+--what town     every town piece (seven example houses with their gardens, and
                 the road furniture) at levels of detail 0, 1 and 2 plus a far
                 card; each exported as .glb (<out>/glb), triangles counted in
                 <out>/town-kit.json; renders town-houses, town-furniture and
                 town-lods (.png) at golden hour.
 --what jungle   the same for the jungle kit: jungle-plants, jungle-lods.
+--what town-close  three houses at full detail, close up.
 --what town-scene / jungle-scene
                 a road through a small New Zealand town / through jungle, at
                 golden hour, as a rider sees it.
@@ -79,26 +80,30 @@ def render(name):
 
 # ---------------------------------------------------------------- building pieces
 
-def piece(kit, name, build, card=True):
+def piece(kit, name, build, card=True, leaf=False):
     """Build a piece at lod 0, 1 and 2 (build(lod) gives an object or a list
-    of objects), make the far card from lod 0, export each and count its
-    triangles. Returns {lod: [objects]} with lod 1, 2 and the card hidden."""
-    out, c = {}, {}
+    of objects, joined into one), make the far card from lod 0, export the
+    lot as one .glb (nodes <name>-lod0, -lod1, -lod2, -card) and count each
+    one's triangles. `leaf`: a plant, whose card lets light through and
+    sways. Returns {lod: [object]} with lod 1, 2 and the card hidden."""
+    out, c, nodes = {}, {}, {}
     for lod in (0, 1, 2):
         objs = build(lod)
         objs = list(objs) if isinstance(objs, (list, tuple)) else [objs]
-        out[lod] = objs
-        c[f'lod{lod}'] = K.tris(objs)
-        K.export(objs, f'{name}-lod{lod}')
-        if lod:
-            K.hide(objs)
+        o = K.join(objs, f'{name}-lod{lod}')
+        out[lod] = [o]
+        nodes[o.name] = o
+        c[f'lod{lod}'] = K.tris([o])
     if card:
-        K.hide(out[0], False)
-        cd = K.far_card(out[0], f'{name}-card')
-        K.export([cd], f'{name}-card')
-        c['card'] = K.tris([cd])
+        cd = K.far_card(out[0], f'{name}-card', leaf=leaf)
+        cd.name = f'{name}-card'
         out['card'] = [cd]
-        K.hide([cd])
+        nodes[cd.name] = cd
+        c['card'] = K.tris([cd])
+    K.export_piece(nodes, name)
+    for k, objs in out.items():
+        if k:
+            K.hide(objs)
     COUNTS.setdefault(kit, {})[name] = c
     print('PIECE', kit, name, c, flush=True)
     return out
@@ -160,6 +165,7 @@ def town_kit():
                                                                [h + Vector((0, 40, 0)) for h in holds], lod),
                  card=False)
     K.save_counts(COUNTS['town'], 'town-kit')
+    town_parts()
     K.glow_leaves()
     L.haze()
 
@@ -170,7 +176,7 @@ def town_kit():
     for (name, style, levels, fp), (x, y) in zip(HOUSES, spots):
         move(houses[name][0], x, y)
         labels.append(K.label(f'{name}  ({T.STYLES[style]["label"]}, {levels} level{"s" * (levels > 1)})',
-                              (x, y - 10.5, 0.4), size=0.9))
+                              (x, y - 14.5, 0.2), size=0.9))
     K.hide(span[0])
     for k in furn:
         K.hide(furn[k][0])
@@ -225,15 +231,56 @@ def town_kit():
         K.hide(objs, False)
         lab = ('lod 0', 'lod 1', 'lod 2', 'far card')[k]
         n = COUNTS['town'][name]['card' if k == 3 else f'lod{k}']
-        K.label(f'{lab}: {n:,} triangles', (-27 + 18 * k, -1.5, 0.05), size=1.0)
+        K.label(f'{lab}: {n:,} triangles', (-27 + 18 * k, -7.5, 0.05), size=1.0)
     for k, objs in enumerate([furn['street-lamp'][0], furn['street-lamp'][1], furn['street-lamp'][2],
                               furn['street-lamp']['card']]):
         for o in objs:
-            o.location = (-27 + 18 * k + 8, 2, 0)
+            o.location = (-27 + 18 * k + 7, -3.5, 0)
             o.rotation_euler.z = math.pi / 2
         K.hide(objs, False)
     camera((0, -48, 16), (0, 6, 3.5), 30)
     render('town-lods')
+
+
+def town_parts():
+    """The generator's parts on their own, for a renderer that fits them to
+    footprints itself: each style's window and door unit (see T.unit), and
+    2.4 m runs of each garden boundary. Exported like the pieces, no card."""
+    parts = {}
+    for style in ('nz', 'brick', 'stone'):
+        for kind in ('window', 'door'):
+            nm = f'{kind}-{style}'
+            parts[nm] = piece('town-parts', nm, lambda lod, s=style, k=kind, nm=nm:
+                              T.unit(s, k, lod, name=f'{nm}-lod{lod}')[0], card=False)
+    for k, kind in enumerate(('picket', 'hedge', 'brickwall', 'stonewall')):
+        nm = f'fence-{kind}-2.4m'
+
+        def run(lod, kind=kind, nm=nm, k=k):
+            me = K.Mesh(f'{nm}-lod{lod}')
+            getattr(T, kind)(me, Vector((0, 0)), Vector((2.4, 0)), T.choose('nz', 3 + k, 1, None), lod, random.Random(k))
+            return me.finish()
+        parts[nm] = piece('town-parts', nm, run, card=False)
+    for objs in parts.values():
+        K.hide(objs[0])
+    K.save_counts(COUNTS['town-parts'], 'town-parts')
+
+
+def town_close():
+    """Three houses at full detail, close, as a rider at the kerb sees them."""
+    golden(13, 240)
+    L.setup_render()
+    floor(400, L.material('ground', None, rough=0.95, tile=3.0, bump=0.5, macro=True))
+    made = []
+    for i, (name, style, levels, fp) in enumerate(HOUSES):
+        if name in ('nz-villa', 'brick-t', 'stone-house'):
+            made.append((name, T.house(fp, levels, style, seed=100 + i, lod=0, name=name)[:2]))
+    K.glow_leaves()
+    L.haze()
+    for name, objs in made:
+        K.hide([o for _, os_ in made for o in os_])
+        K.hide(objs, False)
+        camera((-9.5, -17.5, 1.6), (0.8, -1.0, 2.3), 30)
+        render(f'town-close-{name}')
 
 
 def town_scene():
@@ -262,7 +309,8 @@ def jungle_kit():
     plants = {}
     for i, name in enumerate(PLANTS):
         fn = getattr(J, name.replace('-', '_'))
-        plants[name] = piece('jungle', name, lambda lod, fn=fn, i=i, name=name: fn(lod, seed=10 + i, name=name))
+        plants[name] = piece('jungle', name, lambda lod, fn=fn, i=i, name=name: fn(lod, seed=10 + i, name=name),
+                             leaf=True)
     K.save_counts(COUNTS['jungle'], 'jungle-kit')
     K.glow_leaves()
     L.haze()
@@ -310,7 +358,8 @@ def main():
     bpy.ops.wm.read_factory_settings(use_empty=True)
     for d in ('glb', 'cards'):
         os.makedirs(os.path.join(L.OUT, d), exist_ok=True)
-    {'town': town_kit, 'jungle': jungle_kit, 'town-scene': town_scene, 'jungle-scene': jungle_scene}[L.WHAT]()
+    {'town': town_kit, 'jungle': jungle_kit, 'town-close': town_close, 'town-scene': town_scene,
+     'jungle-scene': jungle_scene}[L.WHAT]()
 
 
 main()

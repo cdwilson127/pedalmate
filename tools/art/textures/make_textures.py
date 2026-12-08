@@ -4,12 +4,18 @@
                            [--config kits.json]
 
 Needs ComfyUI running with FLUX.2 [klein] 4B (files in materials.json). For
-each material and style it asks ComfyUI for a 1024 x 1024 picture, then:
-  tiling ones (ground, rock, asphalt, bark): made to tile, plus height,
-    normal and roughness maps worked out from the picture;
-  leaves: the white background turned into transparency.
-Writes <name>-<style>-albedo|height|normal|rough.png and, per material, a
-manifest (<name>-<style>.json) with the prompt, seed, model and licence.
+each material and style it asks ComfyUI for a picture of the config's size
+(materials.json 1024, kits.json 2048); a material marked "hero" is then
+doubled by the config's upscale model (kits.json: Real-ESRGAN x2, 4096).
+  tiling ones: made to tile, plus height, normal and roughness maps worked
+    out from the picture;
+  leaves (tile false): the white background turned into transparency, with
+    normal and roughness maps from the picture too.
+Writes <name>-<style>-albedo|height|normal|rough|orm.png: albedo is sRGB
+(with alpha for leaves); normal is tangent space, +Y up (OpenGL, as glTF
+wants); orm packs occlusion (R), roughness (G) and metallic (B), as glTF's
+occlusion and metallic-roughness textures read them. Per material a
+manifest (<name>-<style>.json) holds the prompt, seed, model and licence.
 """
 
 import json
@@ -31,9 +37,10 @@ ONLY = argv[argv.index('--only') + 1] if '--only' in argv else None
 os.makedirs(OUT, exist_ok=True)
 
 
-def graph(prompt, seed, size, steps):
-    """ComfyUI API graph: the 'FLUX.2 Klein 4B Distilled' text-to-image template."""
-    return {
+def graph(prompt, seed, size, steps, upscale=None):
+    """ComfyUI API graph: the 'FLUX.2 Klein 4B Distilled' text-to-image
+    template, plus an upscale model after it when `upscale` names one."""
+    g = {
         '1': {'class_type': 'UNETLoader', 'inputs': {'unet_name': 'flux-2-klein-4b-fp8.safetensors', 'weight_dtype': 'default'}},
         '2': {'class_type': 'CLIPLoader', 'inputs': {'clip_name': 'qwen_3_4b.safetensors', 'type': 'flux2', 'device': 'default'}},
         '3': {'class_type': 'VAELoader', 'inputs': {'vae_name': 'flux2-vae.safetensors'}},
@@ -48,6 +55,11 @@ def graph(prompt, seed, size, steps):
         '12': {'class_type': 'VAEDecode', 'inputs': {'samples': ['11', 0], 'vae': ['3', 0]}},
         '13': {'class_type': 'SaveImage', 'inputs': {'images': ['12', 0], 'filename_prefix': 'pedalmate'}},
     }
+    if upscale:
+        g['14'] = {'class_type': 'UpscaleModelLoader', 'inputs': {'model_name': upscale}}
+        g['15'] = {'class_type': 'ImageUpscaleWithModel', 'inputs': {'upscale_model': ['14', 0], 'image': ['12', 0]}}
+        g['13']['inputs']['images'] = ['15', 0]
+    return g
 
 
 def call(path, data=None):
@@ -57,9 +69,10 @@ def call(path, data=None):
         return r.read()
 
 
-def generate(prompt, seed):
+def generate(prompt, seed, hero=False):
     m = CFG['model']
-    pid = json.loads(call('/prompt', {'prompt': graph(prompt, seed, m['size'], m['steps'])}))['prompt_id']
+    up = CFG['upscale']['file'] if hero else None
+    pid = json.loads(call('/prompt', {'prompt': graph(prompt, seed, m['size'], m['steps'], up)}))['prompt_id']
     t0 = time.time()
     while True:
         h = json.loads(call('/history/' + pid))
@@ -109,17 +122,29 @@ def make_tile(img):
     return np.clip(t, 0, 1)
 
 
-def maps(t, strength):
+def maps(t, strength, rough_at=None, metal=0.0, ao=1.5):
+    """Height, normal, roughness and ORM from a picture. Distances are set
+    for 1024 pixels and scale with the picture, so a 4096 map has the same
+    relief as a 1024 one. The normal is +Y up: rows run down the picture,
+    so a rise toward the top of the picture tips the normal's green up."""
+    s = t.shape[0] / 1024
     lum = t @ np.array([0.299, 0.587, 0.114], dtype=np.float32)
-    hp = lum - blur_wrap(lum, 40)
-    height = blur_wrap(hp, 0.8)
+    hp = lum - blur_wrap(lum, 40 * s)
+    height = blur_wrap(hp, 0.8 * s)
     height = (height - height.min()) / max(1e-6, np.ptp(height))
-    dx = (np.roll(height, -1, 1) - np.roll(height, 1, 1)) * strength
-    dy = (np.roll(height, -1, 0) - np.roll(height, 1, 0)) * strength
+    dx = (np.roll(height, -1, 1) - np.roll(height, 1, 1)) * strength * s
+    dy = (np.roll(height, -1, 0) - np.roll(height, 1, 0)) * strength * s
     n = np.dstack([-dx, dy, np.ones_like(dx)])
     n /= np.linalg.norm(n, axis=2, keepdims=True)
     rough = np.clip(0.95 - 0.3 * (height - 0.5) - 0.15 * (lum - lum.mean()), 0.3, 1.0)
-    return height, n * 0.5 + 0.5, rough
+    if rough_at is not None:  # the material's own roughness, varied a little by the picture
+        rough = np.clip(rough_at + 0.5 * (rough - rough.mean()), 0.05, 1.0)
+    # occlusion: how far each point sits below its surroundings, at three sizes
+    cav = sum(w * np.maximum(0, blur_wrap(height, r * s) - height)
+              for r, w in ((2, 1.0), (8, 0.7), (24, 0.45)))
+    occ = np.clip(1 - ao * cav, 0.3, 1.0)
+    orm = np.dstack([occ, rough, np.full_like(rough, metal)])
+    return height, n * 0.5 + 0.5, rough, orm
 
 
 def save(arr, path, mode='RGB'):
@@ -133,12 +158,32 @@ def leaves_alpha(img):
     sat = a.max(axis=2) - white
     alpha = np.clip((0.9 - white) / 0.14 + sat * 2.5, 0, 1)
     alpha = np.where(white > 0.97, 0, alpha)
-    rgba = np.dstack([a, alpha])
-    # spread colour under the transparent parts so mipmaps don't fringe white
-    keep = alpha > 0.5
-    fill = a[keep].mean(axis=0) if keep.any() else np.array([0.2, 0.35, 0.1])
-    rgba[..., :3] = np.where(keep[..., None], a, fill)
-    return rgba
+    # colour only from fully solid texels (edge ones are mixed with the white
+    # backdrop), spread under the edges and the clear parts so neither the cut
+    # edge nor the mipmaps fringe white
+    solid = alpha > 0.97
+    for ax in (0, 1):  # and a texel in from the edge
+        solid &= np.roll(solid, 1, ax) & np.roll(solid, -1, ax)
+    return np.dstack([dilate(a, solid), alpha])
+
+
+def dilate(rgb, keep):
+    """Fill the colour under clear texels from the nearest kept ones (push-pull:
+    average down to one pixel, then fill each level's holes from the level
+    below it)."""
+    c, w = rgb * keep[..., None], keep.astype(np.float32)
+    levels = []
+    while min(c.shape[:2]) > 1:
+        levels.append((c, w))
+        c = np.pad(c, ((0, c.shape[0] % 2), (0, c.shape[1] % 2), (0, 0)), mode='edge')
+        w = np.pad(w, ((0, w.shape[0] % 2), (0, w.shape[1] % 2)), mode='edge')
+        c = c[::2, ::2] + c[1::2, ::2] + c[::2, 1::2] + c[1::2, 1::2]
+        w = w[::2, ::2] + w[1::2, ::2] + w[::2, 1::2] + w[1::2, 1::2]
+    fill = c / np.maximum(w, 1e-6)[..., None]
+    for c, w in reversed(levels):
+        up = np.repeat(np.repeat(fill, 2, 0), 2, 1)[:c.shape[0], :c.shape[1]]
+        fill = np.where(w[..., None] > 0, c / np.maximum(w, 1e-6)[..., None], up)
+    return fill
 
 
 def main():
@@ -148,28 +193,33 @@ def main():
             continue
         for style, lead in CFG['styles'].items():
             prompt = mat['prompt'][style] if 'prompt' in mat else lead + mat['what']
-            img, secs = generate(prompt, mat['seed'])
+            hero = bool(mat.get('hero')) and 'upscale' in CFG
+            img, secs = generate(prompt, mat['seed'], hero)
             base = os.path.join(OUT, f'{name}-{style}')
             img.save(base + '-raw.png')
-            files = {}
+            strength = mat.get('strength', 6.0 if name in ('rock', 'bark') else 3.0)
             if mat['tile']:
                 t = make_tile(img)
-                h, n, r = maps(t, mat.get('strength', 6.0 if name in ('rock', 'bark') else 3.0))
                 save(t, base + '-albedo.png')
-                save(h, base + '-height.png')
-                save(n, base + '-normal.png')
-                save(r, base + '-rough.png')
-                files = {k: f'{name}-{style}-{k}.png' for k in ('albedo', 'height', 'normal', 'rough')}
             else:
                 rgba = leaves_alpha(img)
                 save(rgba, base + '-albedo.png', 'RGBA')
-                files = {'albedo': f'{name}-{style}-albedo.png'}
+                t = rgba[..., :3]
+            h, n, r, orm = maps(t, strength if mat['tile'] else mat.get('strength', 4.0),
+                                mat.get('rough'), mat.get('metal', 0.0), mat.get('ao', 1.5 if mat['tile'] else 0.8))
+            save(h, base + '-height.png')
+            save(n, base + '-normal.png')
+            save(r, base + '-rough.png')
+            save(orm, base + '-orm.png')
+            files = {k: f'{name}-{style}-{k}.png' for k in ('albedo', 'height', 'normal', 'rough', 'orm')}
             manifest = {
                 'material': name, 'style': style, 'prompt': prompt, 'seed': mat['seed'],
                 'model': m['name'], 'licence': m['licence'], 'model_files': m['files'],
-                'steps': m['steps'], 'cfg': m['cfg'], 'size': m['size'], 'seconds': round(secs, 1),
+                'steps': m['steps'], 'cfg': m['cfg'], 'size': img.width, 'seconds': round(secs, 1),
+                'upscale': CFG['upscale'] if hero else None,
                 'made': time.strftime('%Y-%m-%d %H:%M'), 'files': files,
-                'post': 'tiling: offset-and-blend, low-frequency light evened; maps worked out from the picture' if mat['tile'] else 'white background to alpha',
+                'post': ('tiling: offset-and-blend, low-frequency light evened; ' if mat['tile'] else 'white background to alpha; ')
+                        + 'height, normal (+Y), roughness and ORM worked out from the picture',
             }
             json.dump(manifest, open(base + '.json', 'w', encoding='utf-8'), indent=1)
             print(f'{name}-{style}: {secs:.1f} s', flush=True)

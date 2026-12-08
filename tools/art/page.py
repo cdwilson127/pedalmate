@@ -120,8 +120,19 @@ def kit_img(name, alt, width=2048):
     return f'<figure class="wide"><img src="kit-{name}.jpg" alt="{html.escape(alt)}" loading="lazy"><figcaption>{html.escape(alt)}</figcaption></figure>'
 
 
+def kit_pair(names):
+    cells = []
+    for name, alt in names:
+        p = os.path.join(KITS, name + '.png')
+        if os.path.exists(p):
+            jpg(p, f'kit-{name}.jpg', 1600)
+            cells.append(f'<figure class="half"><img src="kit-{name}.jpg" alt="{html.escape(alt)}" loading="lazy">'
+                         f'<figcaption>{html.escape(alt)}</figcaption></figure>')
+    return '<div class="pair">' + ''.join(cells) + '</div>' if cells else ''
+
+
 def kit_table(kit):
-    p = os.path.join(KITS, f'{kit}-kit.json')
+    p = os.path.join(KITS, f'{kit}.json' if kit.endswith('-parts') else f'{kit}-kit.json')
     if not os.path.exists(p):
         return ''
     c = json.load(open(p))
@@ -143,6 +154,7 @@ def kit_textures():
             continue
         m = json.load(open(man, encoding='utf-8'))
         alb = Image.open(os.path.join(textures, m['files']['albedo']))
+        size = alb.width
         s = 300
         if alb.mode == 'RGBA':
             bg = Image.new('RGB', alb.size, (40, 46, 52))
@@ -154,9 +166,16 @@ def kit_textures():
             for x in (0, s // 2):
                 for y in (0, s // 2):
                     tile.paste(small, (x, y))
-        tile.save(os.path.join(out, f'ktex-{mat}.jpg'), quality=84)
-        cells.append(f'<figure class="tex"><img src="ktex-{mat}.jpg" alt="{mat}" loading="lazy">'
-                     f'<figcaption><b>{mat}</b> · {m["seconds"]} s<br><span>{html.escape(m["prompt"])}</span></figcaption></figure>')
+        # the normal and ORM maps beside it
+        card = Image.new('RGB', (s + s // 2, s), (13, 17, 20))
+        card.paste(tile, (0, 0))
+        for k, y in (('normal', 0), ('orm', s // 2)):
+            f = m['files'].get(k)
+            if f and os.path.exists(os.path.join(textures, f)):
+                card.paste(Image.open(os.path.join(textures, f)).convert('RGB').resize((s // 2, s // 2), Image.LANCZOS), (s, y))
+        card.save(os.path.join(out, f'ktex-{mat}.jpg'), quality=84)
+        cells.append(f'<figure class="tex"><img src="ktex-{mat}.jpg" alt="{mat}: albedo, normal and ORM" loading="lazy">'
+                     f'<figcaption><b>{mat}</b> · {size} px · {m["seconds"]} s<br><span>{html.escape(m["prompt"])}</span></figcaption></figure>')
     return '<div class="texgrid">' + ''.join(cells) + '</div>'
 
 
@@ -169,6 +188,10 @@ if KITS:
         + kit_img('town-furniture', 'Road furniture: kerb and channel with berm and footpath, power poles and lines, the 50 sign, a street light, a letterbox, and the four kinds of garden boundary')
         + kit_img('town-lods', 'Levels of detail: a villa and a street light at lod 0, 1, 2 and the far card'),
         'TOWN_COUNTS': kit_table('town'),
+        'TOWN_CLOSE': kit_pair([('town-close-nz-villa', 'NZ villa at full detail: sash windows with facings, hood and apron, turned veranda posts, corner boards, a downpipe and its swan neck'),
+                                ('town-close-brick-t', 'Brick T-plan: aluminium joinery, hipped tile roof with ridge tiles'),
+                                ('town-close-stone-house', 'European stone, two levels: casements with glazing bars, stone lintels and sills')]),
+        'PARTS_COUNTS': kit_table('town-parts'),
         'JUNGLE_SHEETS': kit_img('jungle-plants', 'The jungle kit: buttress-root canopy tree, coconut palm, nikau, tree fern, banana, vines and three undergrowth clumps')
         + kit_img('jungle-lods', 'Levels of detail: coconut palm, tree fern and broadleaf clump at lod 0, 1, 2 and the far card'),
         'JUNGLE_COUNTS': kit_table('jungle'),
