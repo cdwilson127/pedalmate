@@ -19,6 +19,7 @@ mod gears;
 mod gfx;
 mod goals;
 mod group;
+mod hr;
 mod icu;
 mod migrate;
 mod plan;
