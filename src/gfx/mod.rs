@@ -1101,7 +1101,16 @@ impl GpuWorld {
             }
             kit[body::JERSEY] = pose.jersey;
             skins.push((body::skinning(&self.rest_inverse, &joints), kit));
-            rider_shadow.extend_from_slice(&[pos[0], pos[1] + 0.02, pos[2], 0.9]);
+            // An oval along the bike: wheels 1 m apart, 0.66 m across.
+            let along = norm([fwd_r[0], 0.0, fwd_r[2]]);
+            rider_shadow.extend_from_slice(&[
+                pos[0],
+                pos[1] + 0.02,
+                pos[2],
+                0.33,
+                along[0] * 0.95,
+                along[2] * 0.95,
+            ]);
             if i == 0 {
                 lamp_pos = add(add(pos, scale(up_r, 1.0)), scale(fwd_r, 0.7));
                 lamp_dir = norm(add(scale(fwd_r, 14.0), scale(up_r, -1.1)));
@@ -2370,7 +2379,7 @@ impl GlState {
                 "blob",
                 &[BLOB_VS],
                 &[NOISE, LIGHT, BLOB_FS],
-                &["a_corner", "i_shadow"],
+                &["a_corner", "i_shadow", "i_long"],
             )?;
             self.compile(
                 gl,
@@ -2512,7 +2521,7 @@ impl GlState {
                 b.count = 6;
                 self.shadow_cards.push(b);
             }
-            let mut rs = Self::buffers(gl, &[(2, 0)], 2, &quad, Some(&[(4, 0)]))?;
+            let mut rs = Self::buffers(gl, &[(2, 0)], 2, &quad, Some(&[(4, 0), (2, 4)]))?;
             rs.count = 6;
             self.rider_blob = Some(rs);
 
@@ -4379,7 +4388,7 @@ impl GlState {
                 INSTANCE_STRIDE,
             );
             Self::set_instances(gl, &mut self.objects[OBJ_PLANK], &f.planks, INSTANCE_STRIDE);
-            Self::set_instances(gl, self.rider_blob.as_mut().unwrap(), &f.rider_shadow, 4);
+            Self::set_instances(gl, self.rider_blob.as_mut().unwrap(), &f.rider_shadow, 6);
 
             gl.disable(glow::BLEND);
             gl.disable(glow::CULL_FACE);
@@ -4609,12 +4618,19 @@ impl GlState {
             gl.polygon_offset(-2.0, -8.0);
             self.common(gl, "blob", f);
             let p = self.programs.get_mut("blob").unwrap();
-            // Where the sun casts real shadows, only a hint is needed.
+            // Where the sun casts real shadows, only a hint is needed under
+            // trees (the shade of the canopy), and none under riders: their
+            // own shadow falls where the sun puts it.
             let sun = if shadows { f.look.shadow } else { 0.0 };
             for (b, strength) in [
                 (self.blobs.as_ref(), 0.42 - 0.24 * sun),
-                (self.rider_blob.as_ref(), 0.5 - 0.2 * sun),
+                (self.rider_blob.as_ref(), 0.5 * (1.0 - sun)),
             ] {
+                if strength <= 0.0 {
+                    continue;
+                }
+                // Trees' patches have no length: round.
+                gl.vertex_attrib_2_f32(2, 0.0, 0.0);
                 if let Some(b) = b.filter(|b| b.instances > 0) {
                     p.f1(gl, "u_strength", strength);
                     gl.bind_vertex_array(Some(b.vao));

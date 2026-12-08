@@ -1118,13 +1118,19 @@ void main() {}
 
 pub const BLOB_VS: &str = r#"
 in vec2 a_corner;
-in vec4 i_shadow;   // centre (3), radius
+in vec4 i_shadow;   // centre (3), radius (half the width, if long)
+in vec2 i_long;     // half the length along the ground, or none for round
 uniform mat4 u_vp;
 out vec2 v_uv;
 out vec3 v_pos;
 void main() {
     v_uv = a_corner;
     vec3 p = i_shadow.xyz + vec3(a_corner.x, 0.0, a_corner.y) * i_shadow.w;
+    if (dot(i_long, i_long) > 0.0) {
+        vec2 side = normalize(vec2(-i_long.y, i_long.x)) * i_shadow.w;
+        vec2 o = i_long * a_corner.y + side * a_corner.x;
+        p = i_shadow.xyz + vec3(o.x, 0.0, o.y);
+    }
     v_pos = p;
     gl_Position = u_vp * vec4(p, 1.0);
 }
