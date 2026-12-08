@@ -291,6 +291,8 @@ impl Room {
             r.conn = conn;
             r.tx = Some(tx);
             r.held_until = None;
+            // A new connection is a new link: measure it afresh.
+            r.rtt.reset();
         }
         let me = g.riders[idx].slot;
         let roster = Roster {
@@ -969,5 +971,35 @@ mod tests {
             calls.load(Ordering::Relaxed) >= 3,
             "the repeat was drawn and refused"
         );
+    }
+
+    #[test]
+    fn a_rider_who_rejoins_is_measured_afresh() {
+        let place = RoutePlace {
+            fingerprint: 1,
+            span_cm: 1_000_000,
+            is_loop: false,
+            route_ref: None,
+        };
+        let room = Room::new(RoomKind::OpenRoad, place, String::new());
+        let id = Ident {
+            install_id: 9,
+            name: "Ann".into(),
+            kit: None,
+        };
+        let (tx, _rx) = mpsc::channel(8);
+        let slot = room.admit(&id, 1, tx, 10).unwrap();
+        room.on_rtt(slot, 1, 900.0);
+        let up = |room: &Room| lock(&room.inner).riders[0].rtt.uplink_ms();
+        assert_eq!(up(&room), 450);
+        // The old connection dies and the rider comes back on a new one.
+        let (tx, _rx2) = mpsc::channel(8);
+        assert_eq!(room.admit(&id, 2, tx, 10), Some(slot));
+        assert_eq!(up(&room), 0);
+        // A late Pong of the old connection is not taken.
+        room.on_rtt(slot, 1, 900.0);
+        assert_eq!(up(&room), 0);
+        room.on_rtt(slot, 2, 60.0);
+        assert_eq!(up(&room), 30);
     }
 }

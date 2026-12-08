@@ -408,6 +408,8 @@ pub struct Ride {
     /// Metres to the rider ahead you are drafting behind, if "Draft behind
     /// other riders" is on and there is one: set by the app each frame.
     pub pack: Option<f64>,
+    /// The saving in `draft` comes from the rider ahead, not the companion.
+    pub pack_draft: bool,
     next_sample: f64,
     idle_for: f64,
     last_ele: Option<f64>,
@@ -474,6 +476,7 @@ impl Ride {
             companion_pedalling: false,
             draft: 0.0,
             pack: None,
+            pack_draft: false,
             next_sample: 0.0,
             idle_for: 0.0,
             last_ele: None,
@@ -693,7 +696,9 @@ impl Ride {
                 0.0
             };
             // The better of the two shelters, never both.
-            self.draft = companion.max(self.pack.map_or(0.0, draft_saving));
+            let pack = self.pack.map_or(0.0, draft_saving);
+            self.pack_draft = pack > companion;
+            self.draft = companion.max(pack);
             if trainer.is_none() {
                 let mine = Physics {
                     cda: phys.cda * (1.0 - self.draft) as f32,
@@ -1767,6 +1772,10 @@ mod tests {
     /// The draft taken by a ride after a few steps with a pacer `gap` m
     /// ahead (`None`: alone) and/or a rider `pack` m ahead.
     fn drafted(gap: Option<f64>, pack: Option<f64>, drafting: bool) -> f64 {
+        drafted_ride(gap, pack, drafting).draft
+    }
+
+    fn drafted_ride(gap: Option<f64>, pack: Option<f64>, drafting: bool) -> Ride {
         let r = &route::builtin()[1];
         let live = Live {
             power: 200.0,
@@ -1791,7 +1800,7 @@ mod tests {
             ..phys()
         };
         ride.update(0.05, live, r, virt, 250.0, 1.0, false);
-        ride.draft
+        ride
     }
 
     #[test]
@@ -1818,6 +1827,17 @@ mod tests {
         // Pacer drafting off: the rider still shelters you; and the pacer
         // is not counted.
         assert_eq!(drafted(Some(1.0), Some(10.0), false), far);
+    }
+
+    #[test]
+    fn the_ride_says_whose_shelter_it_is_using() {
+        // The rider ahead is closer than the pacer: theirs.
+        assert!(drafted_ride(Some(10.0), Some(1.0), true).pack_draft);
+        // The pacer is closer: not theirs, and with none at all, not theirs.
+        assert!(!drafted_ride(Some(1.0), Some(10.0), true).pack_draft);
+        assert!(!drafted_ride(None, None, true).pack_draft);
+        // The pacer's drafting off: the rider's shelter is the only one.
+        assert!(drafted_ride(Some(1.0), Some(10.0), false).pack_draft);
     }
 
     #[test]

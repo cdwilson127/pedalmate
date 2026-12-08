@@ -13,6 +13,10 @@ const LOOK_AHEAD: f64 = 2.0;
 const EASE: f64 = 0.8;
 /// A rider this far (metres) from where they are guessed to be jumps there.
 const SNAP: f64 = 25.0;
+/// A rider who has stopped settles on their place within this many metres
+/// (even backwards, past where the guess ran on), over `STOP_EASE` seconds.
+const STOP_NEAR: f64 = 10.0;
+const STOP_EASE: f64 = 0.4;
 /// Seconds unheard before a rider is let go.
 const LET_GO: f64 = 15.0;
 /// Name tags show over this many of the nearest riders (hidden ones never
@@ -28,6 +32,8 @@ pub const PACK_RANGE: f64 = 15.0;
 /// A real rider not heard from for this long (seconds) is not one to
 /// draft: their place is a guess by then (`LOOK_AHEAD` is 2 s).
 const PACK_STALE: f64 = 3.0;
+/// A rider ahead gives shelter only while moving faster than this (m/s).
+const PACK_MOVING: f64 = 1.0;
 /// A reaction's bubble is full strength within `BUBBLE_FULL` metres of you
 /// and gone by `BUBBLE_GONE`: further out than a name tag, as a wave is
 /// worth seeing from a little way off.
@@ -394,7 +400,7 @@ impl Riders {
         let way = if me_back { -1.0 } else { 1.0 };
         let mut best: Option<Pack> = None;
         for (&id, r) in &self.riders {
-            if r.last.back != me_back || r.last.paused {
+            if r.last.back != me_back || r.last.paused || r.last.speed <= PACK_MOVING {
                 continue;
             }
             let gap = way * (r.shown_d - me_d);
@@ -553,22 +559,30 @@ impl Riders {
             } else if gap.abs() > SNAP {
                 r.shown_d = guess;
             } else {
-                // Move at the rider's own speed and ease only what is left
-                // of the gap: easing alone trails a moving rider by their
-                // speed times `EASE`, metres behind where they are.
-                let way = if r.last.back { -1.0 } else { 1.0 };
-                let carry = if r.running(now) {
-                    way * r.last.speed * dt
+                // Move as far as the guess moved this frame and ease only
+                // what is left of the gap: easing alone trails a moving
+                // rider by their speed times `EASE`, metres behind where
+                // they are. (The gap is measured after the guess moved, so
+                // its own advance is taken out of it.)
+                let running = r.running(now);
+                if !running && gap.abs() < STOP_NEAR {
+                    // Paused, finished or gone quiet, and close: settle on
+                    // the guess, backwards if the rider ran on past it.
+                    r.shown_d += gap * (1.0 - (-dt / STOP_EASE).exp());
                 } else {
-                    0.0
-                };
-                // Never backwards: a rider who slows is eased to a stop.
-                let step = gap * k + carry;
-                r.shown_d += if r.last.back {
-                    step.min(0.0)
-                } else {
-                    step.max(0.0)
-                };
+                    let advance = if running {
+                        r.guess(now) - r.guess(now - dt)
+                    } else {
+                        0.0
+                    };
+                    // Never backwards: a rider who slows is eased to a stop.
+                    let step = advance + (gap - advance) * k;
+                    r.shown_d += if r.last.back {
+                        step.min(0.0)
+                    } else {
+                        step.max(0.0)
+                    };
+                }
             }
             if !r.virt {
                 r.shown_lateral += (r.last.lateral - r.shown_lateral) * k;
@@ -705,18 +719,18 @@ mod tests {
     fn the_pack_is_the_nearest_rider_ahead_going_your_way() {
         let mut r = Riders::default();
         assert_eq!(pack_of(&r, 100.0), None);
-        r.apply(update(1, 112.0, 0.0), Dress::default());
-        r.apply(update(2, 104.0, 0.0), Dress::default());
-        r.apply(update(3, 90.0, 0.0), Dress::default());
+        r.apply(update(1, 112.0, 8.0), Dress::default());
+        r.apply(update(2, 104.0, 8.0), Dress::default());
+        r.apply(update(3, 90.0, 8.0), Dress::default());
         assert_eq!(pack_of(&r, 100.0), Some((2, 4.0)));
         // Level with you or behind is nobody; 15 m is the edge.
         assert_eq!(pack_of(&r, 104.0), Some((1, 8.0)));
         assert_eq!(pack_of(&r, 112.0), None);
         let mut edge = Riders::default();
-        edge.apply(update(1, 115.0, 0.0), Dress::default());
+        edge.apply(update(1, 115.0, 8.0), Dress::default());
         assert_eq!(pack_of(&edge, 100.0), Some((1, 15.0)));
         let mut past = Riders::default();
-        past.apply(update(1, 115.5, 0.0), Dress::default());
+        past.apply(update(1, 115.5, 8.0), Dress::default());
         assert_eq!(pack_of(&past, 100.0), None);
     }
 
@@ -725,11 +739,11 @@ mod tests {
         let mut r = Riders::default();
         let mut oncoming = update(1, 105.0, 5.0);
         oncoming.back = true;
-        let mut held = update(3, 106.0, 0.0);
+        let mut held = update(3, 106.0, 8.0);
         held.held = true;
-        let mut paused = update(4, 107.0, 0.0);
+        let mut paused = update(4, 107.0, 8.0);
         paused.paused = true;
-        for u in [oncoming, update(2, 108.0, 0.0), held, paused] {
+        for u in [oncoming, update(2, 108.0, 2.0), held, paused] {
             r.apply(u, Dress::default());
         }
         // Only the plain rider; the others are skipped.
@@ -745,7 +759,7 @@ mod tests {
         assert_eq!(pack_of(&r, 100.0), None);
         // Riding back, you shelter behind riders going back, lower down.
         let mut back = Riders::default();
-        let mut u = update(7, 95.0, 0.0);
+        let mut u = update(7, 95.0, 8.0);
         u.back = true;
         back.apply(u, Dress::default());
         assert_eq!(back.pack_ahead(100.0, true).map(|p| p.gap), Some(5.0));
@@ -755,7 +769,7 @@ mod tests {
     #[test]
     fn a_virtual_rider_ahead_is_the_pack_and_is_never_stale() {
         let mut r = Riders::default();
-        r.apply_virtual(update(900, 103.0, 0.0), Dress::default(), "Bot");
+        r.apply_virtual(update(900, 103.0, 8.0), Dress::default(), "Bot");
         assert_eq!(pack_of(&r, 100.0), Some((900, 3.0)));
         run(&mut r, 6.0);
         assert_eq!(pack_of(&r, 100.0), Some((900, 3.0)));
@@ -827,6 +841,65 @@ mod tests {
         // After 10 s: close behind the true 200 m (the easing lags a little
         // behind the guess), not jumping about.
         assert!((190.0..203.0).contains(&r.shown(1)), "{}", r.shown(1));
+    }
+
+    #[test]
+    fn a_rider_who_stops_is_shown_where_they_stopped() {
+        // 10 m/s, then paused at 200 m: the guess had run on, the shown
+        // rider settles on the real stop within 2 s, backwards if need be.
+        let mut r = Riders::default();
+        let mut t = 0.0;
+        for frame in 0..(10 * 60) {
+            if frame % 30 == 0 {
+                r.apply(update(1, 100.0 + 10.0 * t, 10.0), Dress::default());
+            }
+            r.step(1.0 / 60.0);
+            t += 1.0 / 60.0;
+        }
+        let stop = 100.0 + 10.0 * t + 3.0;
+        let mut u = update(1, stop, 0.0);
+        u.paused = true;
+        r.apply(u, Dress::default());
+        run(&mut r, 2.0);
+        assert!((r.shown(1) - stop).abs() < 0.3, "{} vs {stop}", r.shown(1));
+        // A pause update that arrives behind where the rider was shown.
+        let mut r = Riders::default();
+        r.apply(update(2, 100.0, 10.0), Dress::default());
+        run(&mut r, 1.5);
+        let mut u = update(2, 108.0, 0.0);
+        u.paused = true;
+        r.apply(u, Dress::default());
+        run(&mut r, 2.0);
+        assert!((r.shown(2) - 108.0).abs() < 0.3, "{}", r.shown(2));
+    }
+
+    #[test]
+    fn a_stalled_frame_does_not_count_the_ride_twice() {
+        for dt in [0.5, 1.0] {
+            let mut r = Riders::default();
+            let mut t = 0.0;
+            let mut worst = 0.0f64;
+            for i in 0..40 {
+                r.apply(update(1, 100.0 + 10.0 * t, 10.0), Dress::default());
+                r.step(dt);
+                t += dt;
+                if i > 3 {
+                    worst = worst.max((r.shown(1) - (100.0 + 10.0 * t)).abs());
+                }
+            }
+            assert!(worst < 0.5, "dt {dt}: {worst} m off");
+        }
+    }
+
+    #[test]
+    fn a_stopped_rider_gives_no_shelter() {
+        let mut r = Riders::default();
+        r.apply(update(1, 105.0, 0.0), Dress::default());
+        assert_eq!(pack_of(&r, 100.0), None);
+        r.apply(update(1, 105.0, 0.9), Dress::default());
+        assert_eq!(pack_of(&r, 100.0), None);
+        r.apply(update(1, 105.0, 1.5), Dress::default());
+        assert_eq!(pack_of(&r, 100.0), Some((1, 5.0)));
     }
 
     #[test]
