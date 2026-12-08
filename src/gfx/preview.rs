@@ -299,9 +299,11 @@ impl GpuWorld {
         });
     }
 
-    /// The aero bike's pieces for this bottle colour (built once for each;
-    /// the frame is painted as it is placed): the full bike, and the lighter
-    /// one other riders ride.
+    /// The aero bike's pieces for this bottle colour: the full bike, and the
+    /// lighter one other riders ride. Every frame and wheels pair is built
+    /// the first time (about 8 ms for all 16, 15 MB), so a rider turning up
+    /// on a pair nobody has ridden yet cannot hitch a frame. The frame is
+    /// painted as it is placed.
     pub(super) fn aero_pieces(
         &mut self,
         bottle: [u8; 3],
@@ -309,20 +311,21 @@ impl GpuWorld {
         wheels: aero_bike::Wheels,
     ) -> &[aero_bike::Pieces; 2] {
         if self.aero.as_ref().is_none_or(|a| a.0 != bottle) {
-            self.aero = Some((bottle, HashMap::new()));
+            let linear = srgb(bottle[0], bottle[1], bottle[2]);
+            let all = aero_bike::Model::ALL
+                .into_iter()
+                .flat_map(|m| aero_bike::Wheels::ALL.into_iter().map(move |w| (m, w)))
+                .map(|(m, w)| {
+                    let pair = [
+                        aero_bike::Pieces::with(linear, false, m, w),
+                        aero_bike::Pieces::with(linear, true, m, w),
+                    ];
+                    ((m, w), pair)
+                })
+                .collect();
+            self.aero = Some((bottle, all));
         }
-        let bottle_linear = srgb(bottle[0], bottle[1], bottle[2]);
-        self.aero
-            .as_mut()
-            .unwrap()
-            .1
-            .entry((model, wheels))
-            .or_insert_with(|| {
-                [
-                    aero_bike::Pieces::with(bottle_linear, false, model, wheels),
-                    aero_bike::Pieces::with(bottle_linear, true, model, wheels),
-                ]
-            })
+        &self.aero.as_ref().unwrap().1[&(model, wheels)]
     }
 }
 

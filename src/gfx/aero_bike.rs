@@ -69,6 +69,10 @@ pub enum Model {
     Climbing,
 }
 
+impl Model {
+    pub const ALL: [Model; 2] = [Model::Aero, Model::Climbing];
+}
+
 /// The wheels: the numbers are `catalogue::WHEELS`' ids. Today's aero bike
 /// rides `Deep`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -84,7 +88,6 @@ pub enum Wheels {
 }
 
 impl Wheels {
-    #[cfg_attr(not(test), allow(dead_code))]
     pub const ALL: [Wheels; 4] = [
         Wheels::Alloy,
         Wheels::Carbon,
@@ -611,6 +614,15 @@ impl Pieces {
     #[cfg_attr(not(test), allow(dead_code))]
     pub fn new(bottle: V3, far: bool) -> Pieces {
         Pieces::with(bottle, far, Model::Aero, Wheels::Deep)
+    }
+
+    /// What the pieces hold, in bytes of vertex data.
+    #[cfg(test)]
+    fn bytes(&self) -> usize {
+        let meshes = [&self.paint, &self.still, &self.cranks, &self.cap]
+            .into_iter()
+            .chain(self.wheels.iter());
+        meshes.map(|m| m.v.len() * 4).sum()
     }
 
     /// The same round `model`, on `wheels`.
@@ -1851,6 +1863,30 @@ mod tests {
                 .fold(f32::MAX, f32::min);
             assert!(near < 0.03, "pedal {near} m from the foot");
         }
+    }
+
+    /// What building every pair of frame and wheels costs (run by hand:
+    /// `cargo test --release prebuild_cost -- --ignored --nocapture`).
+    #[test]
+    #[ignore]
+    fn prebuild_cost() {
+        let wheels = Wheels::ALL;
+        let t = std::time::Instant::now();
+        let mut bytes = 0;
+        let mut n = 0;
+        for model in Model::ALL {
+            for w in wheels {
+                for far in [false, true] {
+                    bytes += Pieces::with(BOTTLE, far, model, w).bytes();
+                    n += 1;
+                }
+            }
+        }
+        println!(
+            "{n} Pieces built in {:.1} ms, {:.2} MB of vertices",
+            t.elapsed().as_secs_f64() * 1e3,
+            bytes as f64 / 1e6
+        );
     }
 
     /// The bike built once and placed each frame (`Pieces`) is the bike
