@@ -2255,7 +2255,7 @@ checksum = "73072a9470554c8e794778acece2312661218aaabb635600957d952cf01c716e"
 
 [[package]]
 name = "pedalmate"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "btleplug",
@@ -2282,6 +2282,7 @@ dependencies = [
  "uuid",
  "webpki-roots",
  "windows-sys 0.61.2",
+ "winit",
  "winresource",
 ]
 

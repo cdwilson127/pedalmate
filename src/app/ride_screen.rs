@@ -638,18 +638,45 @@ impl App {
         );
         scene.cap = self.cap_arg;
         scene.swing = self.cam_swing;
-        let quality = self.quality_arg.unwrap_or(self.store.settings.gfx_quality);
         let plan = self.hud_plan(view, controls);
         let gpu = self.store.settings.gpu_3d && self.gpu_capable && self.gpu.error().is_none();
         let clip = painter.with_clip_rect(view);
         if gpu {
             let s = &self.store.settings;
+            // `--quality` (this run only) sets the level and its graphics.
+            let (level, graphics) = match self.quality_arg {
+                Some(q) => (q, q.graphics()),
+                None => (s.gfx_quality, s.graphics()),
+            };
             let scale = match s.resolution {
-                0 => quality.render_scale(),
+                0 => level.render_scale(),
                 pct => pct as f32 / 100.0,
             };
-            self.gpu
-                .draw(&clip, view, &scene, quality, scale, &plan.glass());
+            self.gpu.draw(
+                &clip,
+                view,
+                &scene,
+                crate::gfx::Detail {
+                    level,
+                    graphics,
+                    render_scale: scale,
+                },
+                &plan.glass(),
+            );
+            // A card over the view until the route's land is built (else
+            // the road would stand alone, or in the last route's land),
+            // fading as the land comes in.
+            self.land_cover = if self.gpu.land_ready() {
+                (self.land_cover - dt as f32 / LAND_FADE).max(0.0)
+            } else {
+                1.0
+            };
+            if self.land_cover > 0.0 {
+                let name = &self.routes[self.route_idx].name;
+                let time = ui.ctx().input(|i| i.time);
+                land_card(&clip, view, name, self.land_cover, time);
+                ui.ctx().request_repaint();
+            }
             if self.bench.is_some() {
                 let gpu_ms = self.gpu.gpu_ms();
                 let size = (
@@ -1575,5 +1602,39 @@ impl App {
             .collect();
         charts::live_chart(painter, chart, &p, &target, &hr, ftp, 600, theme::CARD);
         self.trainer_warning(painter, Self::banner_rect(rect, false));
+    }
+}
+
+/// Seconds the card over the 3D view takes to fade once the land is built.
+const LAND_FADE: f32 = 0.35;
+
+/// The card over the 3D view while the route's land is built: the route's
+/// name and three dots that pulse in turn, `cover` of the way opaque.
+fn land_card(painter: &egui::Painter, rect: Rect, route: &str, cover: f32, time: f64) {
+    let fade = |c: Color32| c.gamma_multiply(cover);
+    painter.rect_filled(rect, CornerRadius::ZERO, fade(theme::BG));
+    let c = rect.center();
+    painter.text(
+        c - Vec2::new(0.0, 22.0),
+        Align2::CENTER_CENTER,
+        route,
+        theme::bold(26.0),
+        fade(theme::TEXT),
+    );
+    painter.text(
+        c + Vec2::new(0.0, 12.0),
+        Align2::CENTER_CENTER,
+        "Laying out the land",
+        theme::medium(14.0),
+        fade(theme::TEXT_DIM),
+    );
+    for k in 0..3 {
+        let phase = (time * 2.4 - k as f64 * 0.45).rem_euclid(std::f64::consts::TAU);
+        let glow = 0.35 + 0.65 * (0.5 + 0.5 * phase.sin()) as f32;
+        painter.circle_filled(
+            c + Vec2::new((k as f32 - 1.0) * 14.0, 42.0),
+            3.5,
+            fade(theme::ACCENT.gamma_multiply(glow)),
+        );
     }
 }

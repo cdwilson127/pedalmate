@@ -78,18 +78,27 @@ impl Quality {
             cap: cap.unwrap_or(cap_default).max(1),
         }
     }
-    fn msaa(self) -> i32 {
+    /// The settings this level of detail stands for.
+    pub fn graphics(self) -> Graphics {
         match self {
-            Quality::High => 4,
-            Quality::Medium => 2,
-            Quality::Low => 0,
-        }
-    }
-    fn shadow_res(self) -> i32 {
-        match self {
-            Quality::High => 2048,
-            Quality::Medium => 1024,
-            Quality::Low => 0,
+            Quality::High => Graphics {
+                shadows: Graphics::SHARP,
+                grass: Graphics::FULL,
+                smoothing: 4,
+                trees: Graphics::FAR,
+            },
+            Quality::Medium => Graphics {
+                shadows: Graphics::SOFT,
+                grass: Graphics::SOME,
+                smoothing: 2,
+                trees: Graphics::MIDDLE,
+            },
+            Quality::Low => Graphics {
+                shadows: Graphics::OFF,
+                grass: Graphics::OFF,
+                smoothing: 0,
+                trees: Graphics::NEAR,
+            },
         }
     }
     /// The share of the view's width and height the world is drawn at. The
@@ -98,26 +107,6 @@ impl Quality {
         match self {
             Quality::High | Quality::Medium => 1.0,
             Quality::Low => 2.0 / 3.0,
-        }
-    }
-    /// Where trees change from their full meshes to cards (metres; every
-    /// tree's own is shifted by up to `LOD_JITTER` either way).
-    /// `VELOFORGE_CARD_AT=metres` overrides it, for trying distances.
-    fn tree_lod(self) -> TreeLod {
-        static CARD_AT: std::sync::OnceLock<Option<f32>> = std::sync::OnceLock::new();
-        let card_at = *CARD_AT.get_or_init(|| {
-            std::env::var("VELOFORGE_CARD_AT")
-                .ok()
-                .and_then(|v| v.parse::<f32>().ok())
-                .filter(|m| (20.0..1500.0).contains(m))
-        });
-        if let Some(card) = card_at {
-            return TreeLod { card };
-        }
-        match self {
-            Quality::High => TreeLod { card: 300.0 },
-            Quality::Medium => TreeLod { card: 200.0 },
-            Quality::Low => TreeLod { card: 150.0 },
         }
     }
     /// Levels of the blur pyramid (bloom and the frosted glass).
@@ -135,13 +124,116 @@ impl Quality {
             _ => 16,
         }
     }
-    fn grass(self) -> usize {
-        match self {
-            Quality::High => 30_000,
-            Quality::Medium => 13_000,
-            Quality::Low => 0,
+}
+
+/// The parts of the level of detail a rider can set on their own (the
+/// level sets them all; the glow, light shafts and resolution follow the
+/// level).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Graphics {
+    /// [`Self::OFF`], [`Self::SOFT`] or [`Self::SHARP`].
+    pub shadows: u8,
+    /// [`Self::OFF`], [`Self::SOME`] or [`Self::FULL`].
+    pub grass: u8,
+    /// Samples per pixel for smooth edges: 0, 2 or 4.
+    pub smoothing: u8,
+    /// How far trees stay whole before they become cards: [`Self::NEAR`],
+    /// [`Self::MIDDLE`] or [`Self::FAR`].
+    pub trees: u8,
+}
+
+impl Graphics {
+    /// Values of the settings: off, then lesser to greater.
+    pub const OFF: u8 = 0;
+    pub const SOFT: u8 = 1;
+    pub const SHARP: u8 = 2;
+    pub const SOME: u8 = 1;
+    pub const FULL: u8 = 2;
+    pub const NEAR: u8 = 0;
+    pub const MIDDLE: u8 = 1;
+    pub const FAR: u8 = 2;
+
+    /// Names of each setting's values, in order.
+    pub const SHADOWS: [&str; 3] = ["Off", "Soft", "Sharp"];
+    pub const GRASS: [&str; 3] = ["Off", "Some", "Full"];
+    pub const SMOOTHING: [(u8, &str); 3] = [(0, "Off"), (2, "2×"), (4, "4×")];
+    pub const TREES: [&str; 3] = ["Near", "Middle", "Far"];
+
+    /// The settings in a few words, e.g. for the benchmark's report.
+    pub fn describe(self) -> String {
+        let name = |names: &[&'static str; 3], v: u8| names[(v as usize).min(2)];
+        let smooth = Self::SMOOTHING
+            .iter()
+            .find(|s| s.0 == self.smoothing)
+            .map_or("?", |s| s.1);
+        format!(
+            "shadows {}, grass {}, edge smoothing {smooth}, whole trees {}",
+            name(&Self::SHADOWS, self.shadows),
+            name(&Self::GRASS, self.grass),
+            name(&Self::TREES, self.trees),
+        )
+    }
+
+    /// The level of detail these settings match, if any.
+    pub fn level(self) -> Option<Quality> {
+        Quality::ALL.into_iter().find(|q| q.graphics() == self)
+    }
+    fn msaa(self) -> i32 {
+        self.smoothing.min(8) as i32
+    }
+    fn shadow_res(self) -> i32 {
+        match self.shadows {
+            Self::OFF => 0,
+            Self::SOFT => 1024,
+            _ => 2048,
         }
     }
+    /// Texels across the close-up shadow map around your rider.
+    fn close_shadow_res(self) -> i32 {
+        match self.shadows {
+            Self::OFF => 0,
+            Self::SOFT => 512,
+            _ => 1024,
+        }
+    }
+    fn grass(self) -> usize {
+        match self.grass {
+            Self::OFF => 0,
+            Self::SOME => 13_000,
+            _ => 30_000,
+        }
+    }
+    /// Where trees change from their full meshes to cards (metres; every
+    /// tree's own is shifted by up to `LOD_JITTER` either way).
+    /// `VELOFORGE_CARD_AT=metres` overrides it, for trying distances.
+    fn tree_lod(self) -> TreeLod {
+        static CARD_AT: std::sync::OnceLock<Option<f32>> = std::sync::OnceLock::new();
+        let card_at = *CARD_AT.get_or_init(|| {
+            std::env::var("VELOFORGE_CARD_AT")
+                .ok()
+                .and_then(|v| v.parse::<f32>().ok())
+                .filter(|m| (20.0..1500.0).contains(m))
+        });
+        if let Some(card) = card_at {
+            return TreeLod { card };
+        }
+        let card = match self.trees {
+            Self::NEAR => 150.0,
+            Self::MIDDLE => 200.0,
+            _ => 300.0,
+        };
+        TreeLod { card }
+    }
+}
+
+/// What the 3D view is asked to draw: the level of detail, the parts of it
+/// set on their own, and the share of the view's width and height the world
+/// is drawn at.
+#[derive(Debug, Clone, Copy)]
+pub struct Detail {
+    pub level: Quality,
+    pub graphics: Graphics,
+    pub render_scale: f32,
 }
 
 /// A HUD panel the 3D view frosts the glass behind: rectangle and corner
@@ -424,6 +516,35 @@ impl Drop for FrameData {
     }
 }
 
+/// Half the width of the close-up shadow map around your rider (metres).
+/// Seen from the sun a shadow covers the same spot as what casts it, so
+/// this only has to hold the rider and bike, whatever the sun's height.
+/// Along the rays it reaches 40 m each way, for the long shadows of a low
+/// sun.
+const CLOSE_RADIUS: f32 = 1.8;
+/// How far along the sun's rays the close-up map reaches, each way (metres).
+const CLOSE_DEPTH: f32 = 40.0;
+/// How much wider a shadow's soft edge grows per metre from what casts it:
+/// the sun's own width (half a degree) and a little more, to sit with the
+/// softer shadows of the rest of the view.
+const SUN_SOFTNESS: f32 = 0.016;
+
+/// The sun's view of the few metres around `centre` (the middle of your
+/// rider), for the close-up shadow map, and the size of one of its texels.
+fn close_cascade(centre: V3, sun: V3, res: f32) -> (M4, f32) {
+    let up = if sun[1].abs() > 0.95 {
+        [1.0, 0.0, 0.0]
+    } else {
+        [0.0, 1.0, 0.0]
+    };
+    let view = look_at(add(centre, sun), centre, up);
+    let r = CLOSE_RADIUS;
+    (
+        mul(&ortho(-r, r, -r, r, -CLOSE_DEPTH, CLOSE_DEPTH), &view),
+        2.0 * r / res.max(1.0),
+    )
+}
+
 /// Everything the GPU needs for one frame.
 struct FrameData {
     vp: M4,
@@ -458,6 +579,7 @@ struct FrameData {
     /// Camera velocity, for rain streaks.
     cam_vel: V3,
     quality: Quality,
+    graphics: Graphics,
     /// Share of the view's width and height the world is drawn at.
     render_scale: f32,
     /// HUD panels relative to the view's top left corner, in points.
@@ -467,9 +589,18 @@ struct FrameData {
     lamp_dir: V3,
     light_vp: [M4; 2],
     shadow_texels: [f32; 2],
+    /// The close-up shadow map around your rider (`close_cascade`), and
+    /// its texel size, or none when you are not drawn.
+    close_vp: Option<(M4, f32)>,
+    /// How many of `rider`'s vertices are your own bike (it comes first):
+    /// your rider casts into the close-up map only.
+    own_bike: usize,
     terrain: Option<Arc<TerrainData>>,
     /// New distant land to upload, when there is some.
     far: Option<Arc<FarData>>,
+    /// The route drawn: distant land and mountains built for another are
+    /// not drawn.
+    route_id: String,
 }
 
 struct CurrentTerrain {
@@ -741,6 +872,15 @@ impl GpuWorld {
         self.gl.lock().map(|g| g.land_uploads).unwrap_or(0)
     }
 
+    /// What arrived on the graphics card since the last call, in plain
+    /// words (for `--bench`).
+    pub fn take_events(&self) -> Vec<String> {
+        self.gl
+            .lock()
+            .map(|mut g| std::mem::take(&mut g.events))
+            .unwrap_or_default()
+    }
+
     /// Milliseconds the computer spent on the last frame: preparing it, and
     /// issuing its drawing commands (for `--bench`).
     pub fn cpu_ms(&self) -> (f32, f32) {
@@ -748,32 +888,8 @@ impl GpuWorld {
         (self.prep_ms, paint)
     }
 
-    pub fn draw(
-        &mut self,
-        painter: &egui::Painter,
-        rect: Rect,
-        scene: &Scene,
-        quality: Quality,
-        render_scale: f32,
-        glass: &[Glass],
-    ) {
-        let t0 = std::time::Instant::now();
-        self.prepare(painter, rect, scene, quality, render_scale, glass);
-        self.prep_ms = t0.elapsed().as_secs_f32() * 1000.0;
-    }
-
-    fn prepare(
-        &mut self,
-        painter: &egui::Painter,
-        rect: Rect,
-        scene: &Scene,
-        quality: Quality,
-        render_scale: f32,
-        glass: &[Glass],
-    ) {
-        let (route, dt) = (scene.route, scene.dt);
-        let d = scene.riders.first().map(|r| r.d).unwrap_or(0.0);
-        self.time += dt;
+    /// Ride `route` from here on: what was built for another is let go.
+    fn set_route(&mut self, route: &Route) {
         if self
             .route
             .as_ref()
@@ -785,6 +901,61 @@ impl GpuWorld {
             self.pending = false;
             self.initialised = false;
         }
+    }
+
+    /// Start building the land for riding `route` from `d` metres along
+    /// it, seen from `camera`, before the 3D view shows it (from Home, say),
+    /// so it is there sooner. Does nothing once it is built or on its way.
+    pub fn start_land(&mut self, route: &Route, d: f64, camera: crate::world::Camera) {
+        self.set_route(route);
+        if self.terrain.is_some() || self.pending {
+            return;
+        }
+        // Where `draw` would ask for it on the first frame.
+        let ([cx, _, cz], target) = camera.rig(route, d, crate::world::LANE, 0.0);
+        let ahead = look_ahead(cx, cz, (target[0] - cx).atan2(target[2] - cz));
+        if let Some(r) = &self.route {
+            self.worker.request(r.clone(), ahead.0, ahead.1, true);
+            self.pending = true;
+        }
+    }
+
+    /// Whether the land of the route last drawn is there to be seen (until
+    /// it is, the view shows the previous route's land or none).
+    pub fn land_ready(&self) -> bool {
+        self.terrain.is_some()
+    }
+
+    pub fn draw(
+        &mut self,
+        painter: &egui::Painter,
+        rect: Rect,
+        scene: &Scene,
+        detail: Detail,
+        glass: &[Glass],
+    ) {
+        let t0 = std::time::Instant::now();
+        self.prepare(painter, rect, scene, detail, glass);
+        self.prep_ms = t0.elapsed().as_secs_f32() * 1000.0;
+    }
+
+    fn prepare(
+        &mut self,
+        painter: &egui::Painter,
+        rect: Rect,
+        scene: &Scene,
+        detail: Detail,
+        glass: &[Glass],
+    ) {
+        let Detail {
+            level: quality,
+            graphics,
+            render_scale,
+        } = detail;
+        let (route, dt) = (scene.route, scene.dt);
+        let d = scene.riders.first().map(|r| r.d).unwrap_or(0.0);
+        self.time += dt;
+        self.set_route(route);
         let route_arc = self.route.clone().unwrap();
 
         // --- camera (world space: x east, z north) ----------------------
@@ -825,7 +996,9 @@ impl GpuWorld {
             Some(t) => needs_new_window(ahead, (t.ox, t.oz)),
         };
         if needs && !self.pending {
-            self.worker.request(route_arc.clone(), ahead.0, ahead.1);
+            let hurry = self.terrain.is_none();
+            self.worker
+                .request(route_arc.clone(), ahead.0, ahead.1, hurry);
             self.pending = true;
         }
         let mut upload = None;
@@ -1011,6 +1184,7 @@ impl GpuWorld {
             .and_then(|mut pool| pool.pop())
             .unwrap_or_default();
         let mut rider_shadow = Vec::new();
+        let (mut own_bike, mut own_centre) = (0, None);
         let mut tags = Vec::new();
         let (mut lamp_pos, mut lamp_dir) = ([0.0; 3], [0.0, 0.0, -1.0]);
         // Who is drawn, and how much of them: you, then the nearest.
@@ -1142,7 +1316,20 @@ impl GpuWorld {
             } else {
                 skins.push(skin);
             }
-            rider_shadow.extend_from_slice(&[pos[0], pos[1] + 0.02, pos[2], 0.9]);
+            if i == 0 && !coarse {
+                own_bike = rider.len() / mesh::VERTEX_STRIDE;
+                own_centre = Some(add(pos, scale(up_r, 0.9)));
+            }
+            // An oval along the bike: wheels 1 m apart, 0.66 m across.
+            let along = norm([fwd_r[0], 0.0, fwd_r[2]]);
+            rider_shadow.extend_from_slice(&[
+                pos[0],
+                pos[1] + 0.02,
+                pos[2],
+                0.33,
+                along[0] * 0.95,
+                along[2] * 0.95,
+            ]);
             if i == 0 {
                 lamp_pos = add(add(pos, scale(up_r, 1.0)), scale(fwd_r, 0.7));
                 lamp_dir = norm(add(scale(fwd_r, 14.0), scale(up_r, -1.1)));
@@ -1407,10 +1594,14 @@ impl GpuWorld {
             None => (-1.0e9, 1.0e9),
         };
         let (light_vp, shadow_texels) =
-            shadow_cascades(eye, fwd, look.sun_dir, quality.shadow_res() as f32);
+            shadow_cascades(eye, fwd, look.sun_dir, graphics.shadow_res() as f32);
+        let close_vp =
+            own_centre.map(|c| close_cascade(c, look.sun_dir, graphics.close_shadow_res() as f32));
         let frame = FrameData {
             light_vp,
             shadow_texels,
+            close_vp,
+            own_bike,
             vp,
             inv_vp,
             cam: eye,
@@ -1436,6 +1627,7 @@ impl GpuWorld {
             rider_shadow,
             cam_vel,
             quality,
+            graphics,
             render_scale: render_scale.clamp(0.25, 1.0),
             glass: glass
                 .iter()
@@ -1456,6 +1648,7 @@ impl GpuWorld {
             lamp_dir,
             terrain: upload,
             far,
+            route_id: route.id.clone(),
         };
 
         let state = self.gl.clone();
@@ -1553,14 +1746,18 @@ struct Targets {
     /// Floating point colour; otherwise the scene shaders encode for the
     /// screen themselves.
     hdr: bool,
-    /// The scene is drawn here (multisampled where possible)...
+    /// The scene is drawn here: into multisampled buffers when its edges
+    /// are smoothed...
     scene_fbo: glow::Framebuffer,
-    scene_color: glow::Renderbuffer,
-    scene_depth: glow::Renderbuffer,
-    /// ...and resolved into textures that later passes read.
+    /// ...and resolved into textures that later passes read (without
+    /// smoothing it is drawn into them, `scene_fbo` being this).
     resolve_fbo: glow::Framebuffer,
     color_tex: glow::Texture,
     depth_tex: glow::Texture,
+    /// Without smoothing, a copy of the scene for the water to look into.
+    water_copy: Option<SceneCopy>,
+    /// Everything above, to delete.
+    made: Made,
     /// Progressively smaller and blurrier copies of the scene.
     down: Vec<Target>,
     up: Vec<Target>,
@@ -1571,10 +1768,64 @@ struct Targets {
     rays: Target,
 }
 
+struct SceneCopy {
+    fbo: glow::Framebuffer,
+    color: glow::Texture,
+    depth: glow::Texture,
+}
+
+/// GL objects made together, deleted together.
+#[derive(Default)]
+struct Made {
+    fbos: Vec<glow::Framebuffer>,
+    textures: Vec<glow::Texture>,
+    renderbuffers: Vec<glow::Renderbuffer>,
+}
+
+impl Made {
+    unsafe fn delete(&self, gl: &glow::Context) {
+        unsafe {
+            for &f in &self.fbos {
+                gl.delete_framebuffer(f);
+            }
+            for &t in &self.textures {
+                gl.delete_texture(t);
+            }
+            for &r in &self.renderbuffers {
+                gl.delete_renderbuffer(r);
+            }
+        }
+    }
+}
+
 struct ShadowMaps {
     res: i32,
-    fbo: [glow::Framebuffer; 2],
-    tex: [glow::Texture; 2],
+    /// The two cascades, then the close-up map around your rider.
+    fbo: [glow::Framebuffer; 3],
+    tex: [glow::Texture; 3],
+    close_res: i32,
+}
+
+/// How strong the shafts of light are this frame (0: none drawn), and where
+/// the sun is in the picture (0..1 across and up).
+fn sun_rays(f: &FrameData, hdr: bool) -> (f32, [f32; 2]) {
+    let sun_clip = transform(
+        &f.vp,
+        [
+            f.cam[0] + f.sun[0] * 1000.0,
+            f.cam[1] + f.sun[1] * 1000.0,
+            f.cam[2] + f.sun[2] * 1000.0,
+            1.0,
+        ],
+    );
+    if sun_clip[3] > 0.0 && hdr && f.quality != Quality::Low {
+        let (x, y) = (sun_clip[0] / sun_clip[3], sun_clip[1] / sun_clip[3]);
+        let off = x.abs().max(y.abs());
+        let rays = f.look.rays * (1.0 - ((off - 0.9) / 0.8).clamp(0.0, 1.0));
+        (rays, [x * 0.5 + 0.5, y * 0.5 + 0.5])
+    } else {
+        (0.0, [0.5, 0.5])
+    }
 }
 
 /// How far a tree's shadow can reach along the ground with the sun at
@@ -1688,6 +1939,8 @@ struct GlState {
     pub error: Option<String>,
     programs: HashMap<&'static str, Program>,
     sky_vao: Option<glow::VertexArray>,
+    /// A 1 x 1 picture for [`Self::touch`].
+    touch_target: Option<Target>,
     terrain: Option<Buffers>,
     /// The distant land (`FarData`), its vertices moved to the render
     /// origin they were uploaded for.
@@ -1717,6 +1970,12 @@ struct GlState {
     shadow_cards: Vec<Buffers>,
     card_tex: Option<Vec<[glow::Texture; 3]>>,
     card_tex_failed: bool,
+    /// The cards' textures handed over so far, one a frame.
+    card_upload: Vec<glow::Texture>,
+    /// Room on the graphics card for every card texture, made before the
+    /// pictures are ready (while the land is still being built, out of
+    /// sight): the driver finding 150 MB is what stuttered, not the copying.
+    card_room: Vec<glow::Texture>,
     /// Each tree's level of detail, by where it stands in the world (in
     /// tenths of a metre), and the frame count for forgetting trees no
     /// longer in view.
@@ -1727,7 +1986,7 @@ struct GlState {
     grass: Vec<Buffers>,
     /// The sparse ring of grass around the dense patch.
     grass_ring: Vec<Buffers>,
-    grass_for: Option<Quality>,
+    grass_for: Option<usize>,
     rain: Option<Buffers>,
     /// Terrain heights for placing grass: height, road distance, forest.
     height_tex: Option<glow::Texture>,
@@ -1737,6 +1996,8 @@ struct GlState {
     /// Off-screen rendering is not possible here: draw straight to the screen.
     direct: bool,
     shadow_maps: Option<ShadowMaps>,
+    /// Reads a shadow map's depths rather than comparing them.
+    depth_sampler: Option<glow::Sampler>,
     /// Cloud shadows for the deck above the view, made once per frame.
     cloud_map: Option<Target>,
     cloud_map_failed: bool,
@@ -1769,6 +2030,12 @@ struct GlState {
     paint_ms: f32,
     /// How many times the land has been uploaded (for `--bench`).
     land_uploads: u32,
+    /// What arrived on the graphics card since the benchmark last asked:
+    /// uploads and new buffers, to name the cause of a slow frame.
+    events: Vec<String>,
+    /// Whether the cards of distant trees have been drawn yet.
+    cards_drawn: bool,
+
     /// The land as drawn, for where shadows fall on it.
     land: Option<Arc<TerrainData>>,
     /// GPU timestamps around egui's drawing and the 3D view (for `--bench`).
@@ -1796,9 +2063,15 @@ const MARK_END: usize = 3;
 
 /// Stages of a frame timed on the GPU: shadows, trees and objects, ground
 /// and road (with the mountains), grass, the rest of the scene (shadow
-/// blobs, sky, water, rain), and the finishing pass.
-pub const STAGES: usize = 6;
-const STAGE_FINISHING: usize = 5;
+/// blobs, sky, water, rain), and the finishing pass in four: resolving the
+/// smoothed scene, the blur pyramid (glow and frosted glass), the light
+/// shafts, and combining it all onto the screen.
+pub const STAGES: usize = 9;
+/// The first of the finishing pass's stages.
+pub const STAGE_FINISHING: usize = 5;
+const STAGE_BLUR: usize = 6;
+const STAGE_RAYS: usize = 7;
+const STAGE_COMBINE: usize = 8;
 
 /// GPU timer queries for the stages of a frame, a few frames deep so
 /// results are read without waiting for the GPU.
@@ -2144,6 +2417,10 @@ const UNIT_CARD_ALBEDO: u32 = 9;
 const UNIT_CARD_NORMAL: u32 = 10;
 const UNIT_CARD_DEPTH: u32 = 11;
 const UNIT_NOISE: u32 = 12;
+const UNIT_SM2: u32 = 13;
+/// The close-up map again, read as depths (through `depth_sampler`) to find
+/// how far a shadow lies from what casts it.
+const UNIT_SM2_DEPTH: u32 = 14;
 /// Width and height of the noise texture (texels): its pattern repeats
 /// every this many cells of the finest noise, 24 m of tarmac grain.
 const NOISE_SIZE: usize = 1024;
@@ -2299,6 +2576,7 @@ impl GlState {
                 &[],
             )?;
             self.compile(gl, "ground_map", &[SCREEN_VS], &[NOISE, GROUND_MAP_FS], &[])?;
+            self.compile(gl, "touch", &[SCREEN_VS], &[TOUCH_FS], &[])?;
             // The ground and road read their noise from a texture.
             let noise_tex = format!("#define NOISE_TEX\n#define NOISE_SIZE {NOISE_SIZE}.0\n");
             self.compile(
@@ -2374,7 +2652,7 @@ impl GlState {
                 "blob",
                 &[BLOB_VS],
                 &[NOISE, LIGHT, BLOB_FS],
-                &["a_corner", "i_shadow"],
+                &["a_corner", "i_shadow", "i_long"],
             )?;
             self.compile(
                 gl,
@@ -2523,7 +2801,7 @@ impl GlState {
                 b.count = 6;
                 self.shadow_cards.push(b);
             }
-            let mut rs = Self::buffers(gl, &[(2, 0)], 2, &quad, Some(&[(4, 0)]))?;
+            let mut rs = Self::buffers(gl, &[(2, 0)], 2, &quad, Some(&[(4, 0), (2, 4)]))?;
             rs.count = 6;
             self.rider_blob = Some(rs);
 
@@ -2544,10 +2822,12 @@ impl GlState {
 
     /// Grass tufts for the chosen quality: a few variants of the tuft, each
     /// with its share of positions inside the patch.
-    unsafe fn ensure_grass(&mut self, gl: &glow::Context, quality: Quality) -> Result<(), String> {
-        if self.grass_for == Some(quality) {
+    unsafe fn ensure_grass(&mut self, gl: &glow::Context, g: Graphics) -> Result<(), String> {
+        let total = g.grass();
+        if self.grass_for == Some(total) {
             return Ok(());
         }
+        self.events.push("the grass".into());
         unsafe {
             for b in self.grass.drain(..).chain(self.grass_ring.drain(..)) {
                 gl.delete_vertex_array(b.vao);
@@ -2556,7 +2836,6 @@ impl GlState {
                     gl.delete_buffer(i);
                 }
             }
-            let total = quality.grass();
             let variants = [
                 (mesh::grass_tuft(6, 0, false, 1), 0.46),
                 (mesh::grass_tuft(7, 0, false, 2), 0.3),
@@ -2620,7 +2899,7 @@ impl GlState {
             }
             gl.bind_vertex_array(None);
         }
-        self.grass_for = Some(quality);
+        self.grass_for = Some(total);
         Ok(())
     }
 
@@ -2690,7 +2969,7 @@ impl GlState {
         let m = &f.vp;
         let reach_x = len([m[0], m[4], m[8]]);
         let reach_y = len([m[1], m[5], m[9]]);
-        let lod = f.quality.tree_lod();
+        let lod = f.graphics.tree_lod();
         let cards = self.card_tex.is_some();
         // Dissolves take real time, whatever the frame rate.
         let now = self
@@ -2962,7 +3241,116 @@ impl GlState {
     }
 
     /// Hand the cards' pictures to the graphics card once they are made,
-    /// with all their mipmap levels.
+    /// with all their mipmap levels: one texture a frame (some 110 MB in
+    /// all, which in one frame made a stutter a few seconds into a ride).
+    /// Make room for every card texture, at full size with all its smaller
+    /// levels, for [`Self::ensure_card_textures`] to fill.
+    unsafe fn make_card_room(&mut self, gl: &glow::Context) {
+        let t0 = std::time::Instant::now();
+        unsafe {
+            Self::drain_errors(gl);
+            gl.pixel_store_i32(glow::UNPACK_ALIGNMENT, 1);
+            for i in 0..3 * TREE_COUNT {
+                let Ok(tex) = gl.create_texture() else {
+                    self.card_tex_failed = true;
+                    break;
+                };
+                gl.bind_texture(glow::TEXTURE_2D, Some(tex));
+                let (internal, format) = match i % 3 {
+                    2 => (glow::R8, glow::RED),
+                    _ => (glow::RGBA8, glow::RGBA),
+                };
+                let mut size = impostor::SIZE;
+                let mut level = 0;
+                loop {
+                    gl.tex_image_2d(
+                        glow::TEXTURE_2D,
+                        level,
+                        internal as i32,
+                        size as i32,
+                        size as i32,
+                        0,
+                        format,
+                        glow::UNSIGNED_BYTE,
+                        glow::PixelUnpackData::Slice(None),
+                    );
+                    if size == 1 {
+                        break;
+                    }
+                    size /= 2;
+                    level += 1;
+                }
+                for (p, v) in [
+                    (glow::TEXTURE_MIN_FILTER, glow::LINEAR_MIPMAP_LINEAR),
+                    (glow::TEXTURE_MAG_FILTER, glow::LINEAR),
+                    (glow::TEXTURE_WRAP_S, glow::CLAMP_TO_EDGE),
+                    (glow::TEXTURE_WRAP_T, glow::CLAMP_TO_EDGE),
+                ] {
+                    gl.tex_parameter_i32(glow::TEXTURE_2D, p, v as i32);
+                }
+                self.card_room.push(tex);
+            }
+            gl.bind_texture(glow::TEXTURE_2D, None);
+            gl.pixel_store_i32(glow::UNPACK_ALIGNMENT, 4);
+            if gl.get_error() != glow::NO_ERROR {
+                self.card_tex_failed = true;
+            }
+        }
+        self.events.push(format!(
+            "room for the tree pictures ({:.0} ms)",
+            t0.elapsed().as_secs_f32() * 1000.0
+        ));
+    }
+
+    /// Read one texel of each of `levels` levels of `tex` into a 1 x 1
+    /// picture. The NVIDIA driver moves a texture to the graphics card's
+    /// memory only when it is first used: without this, all the tree
+    /// pictures (150 MB) moved in the frame the distant trees first
+    /// appeared, a 55 ms stutter; now each moves in the frame it arrives.
+    unsafe fn touch(&mut self, gl: &glow::Context, tex: glow::Texture, levels: usize) {
+        unsafe {
+            if self.touch_target.is_none() {
+                self.touch_target = Self::target(gl, 1, 1, false).ok();
+            }
+            let Some(fbo) = self.touch_target.as_ref().map(|t| t.fbo) else {
+                return;
+            };
+            let old_fbo = gl.get_parameter_framebuffer(glow::DRAW_FRAMEBUFFER_BINDING);
+            let mut view = [0i32; 4];
+            gl.get_parameter_i32_slice(glow::VIEWPORT, &mut view);
+            let scissor = gl.is_enabled(glow::SCISSOR_TEST);
+            let depth = gl.is_enabled(glow::DEPTH_TEST);
+            let blend = gl.is_enabled(glow::BLEND);
+            gl.disable(glow::SCISSOR_TEST);
+            gl.disable(glow::DEPTH_TEST);
+            gl.disable(glow::BLEND);
+            gl.bind_framebuffer(glow::FRAMEBUFFER, Some(fbo));
+            gl.viewport(0, 0, 1, 1);
+            let p = self.programs.get_mut("touch").unwrap();
+            gl.use_program(Some(p.id));
+            p.i1(gl, "u_tex", 0);
+            p.f1(gl, "u_levels", levels as f32);
+            gl.active_texture(glow::TEXTURE0);
+            gl.bind_texture(glow::TEXTURE_2D, Some(tex));
+            gl.bind_vertex_array(self.sky_vao);
+            gl.draw_arrays(glow::TRIANGLES, 0, 3);
+            gl.bind_texture(glow::TEXTURE_2D, None);
+            gl.bind_framebuffer(glow::FRAMEBUFFER, old_fbo);
+            let [x, y, w, h] = view;
+            gl.viewport(x, y, w, h);
+            for (on, cap) in [
+                (scissor, glow::SCISSOR_TEST),
+                (depth, glow::DEPTH_TEST),
+                (blend, glow::BLEND),
+            ] {
+                if on {
+                    gl.enable(cap);
+                }
+            }
+        }
+    }
+
+    /// Fill the room made for the cards' textures, one texture a frame.
     unsafe fn ensure_card_textures(&mut self, gl: &glow::Context) {
         if self.card_tex.is_some() || self.card_tex_failed {
             return;
@@ -2970,57 +3358,56 @@ impl GlState {
         let Some(atlases) = CARDS.get() else {
             return;
         };
+        let t0 = std::time::Instant::now();
         unsafe {
-            Self::drain_errors(gl);
-            let mut made = Vec::new();
-            for a in atlases {
-                let mut set = [None, None, None];
-                for (k, slot) in set.iter_mut().enumerate() {
-                    let tex = match gl.create_texture() {
-                        Ok(t) => t,
-                        Err(_) => {
-                            self.card_tex_failed = true;
-                            return;
-                        }
-                    };
-                    gl.bind_texture(glow::TEXTURE_2D, Some(tex));
-                    gl.pixel_store_i32(glow::UNPACK_ALIGNMENT, 1);
-                    for (level, l) in a.levels.iter().enumerate() {
-                        let (data, internal, format) = match k {
-                            0 => (&l.albedo, glow::RGBA8, glow::RGBA),
-                            1 => (&l.normal, glow::RGBA8, glow::RGBA),
-                            _ => (&l.depth, glow::R8, glow::RED),
-                        };
-                        gl.tex_image_2d(
-                            glow::TEXTURE_2D,
-                            level as i32,
-                            internal as i32,
-                            l.size as i32,
-                            l.size as i32,
-                            0,
-                            format,
-                            glow::UNSIGNED_BYTE,
-                            glow::PixelUnpackData::Slice(Some(data)),
-                        );
-                    }
-                    gl.pixel_store_i32(glow::UNPACK_ALIGNMENT, 4);
-                    for (p, v) in [
-                        (glow::TEXTURE_MIN_FILTER, glow::LINEAR_MIPMAP_LINEAR),
-                        (glow::TEXTURE_MAG_FILTER, glow::LINEAR),
-                        (glow::TEXTURE_WRAP_S, glow::CLAMP_TO_EDGE),
-                        (glow::TEXTURE_WRAP_T, glow::CLAMP_TO_EDGE),
-                    ] {
-                        gl.tex_parameter_i32(glow::TEXTURE_2D, p, v as i32);
-                    }
-                    *slot = Some(tex);
-                }
-                made.push([set[0].unwrap(), set[1].unwrap(), set[2].unwrap()]);
+            let i = self.card_upload.len();
+            let (a, k) = (&atlases[i / 3], i % 3);
+            let Some(&tex) = self.card_room.get(i) else {
+                self.card_tex_failed = true;
+                return;
+            };
+            gl.bind_texture(glow::TEXTURE_2D, Some(tex));
+            gl.pixel_store_i32(glow::UNPACK_ALIGNMENT, 1);
+            for (level, l) in a.levels.iter().enumerate() {
+                let (data, format) = match k {
+                    0 => (&l.albedo, glow::RGBA),
+                    1 => (&l.normal, glow::RGBA),
+                    _ => (&l.depth, glow::RED),
+                };
+                gl.tex_sub_image_2d(
+                    glow::TEXTURE_2D,
+                    level as i32,
+                    0,
+                    0,
+                    l.size as i32,
+                    l.size as i32,
+                    format,
+                    glow::UNSIGNED_BYTE,
+                    glow::PixelUnpackData::Slice(Some(data)),
+                );
             }
+            gl.pixel_store_i32(glow::UNPACK_ALIGNMENT, 4);
             gl.bind_texture(glow::TEXTURE_2D, None);
-            if gl.get_error() != glow::NO_ERROR || made.len() != TREE_COUNT {
+            self.touch(gl, tex, a.levels.len());
+            self.card_upload.push(tex);
+            self.events.push(format!(
+                "tree picture {} of {} ({:.0} ms)",
+                self.card_upload.len(),
+                3 * atlases.len(),
+                t0.elapsed().as_secs_f32() * 1000.0
+            ));
+            if self.card_upload.len() < 3 * atlases.len() {
+                return;
+            }
+            if gl.get_error() != glow::NO_ERROR || atlases.len() != TREE_COUNT {
                 self.card_tex_failed = true;
                 return;
             }
+            let made = self
+                .card_upload
+                .chunks(3)
+                .map(|c| [c[0], c[1], c[2]])
+                .collect();
             self.card_tex = Some(made);
         }
     }
@@ -3031,6 +3418,10 @@ impl GlState {
         let Some(tex) = self.card_tex.clone() else {
             return;
         };
+        if !self.cards_drawn {
+            self.cards_drawn = true;
+            self.events.push("distant trees first drawn".into());
+        }
         unsafe {
             let p = self.programs.get_mut(program).unwrap();
             p.v3(gl, "u_face", face);
@@ -3353,38 +3744,9 @@ impl GlState {
         hdr: bool,
     ) -> Result<Targets, String> {
         unsafe {
-            let color_format = if hdr { glow::RGBA16F } else { glow::RGBA8 };
-            let scene_color = gl.create_renderbuffer()?;
-            gl.bind_renderbuffer(glow::RENDERBUFFER, Some(scene_color));
-            gl.renderbuffer_storage_multisample(glow::RENDERBUFFER, samples, color_format, w, h);
-            let scene_depth = gl.create_renderbuffer()?;
-            gl.bind_renderbuffer(glow::RENDERBUFFER, Some(scene_depth));
-            gl.renderbuffer_storage_multisample(
-                glow::RENDERBUFFER,
-                samples,
-                glow::DEPTH_COMPONENT24,
-                w,
-                h,
-            );
-            let scene_fbo = gl.create_framebuffer()?;
-            gl.bind_framebuffer(glow::FRAMEBUFFER, Some(scene_fbo));
-            gl.framebuffer_renderbuffer(
-                glow::FRAMEBUFFER,
-                glow::COLOR_ATTACHMENT0,
-                glow::RENDERBUFFER,
-                Some(scene_color),
-            );
-            gl.framebuffer_renderbuffer(
-                glow::FRAMEBUFFER,
-                glow::DEPTH_ATTACHMENT,
-                glow::RENDERBUFFER,
-                Some(scene_depth),
-            );
-            let scene_ok =
-                gl.check_framebuffer_status(glow::FRAMEBUFFER) == glow::FRAMEBUFFER_COMPLETE;
-
-            let resolved = Self::target(gl, w, h, hdr);
-            let depth_tex = Self::texture(
+            // What later passes read: the scene's colour and depth as textures.
+            let resolved = Self::target(gl, w, h, hdr)?;
+            let depth_tex = match Self::texture(
                 gl,
                 w,
                 h,
@@ -3392,23 +3754,11 @@ impl GlState {
                 glow::DEPTH_COMPONENT,
                 glow::UNSIGNED_INT,
                 glow::NEAREST,
-            )?;
-            let cleanup = |gl: &glow::Context| {
-                gl.delete_framebuffer(scene_fbo);
-                gl.delete_renderbuffer(scene_color);
-                gl.delete_renderbuffer(scene_depth);
-                gl.delete_texture(depth_tex);
-            };
-            let resolved = match resolved {
-                Ok(r) if scene_ok => r,
-                Ok(r) => {
-                    gl.delete_framebuffer(r.fbo);
-                    gl.delete_texture(r.tex);
-                    cleanup(gl);
-                    return Err("scene buffer not supported".into());
-                }
+            ) {
+                Ok(d) => d,
                 Err(e) => {
-                    cleanup(gl);
+                    gl.delete_framebuffer(resolved.fbo);
+                    gl.delete_texture(resolved.tex);
                     return Err(e);
                 }
             };
@@ -3420,23 +3770,120 @@ impl GlState {
                 Some(depth_tex),
                 0,
             );
+            let mut made = Made {
+                fbos: vec![resolved.fbo],
+                textures: vec![resolved.tex, depth_tex],
+                renderbuffers: Vec::new(),
+            };
             if gl.check_framebuffer_status(glow::FRAMEBUFFER) != glow::FRAMEBUFFER_COMPLETE {
-                gl.delete_framebuffer(resolved.fbo);
-                gl.delete_texture(resolved.tex);
-                cleanup(gl);
+                made.delete(gl);
                 return Err("resolve buffer not supported".into());
             }
+            let (scene_fbo, water_copy) = if samples > 0 {
+                // Smoothed edges: drawn into multisampled buffers, resolved
+                // into the textures.
+                let color_format = if hdr { glow::RGBA16F } else { glow::RGBA8 };
+                let scene_color = gl.create_renderbuffer()?;
+                made.renderbuffers.push(scene_color);
+                gl.bind_renderbuffer(glow::RENDERBUFFER, Some(scene_color));
+                gl.renderbuffer_storage_multisample(
+                    glow::RENDERBUFFER,
+                    samples,
+                    color_format,
+                    w,
+                    h,
+                );
+                let scene_depth = gl.create_renderbuffer()?;
+                made.renderbuffers.push(scene_depth);
+                gl.bind_renderbuffer(glow::RENDERBUFFER, Some(scene_depth));
+                gl.renderbuffer_storage_multisample(
+                    glow::RENDERBUFFER,
+                    samples,
+                    glow::DEPTH_COMPONENT24,
+                    w,
+                    h,
+                );
+                let scene_fbo = gl.create_framebuffer()?;
+                made.fbos.push(scene_fbo);
+                gl.bind_framebuffer(glow::FRAMEBUFFER, Some(scene_fbo));
+                gl.framebuffer_renderbuffer(
+                    glow::FRAMEBUFFER,
+                    glow::COLOR_ATTACHMENT0,
+                    glow::RENDERBUFFER,
+                    Some(scene_color),
+                );
+                gl.framebuffer_renderbuffer(
+                    glow::FRAMEBUFFER,
+                    glow::DEPTH_ATTACHMENT,
+                    glow::RENDERBUFFER,
+                    Some(scene_depth),
+                );
+                if gl.check_framebuffer_status(glow::FRAMEBUFFER) != glow::FRAMEBUFFER_COMPLETE {
+                    made.delete(gl);
+                    return Err("scene buffer not supported".into());
+                }
+                (scene_fbo, None)
+            } else {
+                // No smoothing: drawn straight into the textures, with no
+                // copy at the end; the water, which sees through to what
+                // lies beneath it, reads a copy of its own.
+                let copy = match Self::target(gl, w, h, hdr) {
+                    Ok(c) => c,
+                    Err(e) => {
+                        made.delete(gl);
+                        return Err(e);
+                    }
+                };
+                made.fbos.push(copy.fbo);
+                made.textures.push(copy.tex);
+                let copy_depth = match Self::texture(
+                    gl,
+                    w,
+                    h,
+                    glow::DEPTH_COMPONENT24,
+                    glow::DEPTH_COMPONENT,
+                    glow::UNSIGNED_INT,
+                    glow::NEAREST,
+                ) {
+                    Ok(d) => d,
+                    Err(e) => {
+                        made.delete(gl);
+                        return Err(e);
+                    }
+                };
+                made.textures.push(copy_depth);
+                gl.bind_framebuffer(glow::FRAMEBUFFER, Some(copy.fbo));
+                gl.framebuffer_texture_2d(
+                    glow::FRAMEBUFFER,
+                    glow::DEPTH_ATTACHMENT,
+                    glow::TEXTURE_2D,
+                    Some(copy_depth),
+                    0,
+                );
+                if gl.check_framebuffer_status(glow::FRAMEBUFFER) != glow::FRAMEBUFFER_COMPLETE {
+                    made.delete(gl);
+                    return Err("water's copy not supported".into());
+                }
+                (
+                    resolved.fbo,
+                    Some(SceneCopy {
+                        fbo: copy.fbo,
+                        color: copy.tex,
+                        depth: copy_depth,
+                    }),
+                )
+            };
             let mut t = Targets {
                 w,
                 h,
                 samples,
                 hdr,
                 scene_fbo,
-                scene_color,
-                scene_depth,
                 resolve_fbo: resolved.fbo,
                 color_tex: resolved.tex,
                 depth_tex,
+                water_copy,
+                made,
                 down: Vec::new(),
                 up: Vec::new(),
                 sky: Self::target_as(
@@ -3470,12 +3917,7 @@ impl GlState {
 
     unsafe fn delete_targets(gl: &glow::Context, t: Targets) {
         unsafe {
-            gl.delete_framebuffer(t.scene_fbo);
-            gl.delete_renderbuffer(t.scene_color);
-            gl.delete_renderbuffer(t.scene_depth);
-            gl.delete_framebuffer(t.resolve_fbo);
-            gl.delete_texture(t.color_tex);
-            gl.delete_texture(t.depth_tex);
+            t.made.delete(gl);
             for x in t.down.into_iter().chain(t.up).chain([t.sky, t.rays]) {
                 gl.delete_framebuffer(x.fbo);
                 gl.delete_texture(x.tex);
@@ -3493,20 +3935,19 @@ impl GlState {
     }
 
     /// Make sure the off-screen buffers match the view's size and quality.
-    unsafe fn ensure_targets(&mut self, gl: &glow::Context, w: i32, h: i32, quality: Quality) {
+    unsafe fn ensure_targets(&mut self, gl: &glow::Context, w: i32, h: i32, g: Graphics) {
         if self.direct {
             return;
         }
         unsafe {
-            let samples = quality
-                .msaa()
-                .min(gl.get_parameter_i32(glow::MAX_SAMPLES).max(0));
+            let samples = g.msaa().min(gl.get_parameter_i32(glow::MAX_SAMPLES).max(0));
             if let Some(t) = &self.targets {
                 // Fewer samples than asked for means the driver could not do more.
                 if t.w == w && t.h == h && t.samples <= samples {
                     return;
                 }
             }
+            self.events.push(format!("the {w}x{h} drawing buffers"));
             if let Some(t) = self.targets.take() {
                 Self::delete_targets(gl, t);
             }
@@ -3530,30 +3971,32 @@ impl GlState {
         }
     }
 
-    unsafe fn ensure_shadow_maps(
-        &mut self,
-        gl: &glow::Context,
-        quality: Quality,
-    ) -> Result<(), String> {
+    unsafe fn ensure_shadow_maps(&mut self, gl: &glow::Context, g: Graphics) -> Result<(), String> {
         // A tiny stand-in keeps the shadow samplers valid when shadows are off.
-        let res = quality.shadow_res().max(4);
-        if self.shadow_maps.as_ref().is_some_and(|s| s.res == res) {
+        let res = g.shadow_res().max(4);
+        let close_res = g.close_shadow_res().max(4);
+        if self
+            .shadow_maps
+            .as_ref()
+            .is_some_and(|s| s.res == res && s.close_res == close_res)
+        {
             return Ok(());
         }
+        self.events.push("the shadow maps".into());
         unsafe {
             if let Some(s) = self.shadow_maps.take() {
-                for k in 0..2 {
+                for k in 0..3 {
                     gl.delete_framebuffer(s.fbo[k]);
                     gl.delete_texture(s.tex[k]);
                 }
             }
             let mut fbos = Vec::new();
             let mut texs = Vec::new();
-            for _ in 0..2 {
+            for size in [res, res, close_res] {
                 let tex = Self::texture(
                     gl,
-                    res,
-                    res,
+                    size,
+                    size,
                     glow::DEPTH_COMPONENT24,
                     glow::DEPTH_COMPONENT,
                     glow::UNSIGNED_INT,
@@ -3592,8 +4035,9 @@ impl GlState {
             }
             self.shadow_maps = Some(ShadowMaps {
                 res,
-                fbo: [fbos[0], fbos[1]],
-                tex: [texs[0], texs[1]],
+                fbo: [fbos[0], fbos[1], fbos[2]],
+                tex: [texs[0], texs[1], texs[2]],
+                close_res,
             });
         }
         Ok(())
@@ -3654,6 +4098,8 @@ impl GlState {
             p.m4(gl, "u_lvp1", &f.light_vp[1]);
             p.i1(gl, "u_sm0", UNIT_SM0 as i32);
             p.i1(gl, "u_sm1", UNIT_SM1 as i32);
+            p.i1(gl, "u_sm2", UNIT_SM2 as i32);
+            p.i1(gl, "u_sm2_depth", UNIT_SM2_DEPTH as i32);
             p.i1(gl, "u_cloud_map", UNIT_CLOUD as i32);
             p.v3(gl, "u_cloud_box", self.cloud_box);
             p.i1(gl, "u_ground", UNIT_GROUND as i32);
@@ -3664,12 +4110,24 @@ impl GlState {
                 "u_ground_half",
                 if ground { self.height_map[0] } else { 0.0 },
             );
-            let strength = if f.quality == Quality::Low {
+            let strength = if f.graphics.shadows == Graphics::OFF {
                 0.0
             } else {
                 l.shadow
             };
             gl.uniform_4_f32(p.loc(gl, "u_sm"), strength, texels[0], texels[1], inv_res);
+            // The close-up map, where your rider was drawn into it.
+            let close = self.shadow_maps.as_ref().map_or(0, |s| s.close_res);
+            match f.close_vp.filter(|_| strength > 0.0 && close > 4) {
+                Some((vp, texel)) => {
+                    p.m4(gl, "u_lvp2", &vp);
+                    // How much wider a shadow's soft edge grows per metre
+                    // from what casts it, as a share of the map's width.
+                    let spread = SUN_SOFTNESS / (2.0 * CLOSE_RADIUS);
+                    gl.uniform_4_f32(p.loc(gl, "u_sm2c"), 1.0, texel, 1.0 / close as f32, spread);
+                }
+                None => gl.uniform_4_f32(p.loc(gl, "u_sm2c"), 0.0, 0.0, 1.0, 0.0),
+            }
         }
     }
 
@@ -3683,11 +4141,26 @@ impl GlState {
         program: &'static str,
         shadow: bool,
     ) {
+        unsafe { self.draw_skins_of(gl, f, program, shadow, 0..f.skins.len()) }
+    }
+
+    /// Draw the bodies of the full riders in `which` (see [`Self::draw_skins`]).
+    unsafe fn draw_skins_of(
+        &mut self,
+        gl: &glow::Context,
+        f: &FrameData,
+        program: &'static str,
+        shadow: bool,
+        which: std::ops::Range<usize>,
+    ) {
         // The coarse body, or the full one while it is still being made.
         let coarse = self.coarse_skin.as_ref().or(self.skin.as_ref());
         let none = Vec::new();
         let sets = [
-            (self.skin.as_ref(), &f.skins),
+            (
+                self.skin.as_ref(),
+                &f.skins[which.start.min(f.skins.len())..which.end.min(f.skins.len())],
+            ),
             (coarse, if shadow { &none } else { &f.coarse_skins }),
         ];
         unsafe {
@@ -3889,6 +4362,20 @@ impl GlState {
         }
     }
 
+    /// Draw the vertices `range` of the riders' bikes (clamped to those
+    /// there are).
+    unsafe fn draw_rider_bikes(&self, gl: &glow::Context, range: std::ops::Range<usize>) {
+        let b = &self.objects[OBJ_RIDER];
+        let n = b.count.max(0) as usize;
+        let (a, z) = (range.start.min(n), range.end.min(n));
+        if b.instances > 0 && z > a {
+            unsafe {
+                gl.bind_vertex_array(Some(b.vao));
+                gl.draw_arrays_instanced(glow::TRIANGLES, a as i32, (z - a) as i32, b.instances);
+            }
+        }
+    }
+
     /// Draw the instances that cast a shadow into cascade `k`.
     unsafe fn draw_shadowed(&self, gl: &glow::Context, which: &[usize], k: usize) {
         unsafe {
@@ -3908,7 +4395,7 @@ impl GlState {
         let Some(maps) = &self.shadow_maps else {
             return;
         };
-        let (res, fbos) = (maps.res, maps.fbo);
+        let (res, fbos, close_res) = (maps.res, maps.fbo, maps.close_res);
         unsafe {
             gl.enable(glow::DEPTH_TEST);
             gl.depth_func(glow::LEQUAL);
@@ -3917,7 +4404,7 @@ impl GlState {
             gl.enable(glow::POLYGON_OFFSET_FILL);
             gl.polygon_offset(2.5, 6.0);
             gl.viewport(0, 0, res, res);
-            for (k, fbo) in fbos.into_iter().enumerate() {
+            for (k, fbo) in fbos[..2].iter().copied().enumerate() {
                 gl.bind_framebuffer(glow::FRAMEBUFFER, Some(fbo));
                 gl.clear_depth_f32(1.0);
                 gl.clear(glow::DEPTH_BUFFER_BIT);
@@ -3962,16 +4449,34 @@ impl GlState {
                 p.f1(gl, "u_wind", 0.0);
                 self.draw_instanced(gl, &STILL);
                 self.draw_instanced(gl, &[OBJ_POST, OBJ_PLANK]);
-                // The riders' bikes, but not the coarse riders' (the last).
-                let rider = &mut self.objects[OBJ_RIDER];
-                let all = std::mem::replace(&mut rider.count, self.shadow_verts);
-                self.draw_instanced(gl, &[OBJ_RIDER]);
-                self.objects[OBJ_RIDER].count = all;
+                // Other riders' bikes, but not the coarse riders' (the last); yours
+                // casts into the close-up map instead.
+                let own = if f.close_vp.is_some() { f.own_bike } else { 0 };
+                self.draw_rider_bikes(gl, own..self.shadow_verts.max(0) as usize);
                 self.draw_instanced(gl, &BUILDINGS);
                 let p = self.programs.get_mut("sh_skinned").unwrap();
                 gl.use_program(Some(p.id));
                 p.m4(gl, "u_vp", &f.light_vp[k]);
-                self.draw_skins(gl, f, "sh_skinned", true);
+                let first = usize::from(f.close_vp.is_some());
+                self.draw_skins_of(gl, f, "sh_skinned", true, first..usize::MAX);
+            }
+            // Your rider alone, close up: fine enough for the wheels and
+            // frame, and their shadow reaching the tyres.
+            if let Some((vp, _)) = f.close_vp {
+                gl.viewport(0, 0, close_res, close_res);
+                gl.bind_framebuffer(glow::FRAMEBUFFER, Some(fbos[2]));
+                gl.clear_depth_f32(1.0);
+                gl.clear(glow::DEPTH_BUFFER_BIT);
+                gl.polygon_offset(1.5, 2.0);
+                let p = self.programs.get_mut("sh_object").unwrap();
+                gl.use_program(Some(p.id));
+                p.m4(gl, "u_vp", &vp);
+                p.f1(gl, "u_wind", 0.0);
+                self.draw_rider_bikes(gl, 0..f.own_bike);
+                let p = self.programs.get_mut("sh_skinned").unwrap();
+                gl.use_program(Some(p.id));
+                p.m4(gl, "u_vp", &vp);
+                self.draw_skins_of(gl, f, "sh_skinned", true, 0..1);
             }
             gl.disable(glow::POLYGON_OFFSET_FILL);
             gl.color_mask(true, true, true, true);
@@ -4090,7 +4595,13 @@ impl GlState {
     }
 
     /// Copy the scene drawn so far into the textures later passes read.
-    unsafe fn resolve(gl: &glow::Context, t: &Targets) {
+    /// Copy the smoothed scene into the textures later passes read: its
+    /// colour, and its depth if `depth`. (Drawn without smoothing, it is in
+    /// them already.)
+    unsafe fn resolve(gl: &glow::Context, t: &Targets, depth: bool) {
+        if t.scene_fbo == t.resolve_fbo {
+            return;
+        }
         unsafe {
             gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(t.scene_fbo));
             gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, Some(t.resolve_fbo));
@@ -4103,9 +4614,43 @@ impl GlState {
                 0,
                 t.w,
                 t.h,
-                glow::COLOR_BUFFER_BIT | glow::DEPTH_BUFFER_BIT,
+                if depth {
+                    glow::COLOR_BUFFER_BIT | glow::DEPTH_BUFFER_BIT
+                } else {
+                    glow::COLOR_BUFFER_BIT
+                },
                 glow::NEAREST,
             );
+        }
+    }
+
+    /// The scene so far, colour and depth, as textures the water can read
+    /// while it is drawn into the scene.
+    unsafe fn scene_for_water(gl: &glow::Context, t: &Targets) -> (glow::Texture, glow::Texture) {
+        unsafe {
+            match &t.water_copy {
+                Some(c) => {
+                    gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(t.scene_fbo));
+                    gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, Some(c.fbo));
+                    gl.blit_framebuffer(
+                        0,
+                        0,
+                        t.w,
+                        t.h,
+                        0,
+                        0,
+                        t.w,
+                        t.h,
+                        glow::COLOR_BUFFER_BIT | glow::DEPTH_BUFFER_BIT,
+                        glow::NEAREST,
+                    );
+                    (c.color, c.depth)
+                }
+                None => {
+                    Self::resolve(gl, t, true);
+                    (t.color_tex, t.depth_tex)
+                }
+            }
         }
     }
 
@@ -4188,12 +4733,14 @@ impl GlState {
                     return;
                 }
                 self.ready = true;
+                self.make_card_room(gl);
             }
             if !self.skin_tried {
                 if let Some(skin) = SKIN.get() {
                     // Without it the bike is still drawn.
                     self.skin_tried = true;
                     self.skin = Self::upload_skin(gl, skin).ok();
+                    self.events.push("the rider's body".into());
                 }
             }
             if !self.coarse_tried {
@@ -4204,6 +4751,7 @@ impl GlState {
             }
             if let Some(t) = &f.terrain {
                 self.land_uploads += 1;
+                self.events.push("the land".into());
                 self.land = Some(t.clone());
                 if let Err(e) = self.upload_terrain(gl, t) {
                     self.error = Some(e);
@@ -4213,12 +4761,14 @@ impl GlState {
             if let Some(far) = &f.far {
                 self.far_data = Some(far.clone());
                 self.far_origin = (f64::NAN, f64::NAN);
+                self.events.push("the distant land and mountains".into());
                 if let Err(e) = self.upload_mountains(gl, &far.mountains) {
                     self.error = Some(e);
                     return;
                 }
             }
             if self.far_data.is_some() && self.far_origin != f.origin {
+                self.events.push("the distant land moved".into());
                 if let Err(e) = self.upload_far(gl, f.origin) {
                     self.error = Some(e);
                     return;
@@ -4229,8 +4779,8 @@ impl GlState {
             let view = info.viewport_in_pixels();
             let (w, h) = (view.width_px.max(1), view.height_px.max(1));
             if let Err(e) = self
-                .ensure_shadow_maps(gl, f.quality)
-                .and_then(|_| self.ensure_grass(gl, f.quality))
+                .ensure_shadow_maps(gl, f.graphics)
+                .and_then(|_| self.ensure_grass(gl, f.graphics))
             {
                 self.error = Some(e);
                 return;
@@ -4240,7 +4790,7 @@ impl GlState {
                 ((w as f32 * scale).round() as i32).max(1),
                 ((h as f32 * scale).round() as i32).max(1),
             );
-            self.ensure_targets(gl, rw, rh, f.quality);
+            self.ensure_targets(gl, rw, rh, f.graphics);
 
             // Per-frame geometry.
             let road = self.road.as_mut().unwrap();
@@ -4269,7 +4819,7 @@ impl GlState {
                 INSTANCE_STRIDE,
             );
             Self::set_instances(gl, &mut self.objects[OBJ_PLANK], &f.planks, INSTANCE_STRIDE);
-            Self::set_instances(gl, self.rider_blob.as_mut().unwrap(), &f.rider_shadow, 4);
+            Self::set_instances(gl, self.rider_blob.as_mut().unwrap(), &f.rider_shadow, 6);
 
             gl.disable(glow::BLEND);
             gl.disable(glow::CULL_FACE);
@@ -4278,15 +4828,35 @@ impl GlState {
             self.time_stage(gl, 0);
             self.cloud_pass(gl, f);
             self.ground_pass(gl, f);
-            let shadows = f.quality != Quality::Low && f.look.shadow > 0.0;
+            let shadows = f.graphics.shadows != Graphics::OFF && f.look.shadow > 0.0;
             if shadows {
                 self.shadow_pass(gl, f);
             }
             if let Some(maps) = &self.shadow_maps {
-                for (unit, tex) in [(UNIT_SM0, maps.tex[0]), (UNIT_SM1, maps.tex[1])] {
+                for (unit, tex) in [
+                    (UNIT_SM0, maps.tex[0]),
+                    (UNIT_SM1, maps.tex[1]),
+                    (UNIT_SM2, maps.tex[2]),
+                    (UNIT_SM2_DEPTH, maps.tex[2]),
+                ] {
                     gl.active_texture(glow::TEXTURE0 + unit);
                     gl.bind_texture(glow::TEXTURE_2D, Some(tex));
                 }
+                if self.depth_sampler.is_none() {
+                    if let Ok(smp) = gl.create_sampler() {
+                        for (k, v) in [
+                            (glow::TEXTURE_COMPARE_MODE, glow::NONE),
+                            (glow::TEXTURE_MIN_FILTER, glow::NEAREST),
+                            (glow::TEXTURE_MAG_FILTER, glow::NEAREST),
+                            (glow::TEXTURE_WRAP_S, glow::CLAMP_TO_EDGE),
+                            (glow::TEXTURE_WRAP_T, glow::CLAMP_TO_EDGE),
+                        ] {
+                            gl.sampler_parameter_i32(smp, k, v as i32);
+                        }
+                        self.depth_sampler = Some(smp);
+                    }
+                }
+                gl.bind_sampler(UNIT_SM2_DEPTH, self.depth_sampler);
             }
             gl.active_texture(glow::TEXTURE0 + UNIT_HEIGHT);
             gl.bind_texture(glow::TEXTURE_2D, self.height_tex);
@@ -4437,7 +5007,11 @@ impl GlState {
                 self.draw_terrain(gl, &f.vp, count, Some(f.cam));
                 // The distant land, out to the mountains, where the
                 // window does not reach (the shader leaves out the rest).
-                if let Some(far) = &self.far {
+                let far_here = self
+                    .far_data
+                    .as_ref()
+                    .is_some_and(|d| d.route_id == f.route_id);
+                if let Some(far) = self.far.as_ref().filter(|_| far_here) {
                     let (fvao, fcount) = (far.vao, far.count);
                     self.common(gl, "terrain_far", f);
                     let p = self.programs.get_mut("terrain_far").unwrap();
@@ -4454,7 +5028,10 @@ impl GlState {
             }
 
             // The mountains beyond the distant land, nearest first.
-            let mountains = self.mountains.as_ref().zip(self.far_data.as_ref());
+            let mountains = self
+                .mountains
+                .as_ref()
+                .zip(self.far_data.as_ref().filter(|d| d.route_id == f.route_id));
             if let Some((b, far)) = mountains.filter(|_| f.look.mountains) {
                 let vao = b.vao;
                 // From the distant land's centre, lowered with it (`upload_far`).
@@ -4492,12 +5069,19 @@ impl GlState {
             gl.polygon_offset(-2.0, -8.0);
             self.common(gl, "blob", f);
             let p = self.programs.get_mut("blob").unwrap();
-            // Where the sun casts real shadows, only a hint is needed.
+            // Where the sun casts real shadows, only a hint is needed under
+            // trees (the shade of the canopy), and none under riders: their
+            // own shadow falls where the sun puts it.
             let sun = if shadows { f.look.shadow } else { 0.0 };
             for (b, strength) in [
                 (self.blobs.as_ref(), 0.42 - 0.24 * sun),
-                (self.rider_blob.as_ref(), 0.5 - 0.2 * sun),
+                (self.rider_blob.as_ref(), 0.5 * (1.0 - sun)),
             ] {
+                if strength <= 0.0 {
+                    continue;
+                }
+                // Trees' patches have no length: round.
+                gl.vertex_attrib_2_f32(2, 0.0, 0.0);
                 if let Some(b) = b.filter(|b| b.instances > 0) {
                     p.f1(gl, "u_strength", strength);
                     gl.bind_vertex_array(Some(b.vao));
@@ -4526,12 +5110,12 @@ impl GlState {
                 .map(|w| (w.vao, w.count));
             if let Some((vao, count)) = water {
                 if let Some(t) = &self.targets {
-                    Self::resolve(gl, t);
+                    let (color, depth) = Self::scene_for_water(gl, t);
                     gl.bind_framebuffer(glow::FRAMEBUFFER, Some(t.scene_fbo));
                     gl.active_texture(glow::TEXTURE0 + 1);
-                    gl.bind_texture(glow::TEXTURE_2D, Some(t.depth_tex));
+                    gl.bind_texture(glow::TEXTURE_2D, Some(depth));
                     gl.active_texture(glow::TEXTURE0);
-                    gl.bind_texture(glow::TEXTURE_2D, Some(t.color_tex));
+                    gl.bind_texture(glow::TEXTURE_2D, Some(color));
                 }
                 let seen = self.targets.as_ref().map(|t| (t.w, t.h));
                 self.common(gl, "water", f);
@@ -4568,19 +5152,37 @@ impl GlState {
             gl.disable(glow::DEPTH_TEST);
             gl.depth_mask(false);
             if let Some(t) = self.targets.take() {
-                Self::resolve(gl, &t);
+                // Depth only for the light shafts, when they are drawn.
+                Self::resolve(gl, &t, sun_rays(f, t.hdr).0 > 0.0);
                 self.post(gl, &t, f, info.pixels_per_point, [w, h]);
+                self.time_stage(gl, STAGE_COMBINE);
                 gl.bind_framebuffer(glow::FRAMEBUFFER, screen);
                 set_view(gl);
                 gl.enable(glow::SCISSOR_TEST);
                 gl.draw_arrays(glow::TRIANGLES, 0, 3);
                 self.targets = Some(t);
+            } else {
+                // Drawn straight to the screen: nothing more to time.
+                for k in STAGE_BLUR..STAGES {
+                    self.time_stage(gl, k);
+                }
             }
             self.time_end(gl);
-            for unit in [1, 2, 3, UNIT_HEIGHT, UNIT_SM0, UNIT_SM1, UNIT_CLOUD] {
+            for unit in [
+                1,
+                2,
+                3,
+                UNIT_HEIGHT,
+                UNIT_SM0,
+                UNIT_SM1,
+                UNIT_SM2,
+                UNIT_SM2_DEPTH,
+                UNIT_CLOUD,
+            ] {
                 gl.active_texture(glow::TEXTURE0 + unit);
                 gl.bind_texture(glow::TEXTURE_2D, None);
             }
+            gl.bind_sampler(UNIT_SM2_DEPTH, None);
             gl.active_texture(glow::TEXTURE0);
             gl.bind_texture(glow::TEXTURE_2D, None);
             gl.depth_mask(true);
@@ -4601,6 +5203,7 @@ impl GlState {
         screen: [i32; 2],
     ) {
         unsafe {
+            self.time_stage(gl, STAGE_BLUR);
             gl.bind_vertex_array(self.sky_vao);
             gl.active_texture(glow::TEXTURE0);
             // Down: each level half the size of the last.
@@ -4647,23 +5250,8 @@ impl GlState {
             }
 
             // Shafts of light, if the sun is in or near the picture.
-            let sun_clip = transform(
-                &f.vp,
-                [
-                    f.cam[0] + f.sun[0] * 1000.0,
-                    f.cam[1] + f.sun[1] * 1000.0,
-                    f.cam[2] + f.sun[2] * 1000.0,
-                    1.0,
-                ],
-            );
-            let mut rays = 0.0;
-            let mut sun_uv = [0.5, 0.5];
-            if sun_clip[3] > 0.0 && t.hdr && f.quality != Quality::Low {
-                let (x, y) = (sun_clip[0] / sun_clip[3], sun_clip[1] / sun_clip[3]);
-                let off = x.abs().max(y.abs());
-                rays = f.look.rays * (1.0 - ((off - 0.9) / 0.8).clamp(0.0, 1.0));
-                sun_uv = [x * 0.5 + 0.5, y * 0.5 + 0.5];
-            }
+            self.time_stage(gl, STAGE_RAYS);
+            let (rays, sun_uv) = sun_rays(f, t.hdr);
             if rays > 0.0 {
                 let p = self.programs.get_mut("sky_mask").unwrap();
                 gl.use_program(Some(p.id));
@@ -4801,6 +5389,39 @@ mod tests {
         println!("body triangles: full {full}, coarse {coarse}");
         assert!(coarse > 1_000, "{coarse} triangles is not a rider");
         assert!(coarse * 4 < full, "{coarse} against {full}");
+    }
+
+    /// A pacer set to sprint power gets out of the saddle for its first 15
+    /// seconds. Take it away and add another at the same power: the new one
+    /// gets out of the saddle too, rather than carrying on the first one's
+    /// sprint clock and staying seated.
+    #[test]
+    fn a_new_pacer_starts_its_own_sprint() {
+        let mut s = Stances::default();
+        let frame = |s: &mut Stances, pacer: bool| {
+            s.update(YOU, 0.1, 0.0, 8.0, 0.8, true);
+            if pacer {
+                let theirs = s.update(COMPANION, 0.1, 0.0, 8.0, 2.0, true);
+                s.keep([YOU, COMPANION].into_iter());
+                Some(theirs)
+            } else {
+                s.keep([YOU].into_iter());
+                None
+            }
+        };
+        // The first pacer: up for its sprint, seated again after 15 s.
+        let mut first = Vec::new();
+        for _ in 0..400 {
+            first.extend(frame(&mut s, true));
+        }
+        assert!(first[50].stand > 0.9, "the first pacer gets up");
+        assert!(first[399].stand < 0.01, "and sits down after 15 s");
+        // Ten seconds alone, then a second pacer at the same power.
+        for _ in 0..100 {
+            frame(&mut s, false);
+        }
+        let second: Vec<Stance> = (0..50).filter_map(|_| frame(&mut s, true)).collect();
+        assert!(second[49].stand > 0.9, "the second pacer gets up too");
     }
 
     /// Scenes for the Model Lab's Mountains tab (`tools/model-lab/build.sh`
@@ -5380,6 +6001,35 @@ mod tests {
             vec![(48, 6), (24, 6), (0, 6)],
             "nearest first"
         );
+    }
+
+    #[test]
+    fn the_close_up_shadow_holds_your_rider_and_their_shadow() {
+        let pos = [3.0, 1.0, -7.0];
+        let centre = add(pos, [0.0, 0.9, 0.0]);
+        let along = norm([0.4, 0.0, -1.0]);
+        let side = [-along[2], 0.0, along[0]];
+        for sun in [dir(2.3, 0.62), dir(2.3, 0.12), dir(0.4, 1.3), dir(4.0, 0.3)] {
+            let (vp, texel) = close_cascade(centre, sun, 1024.0);
+            assert!(texel < 0.004);
+            // The corners of the rider and bike, and where the sun casts
+            // each onto the road, are inside the map.
+            for x in [-1.0, 1.0] {
+                for y in [0.0, 1.9] {
+                    for z in [-0.4, 0.4] {
+                        let p = add(
+                            add(pos, scale(along, x)),
+                            add(scale(side, z), [0.0, y, 0.0]),
+                        );
+                        let ground = add(p, scale(sun, -y / sun[1]));
+                        for q in [p, ground] {
+                            let c = transform(&vp, [q[0], q[1], q[2], 1.0]);
+                            assert!(c.iter().take(3).all(|v| v.abs() < 1.0), "{sun:?} {c:?}");
+                        }
+                    }
+                }
+            }
+        }
     }
 
     #[test]
