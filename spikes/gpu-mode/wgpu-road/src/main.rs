@@ -134,7 +134,10 @@ fn make_device(
     }))
     .expect("no graphics adapter");
     let info = adapter.get_info();
-    eprintln!("adapter: {} ({:?}, driver {})", info.name, info.backend, info.driver_info);
+    eprintln!(
+        "adapter: {} ({:?}, driver {})",
+        info.name, info.backend, info.driver_info
+    );
     let want = wgpu::Features::TIMESTAMP_QUERY
         | wgpu::Features::FLOAT32_FILTERABLE
         | wgpu::Features::DEPTH_CLIP_CONTROL
@@ -175,7 +178,11 @@ fn camera(world: &World, s: f32, lane: f32, up: f32) -> Camera {
     let (c, sn) = (yaw.cos(), yaw.sin());
     look = eye + Vec3::new(d.x * c + d.z * sn, d.y, -d.x * sn + d.z * c);
     eye.y += up;
-    Camera { eye, look, fov_y: 62f32.to_radians() }
+    Camera {
+        eye,
+        look,
+        fov_y: 62f32.to_radians(),
+    }
 }
 
 thread_local!(static YAW: std::cell::Cell<f32> = const { std::cell::Cell::new(0.0) });
@@ -211,7 +218,11 @@ fn offscreen(a: Args) {
     r.resize(&device, w, h);
     let target = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("output"),
-        size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+        size: wgpu::Extent3d {
+            width: w,
+            height: h,
+            depth_or_array_layers: 1,
+        },
         mip_level_count: 1,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
@@ -228,11 +239,17 @@ fn offscreen(a: Args) {
         let t = Instant::now();
         for _ in 0..a.frames {
             let idx = r.render(&device, &queue, &view, &cam, &world.road, dt);
-            let _ = device.poll(wgpu::PollType::Wait { submission_index: Some(idx), timeout: None });
+            let _ = device.poll(wgpu::PollType::Wait {
+                submission_index: Some(idx),
+                timeout: None,
+            });
         }
         eprintln!("{} frames in {:.2} s", a.frames, t.elapsed().as_secs_f32());
         let counts = r.count_blades(&device, &queue);
-        eprintln!("grass blades drawn: {}, tree instances (camera): {}", counts[0], counts[1]);
+        eprintln!(
+            "grass blades drawn: {}, tree instances (camera): {}",
+            counts[0], counts[1]
+        );
         if let Some(t) = r.last_times {
             print_times(&t);
         }
@@ -264,7 +281,10 @@ fn offscreen(a: Args) {
         }
         // Two frames in flight.
         if let Some(p) = prev.take() {
-            let _ = device.poll(wgpu::PollType::Wait { submission_index: Some(p), timeout: None });
+            let _ = device.poll(wgpu::PollType::Wait {
+                submission_index: Some(p),
+                timeout: None,
+            });
         }
         prev = Some(idx);
         if f >= warm
@@ -283,11 +303,19 @@ fn offscreen(a: Args) {
     let n = gpu_frames.len().max(1) as f64;
     let mut sorted = gpu_frames.clone();
     sorted.sort_by(|x, y| x.partial_cmp(y).unwrap());
-    let p99 = sorted.get(((sorted.len() as f64) * 0.99) as usize).copied().unwrap_or(0.0);
+    let p99 = sorted
+        .get(((sorted.len() as f64) * 0.99) as usize)
+        .copied()
+        .unwrap_or(0.0);
     let info = adapter.get_info();
     let mut parts = String::new();
     for (i, name) in PARTS.iter().enumerate() {
-        parts.push_str(&format!("{}\"{}\": {:.3}", if i > 0 { ", " } else { "" }, name, sums[i] / n));
+        parts.push_str(&format!(
+            "{}\"{}\": {:.3}",
+            if i > 0 { ", " } else { "" },
+            name,
+            sums[i] / n
+        ));
     }
     println!(
         "{{\"adapter\": \"{}\", \"backend\": \"{:?}\", \"preset\": \"{}\", \"size\": [{}, {}], \"frames\": {}, \
@@ -318,7 +346,14 @@ fn print_times(t: &[f64; PARTS.len()]) {
     eprintln!("{s}");
 }
 
-fn save(device: &wgpu::Device, queue: &wgpu::Queue, tex: &wgpu::Texture, w: u32, h: u32, path: &PathBuf) {
+fn save(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    tex: &wgpu::Texture,
+    w: u32,
+    h: u32,
+    path: &PathBuf,
+) {
     let row = (w * 4).div_ceil(256) * 256;
     let buf = device.create_buffer(&wgpu::BufferDescriptor {
         label: None,
@@ -328,12 +363,25 @@ fn save(device: &wgpu::Device, queue: &wgpu::Queue, tex: &wgpu::Texture, w: u32,
     });
     let mut enc = device.create_command_encoder(&Default::default());
     enc.copy_texture_to_buffer(
-        wgpu::TexelCopyTextureInfo { texture: tex, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+        wgpu::TexelCopyTextureInfo {
+            texture: tex,
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
         wgpu::TexelCopyBufferInfo {
             buffer: &buf,
-            layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: Some(h) },
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(row),
+                rows_per_image: Some(h),
+            },
         },
-        wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+        wgpu::Extent3d {
+            width: w,
+            height: h,
+            depth_or_array_layers: 1,
+        },
     );
     queue.submit([enc.finish()]);
     buf.slice(..).map_async(wgpu::MapMode::Read, |_| {});
@@ -348,7 +396,10 @@ fn save(device: &wgpu::Device, queue: &wgpu::Queue, tex: &wgpu::Texture, w: u32,
         p[3] = 255;
     }
     if path.extension().is_some_and(|e| e == "jpg" || e == "jpeg") {
-        image::DynamicImage::ImageRgba8(img).to_rgb8().save(path).unwrap();
+        image::DynamicImage::ImageRgba8(img)
+            .to_rgb8()
+            .save(path)
+            .unwrap();
     } else {
         img.save(path).unwrap();
     }
@@ -395,7 +446,10 @@ mod window {
                 el.create_window(
                     Window::default_attributes()
                         .with_title("wgpu road")
-                        .with_inner_size(winit::dpi::PhysicalSize::new(self.args.size.0, self.args.size.1)),
+                        .with_inner_size(winit::dpi::PhysicalSize::new(
+                            self.args.size.0,
+                            self.args.size.1,
+                        )),
                 )
                 .unwrap(),
             );
@@ -406,7 +460,12 @@ mod window {
             let surface = instance.create_surface(window.clone()).unwrap();
             let (adapter, device, queue, ts) = make_device(&instance, Some(&surface));
             let caps = surface.get_capabilities(&adapter);
-            let format = caps.formats.iter().copied().find(|f| f.is_srgb()).unwrap_or(caps.formats[0]);
+            let format = caps
+                .formats
+                .iter()
+                .copied()
+                .find(|f| f.is_srgb())
+                .unwrap_or(caps.formats[0]);
             let size = window.inner_size();
             let config = wgpu::SurfaceConfiguration {
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
@@ -438,7 +497,14 @@ mod window {
             );
             r.timestamp_period = queue.get_timestamp_period();
             r.resize(&device, config.width, config.height);
-            self.gfx = Some(Gfx { window, surface, device, queue, config, r });
+            self.gfx = Some(Gfx {
+                window,
+                surface,
+                device,
+                queue,
+                config,
+                r,
+            });
             self.last = Instant::now();
         }
 
@@ -453,7 +519,12 @@ mod window {
                     g.r.resize(&g.device, g.config.width, g.config.height);
                 }
                 WindowEvent::KeyboardInput {
-                    event: KeyEvent { physical_key: PhysicalKey::Code(k), state: ElementState::Pressed, .. },
+                    event:
+                        KeyEvent {
+                            physical_key: PhysicalKey::Code(k),
+                            state: ElementState::Pressed,
+                            ..
+                        },
                     ..
                 } => {
                     let bit = match k {
@@ -474,9 +545,15 @@ mod window {
                     match k {
                         KeyCode::Escape => el.exit(),
                         KeyCode::Space => self.paused = !self.paused,
-                        KeyCode::KeyW => g.r.look.wetness = if g.r.look.wetness > 0.0 { 0.0 } else { 0.85 },
-                        KeyCode::BracketLeft => g.r.look.sun_elev = (g.r.look.sun_elev - 1.0).max(-4.0),
-                        KeyCode::BracketRight => g.r.look.sun_elev = (g.r.look.sun_elev + 1.0).min(80.0),
+                        KeyCode::KeyW => {
+                            g.r.look.wetness = if g.r.look.wetness > 0.0 { 0.0 } else { 0.85 }
+                        }
+                        KeyCode::BracketLeft => {
+                            g.r.look.sun_elev = (g.r.look.sun_elev - 1.0).max(-4.0)
+                        }
+                        KeyCode::BracketRight => {
+                            g.r.look.sun_elev = (g.r.look.sun_elev + 1.0).min(80.0)
+                        }
                         KeyCode::Comma => g.r.look.sun_az -= 5.0,
                         KeyCode::Period => g.r.look.sun_az += 5.0,
                         KeyCode::KeyC => g.r.look.clouds = (g.r.look.clouds + 0.15) % 1.05,
@@ -497,7 +574,8 @@ mod window {
                         }
                     }
                     let frame = match g.surface.get_current_texture() {
-                        wgpu::CurrentSurfaceTexture::Success(f) | wgpu::CurrentSurfaceTexture::Suboptimal(f) => f,
+                        wgpu::CurrentSurfaceTexture::Success(f)
+                        | wgpu::CurrentSurfaceTexture::Suboptimal(f) => f,
                         _ => {
                             g.surface.configure(&g.device, &g.config);
                             g.window.request_redraw();
@@ -506,7 +584,14 @@ mod window {
                     };
                     let view = frame.texture.create_view(&Default::default());
                     let cam = camera(&self.world, self.s, self.args.lane, self.args.up);
-                    g.r.render(&g.device, &g.queue, &view, &cam, &self.world.road, dt.max(1e-3));
+                    g.r.render(
+                        &g.device,
+                        &g.queue,
+                        &view,
+                        &cam,
+                        &self.world.road,
+                        dt.max(1e-3),
+                    );
                     g.window.pre_present_notify();
                     g.queue.present(frame);
                     self.frames += 1;

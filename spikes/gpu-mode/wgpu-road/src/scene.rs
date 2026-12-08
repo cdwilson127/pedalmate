@@ -20,7 +20,8 @@ pub const EYE: f32 = 1.45;
 // ---------------------------------------------------------------- noise
 
 fn hash2(p: Vec2) -> f32 {
-    let mut h = (p.x as i32 as u32).wrapping_mul(0x8da6_b343) ^ (p.y as i32 as u32).wrapping_mul(0xd816_3841);
+    let mut h = (p.x as i32 as u32).wrapping_mul(0x8da6_b343)
+        ^ (p.y as i32 as u32).wrapping_mul(0xd816_3841);
     h ^= h >> 13;
     h = h.wrapping_mul(0x85eb_ca6b);
     h ^= h >> 16;
@@ -125,7 +126,11 @@ impl Road {
             let p0 = if i == 0 { c[0] * 2.0 - c[1] } else { c[i - 1] };
             let p1 = c[i];
             let p2 = c[i + 1];
-            let p3 = if i + 2 < c.len() { c[i + 2] } else { c[i + 1] * 2.0 - c[i] };
+            let p3 = if i + 2 < c.len() {
+                c[i + 2]
+            } else {
+                c[i + 1] * 2.0 - c[i]
+            };
             for k in 0..400 {
                 let t = k as f32 / 400.0;
                 let t2 = t * t;
@@ -206,7 +211,8 @@ fn natural_height(x: f32, z: f32, d: f32, ry: f32) -> f32 {
     let p = Vec2::new(x, z);
     let rolling = 7.0 * fbm(p * 0.004, 4) + 2.5 * fbm(p * 0.021, 3);
     // The valley sides rise, then level out into upland (no bowl at the edge).
-    let valley = (d - 14.0).clamp(0.0, 700.0) * 0.05 + ((d - 120.0).max(0.0) / 400.0).powf(1.6).min(2.6) * 60.0;
+    let valley = (d - 14.0).clamp(0.0, 700.0) * 0.05
+        + ((d - 120.0).max(0.0) / 400.0).powf(1.6).min(2.6) * 60.0;
     let mount_w = smoothstep(900.0, 3000.0, d);
     let mountains = ridged(p * 0.00055 + Vec2::new(3.1, 7.7), 6) * 1250.0 * mount_w
         + fbm(p * 0.0021, 5) * 120.0 * mount_w;
@@ -367,7 +373,11 @@ impl Land {
             }
         }
         eprintln!("land built in {:.2} s", t0.elapsed().as_secs_f32());
-        Land { near_h, near_mask, far_h }
+        Land {
+            near_h,
+            near_mask,
+            far_h,
+        }
     }
 
     fn sample(h: &[f32], res: usize, size: f32, x: f32, z: f32) -> f32 {
@@ -518,7 +528,10 @@ pub fn road_mesh(road: &Road) -> (Vec<RoadVertex>, Vec<u32>) {
     for (i, (p, r)) in road.pts.iter().zip(&road.right).enumerate() {
         for (a, d) in across.iter().zip(drop) {
             let q = *p + *r * *a + Vec3::Y * (0.02 + d);
-            v.push(RoadVertex { pos: q.to_array(), uv: [*a, i as f32] });
+            v.push(RoadVertex {
+                pos: q.to_array(),
+                uv: [*a, i as f32],
+            });
         }
     }
     let rows = road.pts.len() as u32;

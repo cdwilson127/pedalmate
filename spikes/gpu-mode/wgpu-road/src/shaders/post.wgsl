@@ -365,19 +365,29 @@ fn final_fs(i: FsIn) -> @location(0) vec4f {
         c = mix(c, b, 0.055);
     }
     if (has(F_FLARE)) {
-        // Lens ghosts and a halo from the bright parts, mirrored through the centre.
-        let gv = (vec2f(0.5) - uv);
+        // Lens ghosts: round discs strung along the line from the sun through
+        // the centre, as bright as the sun is where it shows (trees hide them).
+        let sc = F.view_proj_nj * vec4f(F.sun_dir.xyz, 0.0);
         var fl = vec3f(0.0);
-        for (var k = 1; k <= 4; k++) {
-            let o = uv + gv * (f32(k) * 0.62);
-            let w = pow(1.0 - clamp(length(vec2f(0.5) - o) / 0.75, 0.0, 1.0), 6.0);
-            let tint = select(vec3f(0.7, 0.85, 1.0), vec3f(1.0, 0.75, 0.5), (k & 1) == 0);
-            fl += textureSampleLevel(ghost_t, samp_clamp, o, 0.0).rgb * w * tint;
+        if (sc.w > 0.0) {
+            let sun_uv = sc.xy / sc.w * vec2f(0.5, -0.5) + 0.5;
+            let src = textureSampleLevel(ghost_t, samp_clamp, sun_uv, 0.0).rgb;
+            let on = 1.0 - smoothstep(0.45, 0.75, length(sun_uv - 0.5));
+            let asp = vec2f(F.screen.x / F.screen.y, 1.0);
+            let ts = array<f32, 5>(-0.32, -0.68, -1.05, 0.42, -1.5);
+            let rs = array<f32, 5>(0.022, 0.055, 0.03, 0.014, 0.085);
+            let ks = array<f32, 5>(1.0, 0.45, 0.8, 1.2, 0.25);
+            for (var k = 0; k < 5; k++) {
+                let g = vec2f(0.5) + (sun_uv - 0.5) * ts[k];
+                let d = length((uv - g) * asp);
+                let r = rs[k];
+                let disc = smoothstep(r, r * 0.8, d) * (0.55 + 0.45 * smoothstep(r * 0.3, r, d));
+                let tint = select(vec3f(0.55, 0.8, 1.0), vec3f(1.0, 0.72, 0.42), (k & 1) == 0);
+                fl += src * disc * tint * ks[k];
+            }
+            fl *= on;
         }
-        let hv = normalize(gv + vec2f(1e-5)) * 0.42;
-        let hw = pow(1.0 - clamp(length(vec2f(0.5) - fract(uv + hv)) / 0.7, 0.0, 1.0), 5.0);
-        fl += textureSampleLevel(ghost_t, samp_clamp, uv + hv, 0.0).rgb * hw * vec3f(1.0, 0.8, 0.6) * 0.5;
-        c += fl * 0.0035;
+        c += fl * 0.00005;
     }
     c *= ex;
     // Warm grade: a touch of lift in the shadows, gold in the highlights.

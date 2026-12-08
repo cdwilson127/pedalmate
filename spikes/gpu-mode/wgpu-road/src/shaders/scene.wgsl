@@ -149,11 +149,11 @@ fn land_fs(i: LandOut) -> GOut {
     ground *= mix(vec3f(1.0), vec3f(1.35, 1.1, 0.55), dry * 0.75);
     ground *= 0.75 + 0.5 * macro_a;
     ground = mix(ground, ground * vec3f(0.55, 0.45, 0.35), forest * 0.55);
-    ground = mix(ground, vec3f(0.16, 0.15, 0.08), smoothstep(250.0, 1600.0, dist) * 0.35);
+    ground = mix(ground, vec3f(0.12, 0.15, 0.05), smoothstep(250.0, 1600.0, dist) * 0.45);
 
     let slope = 1.0 - gn.y;
-    let rock_w = smoothstep(0.30, 0.52, slope + (macro_a - 0.5) * 0.2 + smoothstep(700.0, 1300.0, i.world.y) * 0.4);
-    let rock = triplanar(1, i.world, gn, 0.22).rgb * mix(0.9, 1.25, macro_b);
+    let rock_w = smoothstep(0.30, 0.52, slope + (macro_a - 0.5) * 0.2 + smoothstep(900.0, 1500.0, i.world.y) * 0.4);
+    let rock = triplanar(1, i.world, gn, 0.22).rgb * mix(0.9, 1.25, macro_b) * vec3f(1.12, 0.97, 0.82);
     let snow_w = smoothstep(1250.0, 1450.0, i.world.y + macro_a * 120.0) * (1.0 - smoothstep(0.55, 0.8, slope));
 
     // Gravel just off the seal.
