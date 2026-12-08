@@ -81,8 +81,9 @@ of their averages and 99th percentiles and the worst frame of all.
 Dev only, for trying two apps on one PC (`src/app/dev_tools.rs`):
 `PEDALMATE_GAP_LOG=<file>` writes your road position and the gap to each
 other rider once a second; `PEDALMATE_DEMO_SURGE=1` makes the demo trainer
-alternate 320 W and 100 W every 15 s. `PEDALMATE_DEV_FINISH_CARD=1` opens the finish window on a made-up workout
-to see the heart rate card. `relay-lag` (in `relay/`) is a proxy
+alternate 320 W and 100 W every 15 s. `PEDALMATE_DEV_FINISH_CARD=1` (only
+with `PEDALMATE_DATA` set) opens the finish window on a made-up workout to
+see the heart rate card. `relay-lag` (in `relay/`) is a proxy
 that delays every byte each way, to try a slow link: see `relay/README.md`.
 The relay pings each rider every 5 s and adds half the smoothed round trip
 (at most 500 ms) to that rider's sample ages (`relay/src/uplink.rs`).
@@ -196,7 +197,8 @@ the Release workflow run and look again a few minutes later.
   (intervals.icu, Strava, updates, phone remote), `widgets.rs` (shared
   interface pieces), `bench.rs` (`--bench`)
 - `src/hr.rs`: what a finished workout's heart rate finds (pure): a new
-  max (best 5 s, spikes dropped), threshold from 20 min at 95-105% FTP,
+  max (best 10 s at a real effort, spikes dropped), threshold from 20 min
+  at 95-100% FTP, every stretch checked unbroken by pauses and skips,
   drift at steady power, recovery after the last hard interval, kcal;
   `Findings` is kept in `App::finish_hr` and shown by
   `heart_rate_card` in `app/windows.rs`

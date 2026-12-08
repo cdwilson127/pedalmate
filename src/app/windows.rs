@@ -429,9 +429,11 @@ impl App {
                                 }
                                 if let Some(f) = self.finish_hr.clone() {
                                     self.heart_rate_card(ui, &f, s.kj);
-                                } else if let Some(m) =
-                                    s.max_hr.filter(|m| *m > self.store.settings.max_hr)
-                                {
+                                } else if let Some(m) = s.max_hr.filter(|m| {
+                                    // A workout without findings has no card: the
+                                    // raw max here would not be filtered.
+                                    s.workout_id.is_none() && *m > self.store.settings.max_hr
+                                }) {
                                     news_card(
                                         ui,
                                         &format!("A new highest heart rate: {m:.0} bpm"),
@@ -625,7 +627,17 @@ impl App {
     /// The finish window's heart rate card: what one workout's heart rate
     /// found, each with its own button. Nothing changes until one is pressed.
     fn heart_rate_card(&mut self, ui: &mut egui::Ui, f: &crate::hr::Findings, kj: f32) {
-        inset_card(ui, "Use your heart rate from this workout?", |ui| {
+        let set = &self.store.settings;
+        let can_press = f.max_hr.is_some_and(|m| set.max_hr < m)
+            || f.threshold.is_some_and(|t| {
+                !(set.hr_basis == crate::store::HrBasis::Threshold && (set.lthr - t).abs() < 0.5)
+            });
+        let title = if can_press {
+            "Use your heart rate from this workout?"
+        } else {
+            "What your heart rate showed"
+        };
+        inset_card(ui, title, |ui| {
             ui.label(
                 RichText::new(
                     "Worked out from this one workout, so treat it as a good guess. \
@@ -635,21 +647,31 @@ impl App {
             );
             ui.add_space(6.0);
             if let Some(m) = f.max_hr {
-                heart_line(
-                    ui,
-                    &format!("Max heart rate: {m:.0} bpm"),
-                    &format!(
-                        "Your highest heart rate held for 5 seconds, above the {:.0} bpm set \
-                         now. Spikes and a noisy strap are left out. Your true max may be \
-                         higher still.",
-                        self.store.settings.max_hr
-                    ),
-                    Some(format!("Set my max to {m:.0} bpm")),
-                    || {
-                        self.store.settings.max_hr = m;
-                        self.mark_dirty();
-                    },
-                );
+                let now = self.store.settings.max_hr;
+                if now >= m {
+                    heart_line(
+                        ui,
+                        &format!("Your max is set to {now:.0} bpm"),
+                        &format!("This workout held {m:.0} bpm for 10 seconds."),
+                        None,
+                        || {},
+                    );
+                } else {
+                    heart_line(
+                        ui,
+                        &format!("Max heart rate: {m:.0} bpm"),
+                        &format!(
+                            "Your highest heart rate held for 10 seconds at a real effort, \
+                             above the {now:.0} bpm set now. Spikes and a noisy strap are left \
+                             out. Your true max may be higher still."
+                        ),
+                        Some(format!("Set my max to {m:.0} bpm")),
+                        || {
+                            self.store.settings.max_hr = m;
+                            self.mark_dirty();
+                        },
+                    );
+                }
             }
             if let Some(t) = f.threshold {
                 let set = &self.store.settings;
@@ -664,8 +686,9 @@ impl App {
                     ui,
                     &format!("Threshold heart rate: about {t:.0} bpm"),
                     &format!(
-                        "Your heart rate over the last 15 minutes of a steady effort at your \
-                         FTP. {now} A rough figure: a 20 minute test is surer."
+                        "Your heart rate over the final 15 minutes of a 20 minute steady \
+                         effort at your FTP. {now} A rough figure: a 20 minute test is \
+                         surer."
                     ),
                     (!using).then(|| format!("Use {t:.0} bpm for my heart rate zones")),
                     || {
@@ -697,7 +720,7 @@ impl App {
                 heart_line(
                     ui,
                     &format!(
-                        "Recovery: down {:.0} bpm in the minute after your last hard interval",
+                        "Down {:.0} bpm in the minute after your last hard interval",
                         r.drop().max(0.0)
                     ),
                     &format!(

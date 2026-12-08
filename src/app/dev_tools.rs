@@ -89,14 +89,23 @@ impl Surge {
     }
 }
 
-/// `PEDALMATE_DEV_FINISH_CARD=1`: opens the finish window at startup on a
+/// `PEDALMATE_DEV_FINISH_CARD=1` (with `PEDALMATE_DATA` set, so it can never
+/// touch a real data folder): opens the finish window at startup on a
 /// made-up hour-long workout, to see the heart rate card without riding one.
 /// Returns the summary and what the heart rate found.
 pub(super) fn finish_card_demo(
     settings: &crate::store::Settings,
 ) -> Option<(crate::ride::Summary, crate::hr::Findings)> {
     use crate::ride::{Sample, SummaryMeta};
-    std::env::var("PEDALMATE_DEV_FINISH_CARD").ok()?;
+    if std::env::var("PEDALMATE_DEV_FINISH_CARD").as_deref() != Ok("1") {
+        return None;
+    }
+    if std::env::var_os("PEDALMATE_DATA").is_none() {
+        eprintln!(
+            "pedalmate: PEDALMATE_DEV_FINISH_CARD needs PEDALMATE_DATA set to a scratch folder"
+        );
+        return None;
+    }
     let ftp = settings.ftp;
     let seg = |start: f32, secs: f32, p: f32| crate::workout::Segment {
         start,
@@ -113,6 +122,7 @@ pub(super) fn finish_card_demo(
         seg(2100.0, 1320.0, 1.0),
         seg(3420.0, 360.0, 0.4),
     ];
+    let start = chrono::Utc::now();
     let samples: Vec<Sample> = (0..3780)
         .map(|i| {
             let t = i as f32;
@@ -120,13 +130,13 @@ pub(super) fn finish_card_demo(
                 0..600 => (ftp * 0.5, 118.0 + t * 0.03),
                 600..2100 => (ftp * 0.65, 140.0 + (t - 600.0) * 0.007),
                 2100..3420 => (
-                    ftp,
+                    ftp * 0.98,
                     (166.0 + (t - 2100.0) * 0.003).min(170.0) + ((t - 3300.0) / 5.0).max(0.0),
                 ),
                 _ => (ftp * 0.4, (194.0 - (t - 3420.0) * 0.4).max(128.0)),
             };
             Sample {
-                time: chrono::Utc::now(),
+                time: start + chrono::Duration::seconds(i as i64),
                 elapsed: t,
                 power,
                 cadence: Some(90.0),
