@@ -156,6 +156,13 @@ uniform sampler2DShadow u_sm0;
 uniform sampler2DShadow u_sm1;
 uniform mat4 u_lvp0;
 uniform mat4 u_lvp1;
+// The close-up map around your rider: on (0 or 1), texel size, 1 / its
+// size in texels, and how much a soft edge widens per metre from what casts
+// it (as a share of the map); and its depths, read as they are.
+uniform sampler2DShadow u_sm2;
+uniform sampler2D u_sm2_depth;
+uniform mat4 u_lvp2;
+uniform vec4 u_sm2c;
 // Shadow strength, world size of a texel in each cascade, 1 / resolution.
 uniform vec4 u_sm;
 
@@ -237,7 +244,35 @@ float sm_far(vec3 p, vec3 n, float k) {
                                         : sm_pcf(u_sm1, at, 1.2 * u_sm.w);
     return mix(v, 1.0, smoothstep(0.85, 1.0, e));
 }
-// Sunlight reaching `p` (0 in shadow): two cascades around the camera.
+// Sunlight past your rider (1 away from it): the close-up map, fine
+// enough that the bike's shadow reaches its tyres.
+float sm_close(vec3 p, vec3 n) {
+    if (u_sm2c.x <= 0.0) return 1.0;
+    float k = 1.0 + 2.0 * (1.0 - clamp(dot(n, u_sun), 0.0, 1.0));
+    vec4 c = u_lvp2 * vec4(p + n * u_sm2c.y * k, 1.0);
+    if (max(abs(c.x), abs(c.y)) >= 1.0 || abs(c.z) >= 1.0) return 1.0;
+    vec3 s = c.xyz * 0.5 + 0.5;
+    // How far, along the rays, what casts the shadow is: the soft edge
+    // widens with it, as the sun's does (sharp where the tyres touch, soft
+    // round the shadow of the head).
+    const vec2 SEARCH[8] = vec2[8](vec2(-0.94, -0.4), vec2(0.94, 0.34), vec2(-0.3, 0.95),
+        vec2(0.34, -0.9), vec2(-0.7, 0.55), vec2(0.7, -0.5), vec2(0.55, 0.8), vec2(-0.5, -0.8));
+    float reach = 0.05 * u_sm2c.w / 0.016;   // 5 cm, as a share of the map
+    float sum = 0.0, found = 0.0;
+    float d0 = texture(u_sm2_depth, s.xy).r;
+    if (d0 < s.z - 0.00005) { sum += d0; found += 1.0; }
+    for (int i = 0; i < 8; i++) {
+        float d = texture(u_sm2_depth, s.xy + SEARCH[i] * reach).r;
+        if (d < s.z - 0.00005) { sum += d; found += 1.0; }
+    }
+    if (found == 0.0) return 1.0;
+    // Depths span the map's 80 m along the rays (`CLOSE_DEPTH` each way).
+    float metres = (s.z - sum / found) * 80.0;
+    float r = max(metres * u_sm2c.w, 1.5 * u_sm2c.z);
+    return sm_pcf(u_sm2, vec3(s.xy, s.z - 0.00005), r);
+}
+// Sunlight reaching `p` (0 in shadow): two cascades around the camera,
+// and the close-up map around your rider.
 float sun_shadow(vec3 p, vec3 n) {
     if (u_sm.x <= 0.0) return 1.0;
     float k = 1.0 + 2.0 * (1.0 - clamp(dot(n, u_sun), 0.0, 1.0));
@@ -251,6 +286,7 @@ float sun_shadow(vec3 p, vec3 n) {
     } else {
         vis = sm_far(p, n, k);
     }
+    vis *= sm_close(p, n);
     return mix(1.0, vis, u_sm.x);
 }
 // One-tap version for grass.
@@ -268,6 +304,13 @@ float sun_shadow_fast(vec3 p) {
             vec3 s = c.xyz * 0.5 + 0.5;
             vis = mix(texture(u_sm1, vec3(s.xy, clamp(s.z, 0.0, 1.0) - 0.00006)), 1.0,
                       smoothstep(0.85, 1.0, e));
+        }
+    }
+    if (u_sm2c.x > 0.0) {
+        vec4 q = u_lvp2 * vec4(p, 1.0);
+        if (max(abs(q.x), abs(q.y)) < 1.0 && abs(q.z) < 1.0) {
+            vec3 s = q.xyz * 0.5 + 0.5;
+            vis *= texture(u_sm2, vec3(s.xy, s.z - 0.0001));
         }
     }
     return mix(1.0, vis, u_sm.x);
@@ -329,6 +372,20 @@ void main() {
     v_ndc = p;
     v_uv = p * 0.5 + 0.5;
     gl_Position = vec4(p, 1.0, 1.0);
+}
+"#;
+
+/// Reads one texel of every level of a texture into a 1 x 1 picture, so
+/// the graphics driver moves the texture to the card's memory then, not at
+/// its first real use (see `GlState::touch`).
+pub const TOUCH_FS: &str = r#"
+uniform sampler2D u_tex;
+uniform float u_levels;
+out vec4 frag;
+void main() {
+    vec4 s = vec4(0.0);
+    for (float l = 0.0; l < u_levels; l += 1.0) s += textureLod(u_tex, vec2(0.5), l);
+    frag = s * 1.0e-6;
 }
 "#;
 
@@ -749,11 +806,25 @@ void main() {
     lit += paint * lamp_light(v_pos, up) * painted * 1.5;
     if (u_wet > 0.0) {
         vec2 rip = vec2(vnoise(vec2(u, v) * 2.5 + u_time * 0.5), vnoise(vec2(v, u) * 2.5 - u_time * 0.4)) - 0.5;
-        // Rings spreading where drops land.
-        vec2 rc = fract(vec2(u, v) * 1.3) - 0.5;
-        float ph = fract(u_time * 1.4 + hash12(floor(vec2(u, v) * 1.3)) * 7.0);
-        float ring = sin(clamp((length(rc) - ph * 0.45) * 40.0, -3.14, 3.14)) * (1.0 - ph) * near;
-        vec3 nrm = normalize(vec3(rip.x * 0.1 * (1.0 - puddle * 0.7) + ring * rc.x * 0.6, 1.0, rip.y * 0.1 + ring * rc.y * 0.6));
+        // Rings spreading where drops land: two overlapping layers of cells,
+        // each drop at a random spot in its cell, of its own size and pace,
+        // and some cells left dry for a while, so they never line up.
+        vec2 ring_n = vec2(0.0);
+        for (int layer = 0; layer < 2; layer++) {
+            vec2 q = vec2(u, v) * (layer == 0 ? 1.3 : 1.75) + float(layer) * vec2(0.37, 0.71);
+            vec2 cell = floor(q);
+            float t = u_time * 1.4 * (0.8 + 0.4 * hash12(cell + 1.3)) + hash12(cell) * 7.0;
+            float drop = floor(t);
+            float ph = fract(t);
+            vec2 at = vec2(hash12(cell + drop * 0.173 + 3.1), hash12(cell + drop * 0.291 + 7.7)) - 0.5;
+            vec2 rc = fract(q) - 0.5 - at * 0.3;
+            float size = 0.33 * (0.65 + 0.35 * hash12(cell + drop * 0.37 + 5.5));
+            float wet = step(0.3, hash12(cell + drop * 0.131 + 9.2));
+            float ring = sin(clamp((length(rc) - ph * size) * 40.0, -3.14, 3.14)) * (1.0 - ph) * wet;
+            ring_n += ring * rc;
+        }
+        ring_n *= near;
+        vec3 nrm = normalize(vec3(rip.x * 0.1 * (1.0 - puddle * 0.7) + ring_n.x * 0.6, 1.0, rip.y * 0.1 + ring_n.y * 0.6));
         vec3 r = reflect(-view, nrm);
         r.y = abs(r.y);
         float fr = 0.04 + 0.96 * pow(1.0 - max(dot(view, nrm), 0.0), 5.0);
@@ -1118,13 +1189,19 @@ void main() {}
 
 pub const BLOB_VS: &str = r#"
 in vec2 a_corner;
-in vec4 i_shadow;   // centre (3), radius
+in vec4 i_shadow;   // centre (3), radius (half the width, if long)
+in vec2 i_long;     // half the length along the ground, or none for round
 uniform mat4 u_vp;
 out vec2 v_uv;
 out vec3 v_pos;
 void main() {
     v_uv = a_corner;
     vec3 p = i_shadow.xyz + vec3(a_corner.x, 0.0, a_corner.y) * i_shadow.w;
+    if (dot(i_long, i_long) > 0.0) {
+        vec2 side = normalize(vec2(-i_long.y, i_long.x)) * i_shadow.w;
+        vec2 o = i_long * a_corner.y + side * a_corner.x;
+        p = i_shadow.xyz + vec3(o.x, 0.0, o.y);
+    }
     v_pos = p;
     gl_Position = u_vp * vec4(p, 1.0);
 }

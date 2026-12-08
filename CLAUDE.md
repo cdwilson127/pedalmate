@@ -62,6 +62,7 @@ show what is drawn but their timings mean nothing. Ask the owner to run
 | 1.8.0 | 25.3 | 28.8 | 7.7 | 6.4 | 3.2 | 4.5 |
 | 1.8.1 | 30.1 | 22.0 | 3.0 | 5.2 | 3.2 | 4.3 |
 | 1.15.0 | 29.9 | 23.1 | 3.3 | 5.4 | 3.3 | 4.4 |
+| 1.17.0 | 35.3 | 23.0 | 3.5 | 5.7 | 3.2 | 4.6 |
 
 1.8.0 added 3.8 ms (land to the horizon, retaining walls, oaks and maples,
 dry-stone walls and bales, 3D banner lettering). 1.8.1 took back 6.8 ms:
@@ -71,7 +72,11 @@ at the ground. Frames only show on the screen's 60 Hz steps, so a frame
 needs about 25 ms of graphics card time or less to hold 30 fps; keep the
 margin. 1.15.0 (Japan, the aero bike, the new riders, night lighting) added
 1.1 ms in all, a few tenths per part; its worst frame on the graphics card
-was 24.5 ms. Still above 1.7.2: trees and objects (dry-stone walls, 1,172
+was 24.5 ms. 1.17.0 opens the window through XWayland under NVIDIA offload
+(see `src/window.rs`), so frames are no longer held to 30 a second; the
+close-up shadow of your rider cost nothing measurable. Back-to-back runs
+heat the laptop and read up to 2 ms slower: compare first runs. Still
+above 1.7.2: trees and objects (dry-stone walls, 1,172
 triangles a piece at full detail to 600 m, in both shadow maps) and
 shadows.
 
@@ -95,15 +100,40 @@ owner's Model Lab artifact: https://claude.ai/artifact/XRwTc47KujMQ1f3Fbrft2D
 - `print_grades` (`VELOFORGE_ROUTE_JSON`) and `gpx_to_json`
   (`VELOFORGE_GPX_IN`, `VELOFORGE_GPX_OUT`) in `src/route.rs`.
 
-## "Merge it and bump"
+## Workflow: pull requests
 
-1. Check CI passed on the branch tip.
-2. Check `main` on GitHub with `git ls-remote origin refs/heads/main` (the
-   local ref can be stale) and fast-forward `main` to the branch.
-3. Bump `version` in `Cargo.toml` (patch for fixes, minor for features),
-   build so `Cargo.lock` follows, commit as "VeloForge X.Y.Z", push `main`
-   and the branch.
-4. Give the owner release notes: "## New" and "## Fixed" sections in plain
+Everything reaches `main` through a pull request, never by pushing to
+`main`: the pull request keeps what changed and why on GitHub, runs CI
+before the merge, and shows people with forks what they get when they sync.
+
+**A fix or feature** (one per session, on the session's own branch):
+
+1. Work and push on the branch; the owner pulls it, tries it on the laptop
+   and says what they see, until they are happy.
+2. When the owner says "open a PR" (or "PR it"): bring the branch up to
+   date (`git fetch origin main`; if `main` has moved, `git merge
+   origin/main`, never rebase; build, test and look at what the other
+   change touches), then open a pull request from the branch to `main`
+   (`gh api repos/hmaltawil/veloforge-1/pulls`). Title: what changed for
+   the rider. Description: what changed and why, in plain rider's
+   language, benchmark numbers where speed changed, and how it was checked.
+   Don't bump the version in it.
+3. Check CI passes on the pull request. The owner merges it on GitHub; do
+   not merge it yourself unless asked.
+
+**Someone else's pull request**: read the change, check CI, try it, and
+tell the owner what it does and anything that looks wrong before they
+merge it.
+
+**"Release it"** (or "merge it and bump"):
+
+1. On a fresh branch from the latest `main`, bump `version` in
+   `Cargo.toml` (patch if only fixes since the last release, minor if any
+   features), build so `Cargo.lock` follows, commit as "VeloForge X.Y.Z",
+   push, and open a pull request titled "VeloForge X.Y.Z" listing what is
+   new and fixed since the last release.
+2. Check CI passes; the owner merges it.
+3. Give the owner release notes: "## New" and "## Fixed" sections in plain
    rider's language, then the whole of `packaging/release-notes.md` (the
    Download section) unchanged. Give them as a raw markdown block and as a
    file, with the title "VeloForge X.Y.Z" and tag `vX.Y.Z`.
