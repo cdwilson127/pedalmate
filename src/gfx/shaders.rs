@@ -375,6 +375,20 @@ void main() {
 }
 "#;
 
+/// Reads one texel of every level of a texture into a 1 x 1 picture, so
+/// the graphics driver moves the texture to the card's memory then, not at
+/// its first real use (see `GlState::touch`).
+pub const TOUCH_FS: &str = r#"
+uniform sampler2D u_tex;
+uniform float u_levels;
+out vec4 frag;
+void main() {
+    vec4 s = vec4(0.0);
+    for (float l = 0.0; l < u_levels; l += 1.0) s += textureLod(u_tex, vec2(0.5), l);
+    frag = s * 1.0e-6;
+}
+"#;
+
 pub const SKY_FS: &str = r#"
 uniform mat4 u_inv_vp;
 uniform float u_stars;

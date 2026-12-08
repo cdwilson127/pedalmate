@@ -1743,6 +1743,8 @@ struct GlState {
     pub error: Option<String>,
     programs: HashMap<&'static str, Program>,
     sky_vao: Option<glow::VertexArray>,
+    /// A 1 x 1 picture for [`Self::touch`].
+    touch_target: Option<Target>,
     terrain: Option<Buffers>,
     /// The distant land (`FarData`), its vertices moved to the render
     /// origin they were uploaded for.
@@ -1837,10 +1839,7 @@ struct GlState {
     events: Vec<String>,
     /// Whether the cards of distant trees have been drawn yet.
     cards_drawn: bool,
-    /// Whether the cards' programs have been used once, out of sight,
-    /// before their pictures arrived (see [`Self::draw_cards`]).
-    cards_rehearsed: bool,
-    shadow_cards_rehearsed: bool,
+
     /// The land as drawn, for where shadows fall on it.
     land: Option<Arc<TerrainData>>,
     /// GPU timestamps around egui's drawing and the 3D view (for `--bench`).
@@ -2368,6 +2367,7 @@ impl GlState {
                 &[],
             )?;
             self.compile(gl, "ground_map", &[SCREEN_VS], &[NOISE, GROUND_MAP_FS], &[])?;
+            self.compile(gl, "touch", &[SCREEN_VS], &[TOUCH_FS], &[])?;
             // The ground and road read their noise from a texture.
             let noise_tex = format!("#define NOISE_TEX\n#define NOISE_SIZE {NOISE_SIZE}.0\n");
             self.compile(
@@ -3086,6 +3086,54 @@ impl GlState {
         ));
     }
 
+    /// Read one texel of each of `levels` levels of `tex` into a 1 x 1
+    /// picture. The NVIDIA driver moves a texture to the graphics card's
+    /// memory only when it is first used: without this, all the tree
+    /// pictures (150 MB) moved in the frame the distant trees first
+    /// appeared, a 55 ms stutter; now each moves in the frame it arrives.
+    unsafe fn touch(&mut self, gl: &glow::Context, tex: glow::Texture, levels: usize) {
+        unsafe {
+            if self.touch_target.is_none() {
+                self.touch_target = Self::target(gl, 1, 1, false).ok();
+            }
+            let Some(fbo) = self.touch_target.as_ref().map(|t| t.fbo) else {
+                return;
+            };
+            let old_fbo = gl.get_parameter_framebuffer(glow::DRAW_FRAMEBUFFER_BINDING);
+            let mut view = [0i32; 4];
+            gl.get_parameter_i32_slice(glow::VIEWPORT, &mut view);
+            let scissor = gl.is_enabled(glow::SCISSOR_TEST);
+            let depth = gl.is_enabled(glow::DEPTH_TEST);
+            let blend = gl.is_enabled(glow::BLEND);
+            gl.disable(glow::SCISSOR_TEST);
+            gl.disable(glow::DEPTH_TEST);
+            gl.disable(glow::BLEND);
+            gl.bind_framebuffer(glow::FRAMEBUFFER, Some(fbo));
+            gl.viewport(0, 0, 1, 1);
+            let p = self.programs.get_mut("touch").unwrap();
+            gl.use_program(Some(p.id));
+            p.i1(gl, "u_tex", 0);
+            p.f1(gl, "u_levels", levels as f32);
+            gl.active_texture(glow::TEXTURE0);
+            gl.bind_texture(glow::TEXTURE_2D, Some(tex));
+            gl.bind_vertex_array(self.sky_vao);
+            gl.draw_arrays(glow::TRIANGLES, 0, 3);
+            gl.bind_texture(glow::TEXTURE_2D, None);
+            gl.bind_framebuffer(glow::FRAMEBUFFER, old_fbo);
+            let [x, y, w, h] = view;
+            gl.viewport(x, y, w, h);
+            for (on, cap) in [
+                (scissor, glow::SCISSOR_TEST),
+                (depth, glow::DEPTH_TEST),
+                (blend, glow::BLEND),
+            ] {
+                if on {
+                    gl.enable(cap);
+                }
+            }
+        }
+    }
+
     /// Fill the room made for the cards' textures, one texture a frame.
     unsafe fn ensure_card_textures(&mut self, gl: &glow::Context) {
         if self.card_tex.is_some() || self.card_tex_failed {
@@ -3124,6 +3172,7 @@ impl GlState {
             }
             gl.pixel_store_i32(glow::UNPACK_ALIGNMENT, 4);
             gl.bind_texture(glow::TEXTURE_2D, None);
+            self.touch(gl, tex, a.levels.len());
             self.card_upload.push(tex);
             self.events.push(format!(
                 "tree picture {} of {} ({:.0} ms)",
@@ -3151,7 +3200,6 @@ impl GlState {
     /// "sh_card" facing the sun for shadows).
     unsafe fn draw_cards(&mut self, gl: &glow::Context, program: &'static str, face: V3) {
         let Some(tex) = self.card_tex.clone() else {
-            unsafe { self.rehearse_cards(gl, program, face) };
             return;
         };
         if !self.cards_drawn {
@@ -3179,62 +3227,6 @@ impl GlState {
                 gl.draw_arrays_instanced(glow::TRIANGLES, 0, b.count, b.instances);
             }
             gl.active_texture(glow::TEXTURE0);
-        }
-    }
-
-    /// Before the cards' pictures arrive, draw one card with `program`,
-    /// clipped away so nothing shows: the graphics driver prepares a
-    /// program the first time it draws with it, which took some 60 ms on
-    /// the MX250, a stutter when the distant trees first appeared. Done
-    /// once each for the view and the shadows, while the loading card still
-    /// covers the view.
-    unsafe fn rehearse_cards(&mut self, gl: &glow::Context, program: &'static str, face: V3) {
-        let view = program == "card";
-        let done = if view {
-            self.cards_rehearsed
-        } else {
-            self.shadow_cards_rehearsed
-        };
-        if done || self.card_room.len() < 3 || self.cards.is_empty() {
-            return;
-        }
-        unsafe {
-            let p = self.programs.get_mut(program).unwrap();
-            p.v3(gl, "u_face", face);
-            p.i1(gl, "u_imp_albedo", UNIT_CARD_ALBEDO as i32);
-            p.i1(gl, "u_imp_normal", UNIT_CARD_NORMAL as i32);
-            p.i1(gl, "u_imp_depth", UNIT_CARD_DEPTH as i32);
-            for (unit, &t) in [UNIT_CARD_ALBEDO, UNIT_CARD_NORMAL, UNIT_CARD_DEPTH]
-                .into_iter()
-                .zip(&self.card_room)
-            {
-                gl.active_texture(glow::TEXTURE0 + unit);
-                gl.bind_texture(glow::TEXTURE_2D, Some(t));
-            }
-            gl.active_texture(glow::TEXTURE0);
-            let one = [0.0f32; CARD_STRIDE];
-            Self::set_instances(gl, &mut self.cards[0], &one, CARD_STRIDE);
-            let b = &self.cards[0];
-            // The scissor box is egui's: put it back afterwards.
-            let mut egui_box = [0i32; 4];
-            gl.get_parameter_i32_slice(glow::SCISSOR_BOX, &mut egui_box);
-            let was_on = gl.is_enabled(glow::SCISSOR_TEST);
-            gl.enable(glow::SCISSOR_TEST);
-            gl.scissor(0, 0, 0, 0);
-            gl.bind_vertex_array(Some(b.vao));
-            gl.draw_arrays_instanced(glow::TRIANGLES, 0, b.count, 1);
-            let [bx, by, bw, bh] = egui_box;
-            gl.scissor(bx, by, bw, bh);
-            if !was_on {
-                gl.disable(glow::SCISSOR_TEST);
-            }
-            Self::set_instances(gl, &mut self.cards[0], &[], CARD_STRIDE);
-        }
-        if view {
-            self.cards_rehearsed = true;
-            self.events.push("distant trees made ready".into());
-        } else {
-            self.shadow_cards_rehearsed = true;
         }
     }
 
@@ -4674,7 +4666,7 @@ impl GlState {
             self.draw_instanced(gl, &TREE_FADES);
             // Distant trees as cards, with edges smoothed by the
             // multisampling where there is some.
-            if self.card_tex.is_some() || !self.cards_rehearsed {
+            if self.card_tex.is_some() {
                 let soft = self.targets.as_ref().is_some_and(|t| t.samples > 1);
                 self.common(gl, "card", f);
                 let p = self.programs.get_mut("card").unwrap();
