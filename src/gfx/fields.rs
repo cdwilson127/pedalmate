@@ -253,16 +253,12 @@ pub fn stone_wall() -> Mesh {
 /// [`stone_wall`] (each piece a little nearer or further, so pieces change
 /// one at a time rather than along a line). At 300 m a stone of the full
 /// wall is two or three pixels across on a 2540-pixel-wide screen.
-// Not drawn by the app until the owner has seen it in the Model Lab.
-#[allow(dead_code)]
 pub const WALL_FAR_FROM: f32 = 300.0;
 
 /// One piece of dry-stone wall as seen from far off, about an eighth of the
 /// triangles of [`stone_wall`]: the same size and lean, its faces in big
 /// flat stones course by course (mossy at the foot), a ragged coping along
 /// the top, and of the same colour as the full wall seen from as far.
-// Not drawn by the app until the owner has seen it in the Model Lab.
-#[cfg_attr(not(test), allow(dead_code))]
 pub fn stone_wall_far() -> Mesh {
     let mut m = Mesh::default();
     let half = WALL_PIECE / 2.0;
@@ -396,9 +392,7 @@ pub fn stone_wall_far() -> Mesh {
 
 /// How bright the far wall's faces and coping are against `STONE`, so they
 /// match the full wall's stones and joints seen together.
-#[cfg_attr(not(test), allow(dead_code))]
 const SIDE_TONE: f32 = 0.63;
-#[cfg_attr(not(test), allow(dead_code))]
 const TOP_TONE: f32 = 0.85;
 
 /// A round bale of hay or straw lying on its side, its axis along x: about
