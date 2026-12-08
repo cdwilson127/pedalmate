@@ -792,11 +792,25 @@ void main() {
     lit += paint * lamp_light(v_pos, up) * painted * 1.5;
     if (u_wet > 0.0) {
         vec2 rip = vec2(vnoise(vec2(u, v) * 2.5 + u_time * 0.5), vnoise(vec2(v, u) * 2.5 - u_time * 0.4)) - 0.5;
-        // Rings spreading where drops land.
-        vec2 rc = fract(vec2(u, v) * 1.3) - 0.5;
-        float ph = fract(u_time * 1.4 + hash12(floor(vec2(u, v) * 1.3)) * 7.0);
-        float ring = sin(clamp((length(rc) - ph * 0.45) * 40.0, -3.14, 3.14)) * (1.0 - ph) * near;
-        vec3 nrm = normalize(vec3(rip.x * 0.1 * (1.0 - puddle * 0.7) + ring * rc.x * 0.6, 1.0, rip.y * 0.1 + ring * rc.y * 0.6));
+        // Rings spreading where drops land: two overlapping layers of cells,
+        // each drop at a random spot in its cell, of its own size and pace,
+        // and some cells left dry for a while, so they never line up.
+        vec2 ring_n = vec2(0.0);
+        for (int layer = 0; layer < 2; layer++) {
+            vec2 q = vec2(u, v) * (layer == 0 ? 1.3 : 1.75) + float(layer) * vec2(0.37, 0.71);
+            vec2 cell = floor(q);
+            float t = u_time * 1.4 * (0.8 + 0.4 * hash12(cell + 1.3)) + hash12(cell) * 7.0;
+            float drop = floor(t);
+            float ph = fract(t);
+            vec2 at = vec2(hash12(cell + drop * 0.173 + 3.1), hash12(cell + drop * 0.291 + 7.7)) - 0.5;
+            vec2 rc = fract(q) - 0.5 - at * 0.3;
+            float size = 0.33 * (0.65 + 0.35 * hash12(cell + drop * 0.37 + 5.5));
+            float wet = step(0.3, hash12(cell + drop * 0.131 + 9.2));
+            float ring = sin(clamp((length(rc) - ph * size) * 40.0, -3.14, 3.14)) * (1.0 - ph) * wet;
+            ring_n += ring * rc;
+        }
+        ring_n *= near;
+        vec3 nrm = normalize(vec3(rip.x * 0.1 * (1.0 - puddle * 0.7) + ring_n.x * 0.6, 1.0, rip.y * 0.1 + ring_n.y * 0.6));
         vec3 r = reflect(-view, nrm);
         r.y = abs(r.y);
         float fr = 0.04 + 0.96 * pow(1.0 - max(dot(view, nrm), 0.0), 5.0);
