@@ -19,6 +19,18 @@ TODAY = JOB.get('today', r'C:\pedalmate-art\rider\today')
 SK = json.load(open(os.path.join(TODAY, 'skeleton.json')))
 STATS = {'riders': []}
 T0 = time.time()
+# Heights: per size, the 17 skinning matrices (app space, column-major)
+# that take the rest body to that size on the same bike (rider-export).
+SIZES = json.load(open(os.path.join(TODAY, 'sizes.json')))
+# Build, slim to stocky: how far each bone's flesh moves out along the
+# surface for "stocky" (metres; slim is -0.45 of it). Head, hands and feet
+# (helmet, gloves, shoes) stay as they are. Bones: pelvis, spine, chest,
+# neck, head, then thigh, shin, foot, upper arm, forearm, hand per side.
+GIRTH = np.array([0.018, 0.022, 0.018, 0.005, 0.0,
+                  0.012, 0.006, 0.0, 0.012, 0.006, 0.0,
+                  0.008, 0.005, 0.0, 0.008, 0.005, 0.0], dtype=np.float32)
+BELLY = 0.014       # more round the front of the belly (facing the road)
+AO_NECK = [1.0]     # today's neck skin shading, for the new neck to meet
 
 
 def srgb(h):
@@ -70,7 +82,7 @@ def principled(name, colour=None, rough=0.6, **kw):
     return m
 
 
-def vcol_material(name, rough, kind):
+def vcol_material(name, rough, kind, sss=0.12):
     m = principled(name, rough=rough)
     nt = m.node_tree
     b = nt.nodes['Principled BSDF']
@@ -78,7 +90,7 @@ def vcol_material(name, rough, kind):
     a.attribute_name = 'rider_col'
     nt.links.new(a.outputs['Color'], b.inputs['Base Color'])
     if kind == 'skin':
-        b.inputs['Subsurface Weight'].default_value = 0.12
+        b.inputs['Subsurface Weight'].default_value = sss
         b.inputs['Subsurface Radius'].default_value = (1.0, 0.35, 0.2)
         b.inputs['Subsurface Scale'].default_value = 0.006
     if kind == 'fabric':
@@ -207,6 +219,17 @@ def skin_material(name, image, tone, beard_col, stubble, buzz_col, tex_size):
         nt.links.new(out, mx.inputs['A'])
         return mx.outputs['Result']
 
+    # Down the neck the picture's detail fades to the plain tone today's
+    # neck has, so the two skins meet in the same colour.
+    fl = nt.nodes.new('ShaderNodeAttribute')
+    fl.attribute_name = 'neckflat'
+    fl.attribute_type = 'GEOMETRY'
+    fm = nt.nodes.new('ShaderNodeMix')
+    fm.data_type = 'RGBA'
+    fm.inputs['B'].default_value = (*[c * AO_NECK[0] for c in tone], 1)
+    nt.links.new(fl.outputs['Fac'], fm.inputs['Factor'])
+    nt.links.new(out, fm.inputs['A'])
+    out = fm.outputs['Result']
     if stubble:
         out = shade_with(out, 'beard', beard_col, stubble, 600.0)
     if buzz_col is not None:
@@ -218,9 +241,10 @@ def skin_material(name, image, tone, beard_col, stubble, buzz_col, tex_size):
 # ---------------------------------------------------------------------------
 # Today's rider
 
-def load_today(which, kit, tone=None, strip_head=False, hair_col=None):
+def load_today(which, kit, tone=None, strip_head=False, hair_col=None, build=0.0):
     d = json.load(open(os.path.join(TODAY, f'today_{which}.json')))
     pos = np.array(d['pos'], dtype=np.float32).reshape(-1, 3)
+    nrm0 = np.array(d['nrm'], dtype=np.float32).reshape(-1, 3)
     col = np.array(d['col'], dtype=np.float32).reshape(-1, 3)
     mat = np.array(d['mat'], dtype=np.float32)
     bones = np.rint(np.array(d['bones'], dtype=np.float32)).reshape(-1, 4).astype(int)
@@ -238,15 +262,30 @@ def load_today(which, kit, tone=None, strip_head=False, hair_col=None):
     lens = (np.abs(mat - 3.0) < 0.01) & (col[:, 2] > col[:, 0] * 1.5) & (col[:, 0] < 0.02)
     dom = bones[np.arange(len(bones)), wts.argmax(axis=1)]
     head_rigid = (dom == 4) & (wts.max(axis=1) > 0.5)
+    if build:
+        # Slim to stocky: one offset per vertex along its normal (the app
+        # would keep it as one more number per vertex, shared by every
+        # rider, times each rider's build).
+        g = (GIRTH[bones] * wts).sum(axis=1)
+        trunk = (wts * np.isin(bones, [0, 1])).sum(axis=1)
+        g += BELLY * trunk * np.clip(-nrm0[:, 1], 0, 1)
+        g *= build if build > 0 else 0.45 * build
+        pos = pos + nrm0 * g[:, None]
     if tone is not None:
         ao = (col[skin] / base_skin).mean(axis=1, keepdims=True)
+        neck = skin & (dom == 3)
+        if neck.any():
+            AO_NECK[0] = float((col[neck] / base_skin).mean())
         col[skin] = np.array(tone, dtype=np.float32) * ao
     if hair_col is not None:
         col[hairv] = np.array(hair_col, dtype=np.float32) * 0.8
     kind = np.where(skin, 0, np.where(fabric, 1, np.where(np.abs(mat - 3.0) < 0.01, 2, 3)))
     drop = np.zeros(len(pos), bool)
     if strip_head:
-        drop = head_rigid & (skin | hairv | lens)
+        # anything of today's head: also the skin only partly on the head bone
+        # (under the chin), which the new jaw and throat cover
+        w_head = (wts * (bones == 4)).sum(axis=1)
+        drop = (head_rigid | ((w_head > 0.12) & skin)) & (skin | hairv | lens)
     keep_tri = ~drop[idx].any(axis=1)
     idx = idx[keep_tri]
     p = np.stack([pos[:, 0], -pos[:, 2], pos[:, 1]], axis=1)
@@ -267,12 +306,17 @@ def load_today(which, kit, tone=None, strip_head=False, hair_col=None):
     me.update(calc_edges=True)
     a = me.color_attributes.new('rider_col', 'FLOAT_COLOR', 'POINT')
     a.data.foreach_set('color', np.c_[col, np.ones(len(col))].astype(np.float32).ravel())
+    # bones and weights kept with each vertex, for `apply_size`
+    for k in range(4):
+        me.attributes.new(f'b{k}', 'INT', 'POINT').data.foreach_set('value', bones[:, k].astype(np.int32))
+        me.attributes.new(f'w{k}', 'FLOAT', 'POINT').data.foreach_set('value', wts[:, k])
+    me.attributes.new('n_rest', 'FLOAT_VECTOR', 'POINT').data.foreach_set('vector', nrm.astype(np.float32).ravel())
     tri_kind = kind[idx[:, 0]]
     me.polygons.foreach_set('material_index', tri_kind.astype(np.int32))
     me.polygons.foreach_set('use_smooth', np.ones(len(idx), bool))
     me.normals_split_custom_set_from_vertices([tuple(n) for n in nrm])
     o = bpy.data.objects.new(me.name, me)
-    for m in (vcol_material('skin', 0.5, 'skin'), vcol_material('fabric', 0.75, 'fabric'),
+    for m in (vcol_material('skin', 0.5, 'skin', 0.2 if strip_head or hair_col is not None else 0.12), vcol_material('fabric', 0.75, 'fabric'),
               vcol_material('gloss', 0.25, 'gloss'), vcol_material('matte', 0.9, '')):
         o.data.materials.append(m)
     bpy.context.collection.objects.link(o)
@@ -280,8 +324,53 @@ def load_today(which, kit, tone=None, strip_head=False, hair_col=None):
     return o, len(idx), int(drop.sum())
 
 
-def load_bike():
-    d = np.array(json.load(open(os.path.join(TODAY, 'bike.json')))['v'], dtype=np.float32).reshape(-1, 10)
+A3 = np.array([[1, 0, 0], [0, 0, -1], [0, 1, 0]], dtype=np.float64)   # app -> Blender
+
+
+def size_matrices(size):
+    """The 17 skinning matrices for `size`, in Blender space (4x4 each)."""
+    m = np.array(SIZES[f'{size:g}'], dtype=np.float64).reshape(17, 4, 4).transpose(0, 2, 1)
+    A = np.eye(4)
+    A[:3, :3] = A3
+    return np.einsum('ij,bjk,kl->bil', A, m, A.T)
+
+
+def apply_size(body, head_parts, size):
+    # Today's body to another height: linear blend skinning with the app's
+    # own bones, weights and the size's 17 matrices; the new head and all
+    # on it ride rigidly on the head bone.
+    if abs(size - 1.0) < 1e-6:
+        return
+    Ms = size_matrices(size)
+    me = body.data
+    n = len(me.vertices)
+    P = coords(body).astype(np.float64)
+    N = np.zeros(n * 3, np.float32)
+    me.attributes['n_rest'].data.foreach_get('vector', N)
+    N = N.reshape(-1, 3).astype(np.float64)
+    newP = np.zeros_like(P)
+    newN = np.zeros_like(N)
+    Ph = np.c_[P, np.ones(n)]
+    for k in range(4):
+        b = np.zeros(n, np.int32)
+        w = np.zeros(n, np.float32)
+        me.attributes[f'b{k}'].data.foreach_get('value', b)
+        me.attributes[f'w{k}'].data.foreach_get('value', w)
+        Mb = Ms[b]
+        newP += w[:, None] * np.einsum('nij,nj->ni', Mb, Ph)[:, :3]
+        newN += w[:, None] * np.einsum('nij,nj->ni', Mb[:, :3, :3], N)
+    newN /= np.linalg.norm(newN, axis=1, keepdims=True) + 1e-12
+    me.vertices.foreach_set('co', newP.astype(np.float32).ravel())
+    me.update()
+    me.normals_split_custom_set_from_vertices([tuple(x) for x in newN])
+    H = Matrix([list(r) for r in Ms[4]])
+    for o in head_parts:
+        o.matrix_world = H @ o.matrix_world
+
+
+def load_bike(size=1.0):
+    name = 'bike.json' if abs(size - 1.0) < 1e-6 else f'bike_{size:g}.json'
+    d = np.array(json.load(open(os.path.join(TODAY, name)))['v'], dtype=np.float32).reshape(-1, 10)
     p = np.stack([d[:, 0], -d[:, 2], d[:, 1]], 1)
     n = len(p) // 3
     me = bpy.data.meshes.new('bike')
@@ -371,7 +460,7 @@ def tris(o):
     return len(o.data.loop_triangles)
 
 
-def make_head(spec, helmet, lod='full'):
+def make_head(spec, helmet, lod='full', body=None):
     """Build the new head for `spec` in today's head frame. Returns the
     objects and their triangle counts."""
     HS = mpfb_services()
@@ -427,7 +516,13 @@ def make_head(spec, helmet, lod='full'):
     M3 = R @ L * sc
     M = Matrix.Translation(target) @ M3.to_4x4() @ Matrix.Translation(-anchor)
     cut_z = z_crown + (NB.y - 0.03 - CROWN) / sc
-    keep = (w > 0.3) & (P[:, 2] > cut_z)
+    # the head, and the whole tube of the neck down to the cut (by distance
+    # from the neck's axis, so the throat is kept whole, not torn where its
+    # weights fade; the shoulders' tops are left out)
+    wn = vg_weights(head, 'neck_01') > 0.5
+    y_n = P[wn, 1].mean() if wn.any() else P[hw, 1].mean()
+    tube = np.hypot(P[:, 0] - x_c, P[:, 1] - y_n) < 0.33 * (z_crown - z_chin)
+    keep = ((w > 0.3) | tube) & (P[:, 2] > cut_z)
     delete_verts(head, ~keep)
 
     # Masks for stubble/beards and the buzz cut, in MPFB space.
@@ -509,7 +604,9 @@ def make_head(spec, helmet, lod='full'):
     for o in out.values():
         o.data.transform(M)
         o.matrix_world = Matrix()
-    bend_neck(out['head'], NB, (z_chin - z_crown) * sc + CROWN - 0.004)
+    u_jaw = (z_chin - z_crown) * sc + CROWN - 0.004
+    if body is not None:
+        neck_skirt(out['head'], body, u_jaw)
     bpy.data.objects.remove(rig)
     for o in [base] + kids:
         if o.name in bpy.data.objects:
@@ -543,25 +640,109 @@ def make_head(spec, helmet, lod='full'):
     return out, counts, img.size[:] if img else None
 
 
-def bend_neck(o, nb, u0):
-    # The base mesh's neck runs straight down from the head; the rider's
-    # leans back to his shoulders. Below the jaw, lean it onto today's neck.
-    # (u0: just under the chin)
+def neck_skirt(o, body, u0):
+    # The base mesh's neck runs straight down from the head; today's rider,
+    # bent over the bars with the head up, has a neck that runs back from
+    # under the skull almost level, its throat starting some 6 cm behind the
+    # new chin. So the new neck is cut off at the jaw line, and a short skirt
+    # of our own carries that edge on back under the jaw, as the floor under
+    # a raised chin does, until it meets today's throat and neck (found by
+    # casting back from the edge), ending 6 mm inside today's body. Its skin
+    # is the plain tone today's neck has ('neckflat' 1), eased in from 1.2 cm
+    # above the cut.
+    from mathutils.bvhtree import BVHTree
+    hf, hu, hr = np.array(HF), np.array(HU), np.array(HR)
+    Hm = np.c_[hf, hu, hr]
     P = coords(o)
-    H = np.array([to_head(p) for p in P])
-    ring = np.abs(H[:, 1] - u0) < 0.01
-    axis_f, axis_r = H[ring, 0].mean(), H[ring, 2].mean()
-    hf, hr = np.array(HF), np.array(HR)
-    t = np.clip((u0 - H[:, 1]) / (u0 - nb.y), 0, 1)
-    t = t * t * (3 - 2 * t)
-    P += np.outer(t * (nb.x - axis_f), hf) + np.outer(t * (nb.z - axis_r), hr)
-    # and narrow it a little towards the collar, so it goes into today's neck
-    c = np.array(HEAD) + np.outer(H[:, 1], np.array(HU)) + np.outer(axis_f + t * (nb.x - axis_f), hf)
-    rad = P - c
-    rad -= np.outer((rad * np.array(HU)).sum(axis=1), np.array(HU))
-    P -= rad * (0.12 * t)[:, None]
-    o.data.vertices.foreach_set('co', P.ravel())
+    H = (P - np.array(HEAD)) @ Hm
+    at = o.data.attributes.new('neckflat', 'FLOAT', 'POINT')
+    at.data.foreach_set('value', (0.6 * np.clip((u0 + 0.012 - H[:, 1]) / 0.012, 0, 1)).astype(np.float32))
+    delete_verts(o, H[:, 1] < u0 - 0.002)
+    tree = BVHTree.FromObject(body, bpy.context.evaluated_depsgraph_get())
+
+    bm = bmesh.new()
+    bm.from_mesh(o.data)
+    bm.verts.ensure_lookup_table()
+    # boundary loops; the cut's is the lowest
+    loops, seen = [], set()
+    for e in bm.edges:
+        if not e.is_boundary or e in seen:
+            continue
+        loop, stack = [], [e]
+        while stack:
+            x = stack.pop()
+            if x in seen:
+                continue
+            seen.add(x)
+            loop.append(x)
+            for v in x.verts:
+                stack += [y for y in v.link_edges if y.is_boundary and y not in seen]
+        loops.append(loop)
+    def mean_u(loop):
+        return np.mean([(np.array(v.co) - np.array(HEAD)) @ hu for e in loop for v in e.verts])
+    loop = min(loops, key=mean_u)
+    in_loop = set(loop)
+    verts = list({v for e in loop for v in e.verts})
+    nxt = {v: [w for e in v.link_edges if e in in_loop for w in e.verts if w != v] for v in verts}
+    order, prev = [verts[0]], None
+    while True:
+        cand = [w for w in nxt[order[-1]] if w != prev and w not in order[-2:]]
+        if not cand or cand[0] == order[0]:
+            break
+        prev = order[-1]
+        order.append(cand[0])
+        if len(order) > len(verts):
+            break
+    n = len(order)
+    B = np.array([np.array(v.co) for v in order])
+    # take the saw teeth out of the cut edge
+    for _ in range(8):
+        B = 0.25 * np.roll(B, 1, 0) + 0.5 * B + 0.25 * np.roll(B, -1, 0)
+    for v, p in zip(order, B):
+        v.co = Vector(p)
+    Bh = (B - np.array(HEAD)) @ Hm
+    # each edge point goes back and a little down, and in towards the middle
+    # at the sides, to where today's body is
+    side = np.clip(Bh[:, 2] / 0.06, -1, 1)
+    Dh = np.c_[-np.ones(n), -0.3 * np.ones(n), -0.45 * side]
+    Dh /= np.linalg.norm(Dh, axis=1)[:, None]
+    Dw = Dh @ Hm.T
+    dist = np.zeros(n)
+    for i in range(n):
+        q, nn, _, _ = tree.find_nearest(Vector(B[i]), 0.3)
+        if q is not None and np.dot(B[i] - np.array(q), np.array(nn)) < 0:
+            dist[i] = 0.008          # already inside today's neck
+            continue
+        hit, _, _, d = tree.ray_cast(Vector(B[i]), Vector(Dw[i]), 0.15)
+        dist[i] = (d + 0.006) if hit is not None else 0.06
+    for _ in range(6):
+        dist = 0.25 * np.roll(dist, 1) + 0.5 * dist + 0.25 * np.roll(dist, -1)
+    fl = bm.verts.layers.float.get('neckflat')
+    for v in order:
+        v[fl] = 0.6
+    prev_ring = order
+    for frac in (0.3, 0.6, 1.0):
+        ring = []
+        for i in range(n):
+            v = bm.verts.new(Vector(B[i] + Dw[i] * dist[i] * frac))
+            v[fl] = 0.6 + 0.4 * min(frac / 0.6, 1.0)
+            ring.append(v)
+        for i in range(n):
+            j = (i + 1) % n
+            try:
+                bm.faces.new((prev_ring[i], prev_ring[j], ring[j], ring[i]))
+            except ValueError:
+                pass
+        prev_ring = ring
+    bmesh.ops.triangulate(bm, faces=[f for f in bm.faces if len(f.verts) > 3])
+    bm.normal_update()
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
+    bm.to_mesh(o.data)
+    bm.free()
+    for p in o.data.polygons:
+        p.use_smooth = True
     o.data.update()
+    print('SKIRT loop %d verts, length %.1f..%.1f cm (mean %.1f)' % (n, dist.min() * 100, dist.max() * 100, dist.mean() * 100))
 
 
 def under_helmet(o):
@@ -852,27 +1033,41 @@ def rider(r):
     tone = TONES.get(head_spec.get('tone', 't3')) if kind == 'new' or 'tone' in head_spec else None
     which = 'full' if lod == 'full' else 'coarse'
     objs = []
-    info = {'kind': kind, 'lod': lod}
+    size = r.get('size', 1.0)
+    build = r.get('build', 0.0)
+    info = {'kind': kind, 'lod': lod, 'size': size, 'build': build}
+    head_parts = []
     if kind == 'today':
-        body, n, _ = load_today(which, kit, tone=tone)
+        body, n, _ = load_today(which, kit, tone=tone, build=build)
         objs.append(body)
         info['tris'] = n
     else:
         body, n, dropped = load_today(which, kit, tone=tone, strip_head=(lod != 'far'),
-                                      hair_col=HAIR.get(head_spec.get('hair_col', 'dark')))
+                                      hair_col=HAIR.get(head_spec.get('hair_col', 'dark')), build=build)
         objs.append(body)
         info['body_tris'] = n
         if not helmet:
             strip_helmet(body)
             info['body_tris'] = tris(body)
         if lod != 'far':
-            parts, counts, tex = make_head(head_spec, helmet, lod)
-            objs += list(parts.values())
+            parts, counts, tex = make_head(head_spec, helmet, lod, body)
+            head_parts = list(parts.values())
+            objs += head_parts
             info['head_tris'] = counts
             info['skin_texture'] = tex
         info['tris'] = info['body_tris'] + sum(info.get('head_tris', {}).values())
+    if JOB.get('dump'):
+        # geometry near the neck, in the head frame, for checking the join
+        def hf_coords(o):
+            P = coords(o) - np.array(HEAD)
+            return np.c_[P @ np.array(HF), P @ np.array(HU), P @ np.array(HR)]
+        tri = lambda o: np.array([list(p.vertices) for p in o.data.polygons if len(p.vertices) == 3])
+        np.savez(os.path.splitext(JOB['out'])[0] + '.npz', body=hf_coords(body), body_tri=tri(body),
+                 head=hf_coords(parts['head']) if head_parts else np.zeros((0, 3)),
+                 head_tri=tri(parts['head']) if head_parts else np.zeros((0, 3)))
+    apply_size(body, head_parts, size)
     if r.get('bike', True):
-        objs.append(load_bike())
+        objs.append(load_bike(size))
     off = Vector(r.get('offset', (0, 0, 0)))
     yaw = r.get('yaw', 0.0)
     if r.get('pivot') == 'head':

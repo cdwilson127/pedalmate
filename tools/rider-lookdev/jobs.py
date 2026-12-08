@@ -114,6 +114,55 @@ job('ride-behind', {'loc': [-8.0, 0.4, 1.9], 'look': [0.0, 0.0, 1.0], 'vfov': AP
       'offset': [-(i // 2) * 2.2, (i % 2) * 0.9 - 0.45, 0]}
      for i, h in enumerate(('ponytail01', 'short02', 'bun', 'long01'))], res=[1280, 720], samples=96)
 
+# Body build: 3 heights x 3 builds, the same rider in kit on the bike, in a
+# line square to the camera (orthographic, so heights compare), seen side
+# on riding and from the Settings preview's angle.
+SIZES = [(0.94, '−6%'), (1.0, 'today'), (1.06, '+6%')]
+BUILDS = [(-1.0, 'slim'), (0.0, 'average'), (1.0, 'stocky')]
+CELLS = [(f'{hc}, {bc}', s, b) for s, hc in SIZES for b, bc in BUILDS]
+
+
+def line(name, cam_dir, look_z, gap, ground, px, tall):
+    d = [cam_dir[0], cam_dir[1], cam_dir[2]]
+    n = math.sqrt(sum(c * c for c in d))
+    d = [c / n for c in d]
+    right = [d[1], -d[0], 0.0]
+    rn = math.hypot(right[0], right[1])
+    right = [right[0] / rn, right[1] / rn, 0.0]
+    riders = []
+    k = len(CELLS)
+    for i, (cap, s, b) in enumerate(CELLS):
+        o = (i - (k - 1) / 2) * gap
+        riders.append({'kind': 'new', 'kit': KIT, 'head': head(), 'size': s, 'build': b,
+                       'offset': [right[0] * o, right[1] * o, 0.0]})
+    look = [0.1, 0.0, look_z]
+    loc = [look[j] - d[j] * 30 for j in range(3)]
+    job(name, {'loc': loc, 'look': look, 'ortho': k * gap}, riders,
+        res=[k * px, int(px * tall)], samples=64, ground=ground)
+    ROWS[name] = [c for c, _, _ in CELLS]
+
+
+line('row-build-ride', [0.0, 1.0, -0.08], 0.95, 1.95, 'road', 420, 1.25)
+line('row-build-preview', [-math.sin(0.8), math.cos(0.8), -0.5 / 4.4], 0.9, 1.6, 'studio', 360, 1.45)
+# Hands on the hoods and feet on the pedals at the smallest and largest
+# sizes, close up from the side.
+for s, tag in ((0.94, 'small'), (1.06, 'large')):
+    for part, look, w in (('hands', [0.55, 0.0, 0.9], 0.55), ('feet', [-0.02, 0.0, 0.3], 0.6)):
+        job(f'contact-{tag}-{part}', {'loc': [look[0], -30.0, look[2]], 'look': look, 'ortho': w},
+            [{'kind': 'new', 'kit': KIT, 'head': head(), 'size': s, 'build': 1.0 if s > 1 else -1.0}],
+            res=[640, 480], samples=64, ground='studio')
+
+# The neck seam close up (the first round's is in its own renders).
+NECK = [HEAD[0] - 0.06, HEAD[1], HEAD[2] - 0.13]
+for tag, spec in (('base', {}), ('D', FACES[3][1])):
+    for v, cam in (('front34', [3.4, -2.3, 1.55]), ('side', [0.25, 4.2, 1.0])):
+        d = [cam[i] - NECK[i] for i in range(3)]
+        n = math.sqrt(sum(c * c for c in d))
+        loc = [NECK[i] + d[i] / n * 1.1 for i in range(3)]
+        job(f'seam-{tag}-{v}', {'loc': loc, 'look': NECK, 'vfov': 0.2},
+            [{'kind': 'new', 'kit': KIT, 'head': head(**spec)}],
+            res=[720, 540], samples=96, ground='studio')
+
 # 3. Detail levels.
 row('row-lod', [('Full', head(lod='full')), ('Middle', head(lod='mid')), ('Far (today\'s coarse body)', head(lod='far'))],
     yaw=0.6, tile=1.0, px=520, tall=1.5, z=HEAD[2] - 0.15)

@@ -9,8 +9,9 @@ Every file the look-dev renders use, with the evidence of its licence. All are C
   puts its assets under CC0 1.0 Universal. MPFB's code is GPL; it is the Blender tool that fits the
   assets, and is not part of anything shipped.
 - **Our own work** (MIT, with the app): beards, moustache, stubble and buzz-cut shading, the bun, both
-  glasses and the lens tints, the skin tones and hair colours, the neck fitting, hair draping and
-  helmet fitting, the exporter and the scene scripts in `tools/rider-lookdev`.
+  glasses and the lens tints, the skin tones and hair colours, the skirt under the jaw that joins the new
+  head to today's neck, height (scaled bones) and build (girth offsets), hair draping and helmet fitting,
+  the exporter and the scene scripts in `tools/rider-lookdev`.
 
 No community or CC-BY assets, no real person's likeness, no generated images.
 

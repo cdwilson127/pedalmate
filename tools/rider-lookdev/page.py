@@ -59,6 +59,22 @@ def one(name, cap, width=None, cls=''):
     return f'<figure class="{cls}"><img src="{f}" width="{w}" height="{h}" loading="lazy" alt="{E(cap)}"><figcaption>{E(cap)}</figcaption></figure>'
 
 
+def crop(name, box, before=False, scale=4):
+    src = os.path.join(renders, 'before' if before else '', name + '.png')
+    im = Image.open(src).crop(box)
+    im = im.resize((im.width * scale, im.height * scale), Image.LANCZOS)
+    return jpg(f'{name}-{"before" if before else "after"}-crop', im)
+
+
+def before_after(name, box, label, scale=4):
+    a, (w, h) = crop(name, box, True, scale)
+    b, _ = crop(name, box, False, scale)
+    return (f'<div class="pair"><figure><img src="{a}" width="{w}" height="{h}" loading="lazy" alt="Before: {E(label)}">'
+            f'<figcaption><b>Before</b> (first round) · {E(label)}</figcaption></figure>'
+            f'<figure><img src="{b}" width="{w}" height="{h}" loading="lazy" alt="After: {E(label)}">'
+            f'<figcaption><b>After</b> · {E(label)}</figcaption></figure></div>')
+
+
 def far(d):
     im = Image.open(os.path.join(renders, f'far-{d}.png'))
     big = im.resize((im.width * (4 if d == 50 else 2), im.height * (4 if d == 50 else 2)), Image.NEAREST)
@@ -83,7 +99,7 @@ sections = []
 sections.append(('compare', 'Today and the new head, side by side',
     '<p>Same body, kit, bike and pose (seated, hands on the hoods). Only the head is new: '
     'today\'s head and the hair at its nape are taken off and a head made from the MakeHuman base model '
-    'is fixed to the same head bone; its neck leans onto today\'s neck below the jaw. The helmet is today\'s.</p>'
+    'is fixed to the same head bone; under the jaw it meets today\'s neck (see "The join under the jaw"). The helmet is today\'s.</p>'
     + pair('front34', 'three-quarter front') + pair('side', 'side on') + pair('behind', 'the ride camera, 5 m behind')
     + pair('preview', 'Settings preview')))
 
@@ -110,8 +126,65 @@ sections.append(('choices', 'The choices, each on the same rider',
     one('ride-behind', 'Ponytail, short, bun and long hair under helmets, 8 m behind', 1280) +
     '<h3>Facial hair</h3><p>Stubble is painted into the skin; the beards are shells over the beard area, '
     'deeper at the chin, broken into strands at their edges.</p>' + facial +
-    '<h3>Eyewear</h3><p>Our own wraparound and round frames; three lens tints.</p>' + eyew +
-    '<p class="note">Body build (3 heights × 3 builds) was left out of this round, as decided on 8 Dec.</p>'))
+    '<p class="note"><b>Full beard: not ready.</b> Up close it still reads as a dark mask, not hair. It stays out of the '
+    'choices until it has a proper strand texture (our own work); stubble, the short beard and the moustache are ready.</p>' +
+    '<h3>Eyewear</h3><p>Our own wraparound and round frames; three lens tints.</p>' + eyew))
+
+bride, _ = tiles('row-build-ride', 'tiles build')
+bprev, _ = tiles('row-build-preview', 'tiles build')
+contact = '<div class="tiles quad">' + ''.join(
+    one(f'contact-{t}-{p}', f'{lab}: {what}', 640)
+    for t, lab in (('small', '−6%, slim'), ('large', '+6%, stocky'))
+    for p, what in (('hands', 'hands on the hoods'), ('feet', 'feet on the pedals'))) + '</div>'
+sections.append(('build', 'Height and build',
+    '<p>Three heights by three builds, on the same rider in the same kit, on the same bike, mid pedal stroke. '
+    'Today\'s rider is the middle one. The 17 bones and all the motion are today\'s: height scales the bones, '
+    'build moves the flesh in or out along the surface.</p>'
+    '<h3>Riding, from the side</h3>' + bride +
+    '<h3>In the Settings preview</h3>' + bprev +
+    '<p class="note">One studio light over the whole row, so the riders on the right are lit more brightly; the skin tone is the same.</p>' +
+    '<h3>Hands and feet at the smallest and largest</h3>' + contact +
+    '''<h3>What changes</h3>
+<table><thead><tr><th>Part</th><th>Height</th><th>Build</th></tr></thead><tbody>
+<tr><td>Bones</td><td>None added or removed. Each rider gets a size (shown: 0.94, 1, 1.06). Every length in the pose is
+multiplied by it: thigh, shin, upper arm, forearm and hand reach, hips over the bottom bracket, shoulders over the hips,
+the head, ankles and wrists. The knee and elbow solve is today\'s, so feet stay on the pedals and hands on the hoods.</td>
+<td>None.</td></tr>
+<tr><td>Skinning</td><td>Each of the 17 matrices the CPU already works out per rider gets one uniform scale:
+frame now × scale × rest frame inverted. Weights unchanged.</td><td>Unchanged.</td></tr>
+<tr><td>Body mesh</td><td>Unchanged.</td><td>One more number per vertex: how far that point moves out for "stocky"
+(set per bone, a little more round the front of the belly; head, hands and feet stay as they are, so the helmet,
+gloves and shoes fit). Each rider\'s build (−1 slim to +1 stocky; slim takes 0.45 of it) multiplies it, along the normal, before skinning.</td></tr>
+<tr><td>Bike</td><td>Same frame and cranks (170 mm). The saddle and seat post move with the hips; a shorter rider sits
+a little lower still. That is two positions in the classic bike\'s mesh; the aero bike needs the same.</td><td>None.</td></tr>
+</tbody></table>
+<h3>Checked</h3>
+<p>Through a whole turn of the pedals (72 steps) at each size: every bone keeps its scaled length and each hand stays on
+its hood, to 0.00 mm. The hips move (+1.0, −4.6) cm at 0.94 and (−1.0, +4.4) cm at 1.06, the saddle with them.
+At size 1 the export matches today\'s rider to within 0.1 mm (rounding).</p>
+<h3>Cost</h3>
+<table><thead><tr><th></th><th>Height</th><th>Build</th></tr></thead><tbody>
+<tr><td>Per rider, memory</td><td>none (the 17 matrices exist already)</td><td>one number (a shader uniform)</td></tr>
+<tr><td>Per rider, CPU</td><td>one scale in each of the 17 matrices a frame</td><td>none</td></tr>
+<tr><td>Shared, once</td><td>none</td><td>4 bytes a vertex: 52,278 × 4 = 209 KB for the full body, 9,443 × 4 = 38 KB for the coarse one</td></tr>
+<tr><td>Graphics card</td><td>none</td><td>one multiply-add per vertex</td></tr>
+<tr><td>Wire</td><td colspan=2>2 bytes: height and build, one byte each (see below)</td></tr>
+</tbody></table>
+<p class="note">Here the girth is set by hand per bone, and the in-between sizes and builds are not shown. The range of heights (±6% here) is a choice.</p>'''))
+
+sections.append(('seam', 'The join under the jaw',
+    '<p>The first round\'s join showed a ragged skin-coloured patch under the jaw. The cause: today\'s rider, bent over the '
+    'bars with the head up, has a neck that runs back almost level from under the skull, and its throat starts about '
+    '6 cm behind the new chin, while the base model\'s neck hangs straight down. So the new neck is now cut off at the jaw '
+    'line, and a short skirt of our own carries that edge back under the jaw until it meets today\'s throat, its end '
+    'hidden 6 mm inside it. The skirt and the last 1.2 cm above it fade to the plain tone today\'s neck has.</p>'
+    '<h3>At the Settings preview distance</h3>' + before_after('cmp-preview-new', (500, 120, 630, 210), 'Settings preview') +
+    '<h3>Closer</h3>' + before_after('cmp-front34-new', (590, 210, 720, 300), 'three-quarter front') +
+    before_after('cmp-side-new', (540, 160, 670, 250), 'side on') +
+    '<h3>Close up, now</h3><div class="tiles quad">' +
+    one('seam-base-front34', 'Three-quarter front', 720) + one('seam-D-front34', 'Preset D, three-quarter front', 720) +
+    one('seam-base-side', 'From the side, below', 720) + one('seam-D-side', 'Preset D, from the side', 720) + '</div>'
+    '<p class="note">Very close, the skirt meets today\'s throat in a soft crease, like the fold of a raised chin.</p>'))
 
 lodrow, _ = tiles('row-lod', 'tiles lod')
 extra = 6 * (base['tris'] - today_full)
@@ -147,8 +220,9 @@ and a solid shaped mesh only for the bun and the buzz cut (painted on the scalp)
 
 sections.append(('rig', 'Fitting the app\'s 17 bones',
     f'''<p><b>Nothing in the skeleton changes.</b> Today\'s head is already rigid to the head bone (bone 4); the new head is too:
-every head, eye, brow, lash, hair, beard and glasses vertex is weighted 1.0 to bone 4. Only the neck below the jaw blends
-from bone 4 into the neck bone (3), as today\'s neck does, so the pedalling, standing, tucking and breathing poses all stay exactly as they are.</p>
+every head, eye, brow, lash, hair, beard and glasses vertex is weighted 1.0 to bone 4. Only the short skirt under the jaw blends
+from bone 4 at the jaw into the neck bone (3) where it meets today\'s throat, as today\'s neck does, so the pedalling, standing, tucking and breathing poses all stay exactly as they are.
+Height and build (above) add no bones either.</p>
 <p><b>Making a rider\'s head:</b> bake it on the CPU once, when the rider joins: start from the head shape (two bases,
 male and female), add the preset\'s and the three sliders\' face shapes (MakeHuman targets, stored as sparse offsets),
 fit the hair, brows and lashes to it, and upload one mesh. A full head is about 8,500 vertices; at the app\'s 18 floats plus 2 for the
@@ -159,7 +233,7 @@ MakeHuman\'s age, sex and origin shapes are 6 MB packed for the whole body, of w
 same textures. Baking on join is the recommendation: it is a few milliseconds a rider, off the frame.</p>'''))
 
 sections.append(('wire', 'What travels to other riders',
-    '''<p>Appended to the kit block (25 bytes today; older apps skip what they don\'t know): <b>10 bytes</b>.</p>
+    '''<p>Appended to the kit block (25 bytes today; older apps skip what they don\'t know): <b>12 bytes</b>.</p>
 <table><thead><tr><th>Field</th><th>Type</th><th>What</th></tr></thead><tbody>
 <tr><td>head base</td><td>u8</td><td>0 male, 255 female (in between blends)</td></tr>
 <tr><td>face preset</td><td>u8</td><td>index of the preset (8 now, room for 256)</td></tr>
@@ -169,14 +243,16 @@ sections.append(('wire', 'What travels to other riders',
 <tr><td>hair style, hair colour</td><td>2 × u8</td><td>index each</td></tr>
 <tr><td>facial hair</td><td>u8</td><td>none, stubble, short, full, moustache</td></tr>
 <tr><td>eyewear</td><td>u8</td><td>frame in the high 4 bits, lens tint in the low 4</td></tr>
+<tr><td>height</td><td>u8</td><td>size, 0.90 to 1.10 (128 is today\'s)</td></tr>
+<tr><td>build</td><td>u8</td><td>slim to stocky, −1 to +1 (128 is today\'s)</td></tr>
 </tbody></table>
 <p>A rider who sends none (an older app) gets a look made from their rider id, so they stay the same all ride.</p>'''))
 
 QS = [
     ('The default look for a new rider?', 'A random preset, tone and hair from the install id, shown on first start with "Change" beside it, so nobody rides as the same default clone.'),
     ('Are skin and face random for virtual riders?', 'Yes: random from each bot\'s seed over the full range of tones, presets and hair, fixed per bot, so a bunch looks like a real mix.'),
-    ('Body build was dropped this round: bring it back later?', 'Yes, after the head ships: scale today\'s bones and girth (height and slim to stocky), which keeps the motion.'),
-    ('Ship the beards as they are?', 'Stubble and the short beard yes. The full beard needs a better strand texture before it ships; it reads as a mask up close.'),
+    ('How wide a range of heights?', '0.90 to 1.10 in the byte, with the picker offering about ±6% as shown; past that the bike would want its own sizes.'),
+    ('Ship the beards as they are?', 'Stubble, the short beard and the moustache yes. The full beard waits for a strand texture of our own (marked not ready above).'),
     ('Should the helmet stay today\'s?', 'Yes for now: it sits low on the brow, which hides the forehead seam; a new helmet is its own piece of work.'),
     ('Eye colour as a choice?', 'Not yet: it never shows behind glasses or at riding distance; brown eyes for all, added later at no cost.'),
 ]
@@ -198,7 +274,7 @@ header where it has one, and MPFB\'s licence (its assets section is CC0). MPFB\'
 fits the assets in Blender; its makers state that what it outputs carries no licence of theirs. No community assets, no
 real person\'s likeness, no image generators.</p>
 <table class="lic"><thead><tr><th>Asset</th><th>Files</th><th>Licence</th></tr></thead><tbody>{lt}
-<tr><td>Ours</td><td>beards, moustache, stubble, buzz cut, bun, both glasses, lens tints, skin tones, hair colours, neck fitting</td><td>our work (MIT with the app)</td></tr>
+<tr><td>Ours</td><td>beards, moustache, stubble, buzz cut, bun, both glasses, lens tints, skin tones, hair colours, the skirt under the jaw, height and build</td><td>our work (MIT with the app)</td></tr>
 </tbody></table><p>Full list with SHA-256 for each file: <code>LICENSES.md</code> beside the assets.</p>'''))
 
 nav = ''.join(f'<a href="#{i}">{E(t.split(",")[0])}</a>' for i, t, _ in sections)
@@ -241,6 +317,8 @@ figcaption{{font-size:14px;color:var(--mute);padding:6px 2px 0}} figcaption b{{c
 .pair{{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:14px 0 22px}}
 .tiles{{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}}
 .tiles.lod{{grid-template-columns:repeat(auto-fill,minmax(220px,1fr))}}
+.tiles.build{{grid-template-columns:repeat(3,minmax(0,1fr));max-width:980px}}
+.tiles.quad{{grid-template-columns:repeat(auto-fill,minmax(300px,1fr))}}
 figure.far img{{image-rendering:pixelated;max-width:720px}} figure.far{{margin:18px 0}}
 .hero{{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}}
 .fig1 figcaption{{font-size:15px}}
@@ -254,8 +332,9 @@ th{{font-weight:700}} .n{{text-align:right;white-space:nowrap;font-variant-numer
 </style></head><body>
 <header class="band"><h1>A realistic face on today's rider, for {new_head - removed:+,} triangles</h1>
 <p class="lede">Look-dev for "choose your rider". The body, its 17 bones and every movement stay as they are; the head is new, made from the
-MakeHuman base model (CC0) and fixed to the same head bone. Rendered in Blender; nothing here is in the app yet.</p>
-<div class="figs"><div><b>{today_full:,}</b>triangles in today's full rider</div><div><b>{base["tris"]:,}</b>with the new head</div><div><b>0</b>bones changed</div><div><b>10 bytes</b>more per rider on the wire</div></div>
+MakeHuman base model (CC0) and fixed to the same head bone. Three heights and three builds on the same bones.
+Rendered in Blender; nothing here is in the app yet.</p>
+<div class="figs"><div><b>{today_full:,}</b>triangles in today's full rider</div><div><b>{base["tris"]:,}</b>with the new head</div><div><b>0</b>bones changed</div><div><b>12 bytes</b>more per rider on the wire</div></div>
 </header>
 <div class="band" style="padding-top:8px"><div class="hero fig1"><figure><img src="{hero_a}" alt="Today's rider, three-quarter front"><figcaption><b>Today</b></figcaption></figure><figure><img src="{hero_b}" alt="The same rider with the new head"><figcaption><b>New head</b>, same body, kit and pose</figcaption></figure></div></div>
 <nav class="scroll">{nav}</nav>
@@ -275,8 +354,9 @@ md = ['# Rider look-dev: assets and licences', '',
       '  puts its assets under CC0 1.0 Universal. MPFB\'s code is GPL; it is the Blender tool that fits the',
       '  assets, and is not part of anything shipped.',
       '- **Our own work** (MIT, with the app): beards, moustache, stubble and buzz-cut shading, the bun, both',
-      '  glasses and the lens tints, the skin tones and hair colours, the neck fitting, hair draping and',
-      '  helmet fitting, the exporter and the scene scripts in `tools/rider-lookdev`.',
+      '  glasses and the lens tints, the skin tones and hair colours, the skirt under the jaw that joins the new',
+      '  head to today\'s neck, height (scaled bones) and build (girth offsets), hair draping and helmet fitting,',
+      '  the exporter and the scene scripts in `tools/rider-lookdev`.',
       '', 'No community or CC-BY assets, no real person\'s likeness, no generated images.', '',
       '| File | Asset | Licence | Header says CC0 | Bytes | SHA-256 |', '|---|---|---|---|---|---|']
 for r in LIC['files']:
