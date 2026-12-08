@@ -69,9 +69,9 @@ h3{font-size:20px;margin:30px 0 6px;font-weight:800}
 <ul>
 <li><b>Roofs from the outline.</b> Square-cornered outlines are split into rectangles, each with its own hipped or gabled roof; where they meet, the roofs run into each other the way real cross gables do. Other convex outlines get a hipped roof rising from every wall; anything else a flat roof behind a parapet. Eaves and barge boards overhang, with fascia, gutters and soffits.</li>
 <li><b>Windows and doors per wall and level</b>, sized and glazed by style (sash windows, aluminium joinery, casements with shutters), the front door on the wall facing the road. NZ villas often get a veranda with a curved iron roof; some houses get a chimney.</li>
-<li><b>A garden boundary</b> along the front with a gap for the gate: picket fence, hedge, brick wall or stone wall, and the letterbox placed at the gate.</li>
-<li><b>Road furniture:</b> kerb and channel with grass berm and footpath (a 4 m length that repeats, and one with a stormwater sump: a grate in the channel, an inlet in the kerb), concrete power poles (one with a transformer) and the lines between them, the 50 sign, a street light, a letterbox.</li>
-<li><b>Levels of detail:</b> lod 0 (drawn within about 45 m) has real joinery: frames and glazing bars as solid pieces set back in the wall, sills, facings and hoods on weatherboard, curtains part-drawn behind some panes, corner boards, gutters, downpipes with their swan necks, ridge and hip caps, turned veranda posts, a chimney band, and on some NZ roofs a TV aerial. Lod 1 lays the windows flat on plain walls; lod 2 is walls and roof with dark panes; the far card is two crossed pictures of the piece (the kerb and the lines have none: they run along the road).</li>
+<li><b>A garden boundary</b> along the front with a gap for the gate: picket fence, hedge, brick wall or stone wall, and the letterbox placed at the gate. A house whose garden is a hedge or a picket fence is exported without it: their own texture sets would take the house over the renderer's four a level, so the renderer lays 2.4 m runs along the front instead (brick and stone walls share the house's own pictures, and stay).</li>
+<li><b>Road furniture:</b> kerb and channel with grass berm and footpath (a 4 m length that repeats, and one with a stormwater sump: a grate in the channel, an inlet in the kerb), concrete power poles (one with a transformer), the 50 sign, a street light, a letterbox. The renderer strings the power lines itself, sagging between neighbouring poles and following the road, from the points where each pole says its wires leave it; the lines in the pictures are drawn the same way for show.</li>
+<li><b>Levels of detail:</b> lod 0 (drawn within about 45 m) has real joinery: frames and glazing bars as solid pieces set back in the wall, sills, facings and hoods on weatherboard, curtains part-drawn behind some panes, corner boards, gutters, downpipes with their swan necks, ridge and hip caps, turned veranda posts, a chimney band, and on some NZ roofs a TV aerial. Lod 1 lays the windows flat on plain walls; lod 2 is walls and roof with dark panes; the far card is two crossed pictures of the piece (the kerb and the fence runs have none: they run along the road).</li>
 <li><b>From map data:</b> the corridor gives each building's outline, its height and the way to its road. <code>house_from_map</code> takes those as they come: the map's levels where they are mapped (rarely), else from the height (under 6.5 m one level, under 9.5 m two); the style from the region; the seed from the building's map id, so a house is the same every ride.</li>
 </ul>
 </div>
@@ -80,27 +80,27 @@ h3{font-size:20px;margin:30px 0 6px;font-weight:800}
 <!--TOWN_CLOSE-->
 <!--TOWN_KERB-->
 <!--TOWN_COUNTS-->
-<p class="small">Houses are counted with their garden boundary.</p>
+<p class="small">Houses are counted with their garden boundary, unless it is a hedge or a picket fence.</p>
 <div class="text">
 <h3>Parts, for building houses in the renderer</h3>
-<p>Riders import their own routes, so in the game the houses will be put together from parts as the route loads, rather than made here. Each style's window and door unit, and 2.4 m runs of each garden boundary, are exported on their own, with the same levels of detail. A window's bottom middle sits on the wall's face, the wall along x, outside toward &minus;y.</p>
+<p>Riders import their own routes, so in the game the houses will be put together from parts as the route loads, rather than made here. Each style's window and door unit, and 2.4 m runs of each garden boundary, are exported on their own, with the same levels of detail. A window's or door's bottom middle is its origin, the outside toward +z (glTF's front). Kerb lengths and garden runs go from their origin along +x, with the road side toward +z, and their sidecar gives the length, so the renderer can lay them end to end along the road; a brick wall run has one pier, at its start, so the piers stay evenly spaced.</p>
 </div>
 <!--PARTS_COUNTS-->
 <!--TOWN_MAP-->
 <div class="text">
 <h3>What the renderer gets</h3>
 <ul>
-<li>One <code>.glb</code> per piece, in metres, with nodes <code>&lt;name&gt;-lod0</code>, <code>-lod1</code>, <code>-lod2</code> and <code>-card</code>.</li>
+<li>One <code>.glb</code> per piece, in metres, with nodes <code>&lt;name&gt;-lod0</code>, <code>-lod1</code>, <code>-lod2</code> and <code>-card</code>, in <code>town/glb</code> or <code>jungle/glb</code>. Beside each, a small <code>.json</code> tells the renderer what it is (tree, palm, shrub, groundcover, prop, roadside, window or door, whole house), where it grows, its height and spread, its licence and where it came from, and for runs their length or for poles where the wires leave.</li>
 <li>glTF metallic-roughness: albedo (sRGB, with a cut-out for leaves at 0.5), a normal map (+Y) and one ORM picture (occlusion, roughness, metallic). Paint colours ride on <code>baseColorFactor</code>, so one weatherboard picture serves every house. UV scale is in the UVs: no texture transforms.</li>
 <li>Each texture is stored once, as a PNG beside the kits, and every model that uses it points to it, so the renderer loads it once: the kits went from 1.6 GB of models with their textures inside to 8 MB of models and 438 MB of textures.</li>
 <li>Tiling textures at 2048 px; the hero ones (weatherboard, corrugated iron, brick, stone, rainforest bark, palm frond and banana leaf) at 4096.</li>
 <li>Plants carry wind data in <code>COLOR_0</code>: red how far a point sways with the plant, green a phase for each frond or branch, blue how much a leaf flutters (reaching 1 at the leaf edges on every level of detail). Leaves let light through (<code>KHR_materials_diffuse_transmission</code>).</li>
-<li><code>tools/art/check_glb.py</code> checks every file for this.</li>
+<li><code>tools/art/check_glb.py</code> checks every piece against the renderer's asset spec v1.1 with the same rules as the renderer's own checker.</li>
 </ul>
 </div>
 <div class="text">
 <h2>Jungle kit</h2>
-<p>Coconut palm and nikau, tree fern (with its skirt of old fronds and koru at the top), banana clump with its bunch and bell, a buttress-root canopy tree with surface roots, lianas and bird's-nest ferns, a curtain of vines, and three undergrowth clumps (elephant-ear, ground fern, shrub). Leaves and fronds are bent strips and cards carrying pictures of real-looking leaves with cut-out edges; in the renders they let some light through from behind, which is what makes them glow against a low sun.</p>
+<p>Coconut palm and nikau, tree fern (with its skirt of old fronds and koru at the top), banana clump with its bunch and bell, a buttress-root canopy tree with surface roots, lianas, bird's-nest ferns and vines hanging from its branches (the renderer takes nothing that hangs on its own, so the vines are part of the tree, and the whole tree fits its 30,000-triangle budget), and three undergrowth clumps (elephant-ear, ground fern, shrub). Leaves and fronds are bent strips and cards carrying pictures of real-looking leaves with cut-out edges; in the renders they let some light through from behind, which is what makes them glow against a low sun.</p>
 </div>
 <!--JUNGLE_SHEETS-->
 <!--JUNGLE_COUNTS-->

@@ -295,6 +295,7 @@ def house(footprint, levels, style, seed, lod, front=(0, -1), name='house'):
             q = rot2(info[k], ang) + centre
             info[k] = Vector((q.x, q.y, 0))
     info['letterbox_yaw'] = ang + info.get('letterbox_yaw', 0.0)
+    info['garden'] = p['garden']
     return obj, g, info
 
 
@@ -1017,7 +1018,7 @@ def hedge(me, a, b, p, lod, r):
     if lod == 0:
         leaves = K.mat('hedge-leaves', 'hedge-leaves', None, alpha=True, two_sided=True, rough=0.6, leaf=True)
         for k in range(int(ln * 5)):
-            s = r.uniform(0, ln)
+            s = r.uniform(0.2, ln - 0.2)  # whole cards inside the run, so runs butt cleanly
             side = r.choice((-1, 1))
             z = r.uniform(0.3, h)
             x = side * (0.42 if z < h * 0.85 else 0.3)
@@ -1026,7 +1027,9 @@ def hedge(me, a, b, p, lod, r):
                     tilt=r.uniform(-0.6, 0.3), bend=0.3)
 
 
-def brickwall(me, a, b, p, lod, r):
+def brickwall(me, a, b, p, lod, r, run=False):
+    """`run`: a length laid end to end, so one pier, at its start and inside
+    it; the next length's pier closes the gap."""
     ln, d, yaw = run_frame(a, b)
     if ln < 0.2:
         return
@@ -1035,8 +1038,8 @@ def brickwall(me, a, b, p, lod, r):
     me.box(Vector((mid.x, mid.y, 0.45)), (ln, 0.23, 0.9), bm, rot=yaw)
     if lod < 2:
         piers = max(1, round(ln / 3.0))
-        for k in range(piers + 1):
-            q = a + d * ln * k / piers
+        for s in ([0.175] if run else [ln * k / piers for k in range(piers + 1)]):
+            q = a + d * s
             me.box(Vector((q.x, q.y, 0.52)), (0.35, 0.35, 1.04), bm, rot=yaw)
     if lod == 0:
         cap = K.paint('capping', (0.72, 0.7, 0.66), rough=0.85)

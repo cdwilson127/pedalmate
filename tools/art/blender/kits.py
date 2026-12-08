@@ -5,9 +5,10 @@
 
 --what town     every town piece (seven example houses with their gardens, and
                 the road furniture) at levels of detail 0, 1 and 2 plus a far
-                card; each exported as .glb (<out>/glb), triangles counted in
-                <out>/town-kit.json; renders town-houses, town-furniture and
-                town-lods (.png) at golden hour.
+                card; each exported as .glb with its sidecar .json
+                (<out>/town/glb, pictures in <out>/town/textures), triangles
+                counted in <out>/town-kit.json; renders town-houses,
+                town-furniture and town-lods (.png) at golden hour.
 --what jungle   the same for the jungle kit: jungle-plants, jungle-lods.
 --what town-close  three houses at full detail, close up.
 --what town-scene / jungle-scene
@@ -32,7 +33,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import bpy  # noqa: E402
-from mathutils import Vector  # noqa: E402
+from mathutils import Matrix, Vector  # noqa: E402
 
 import lookdev as L  # noqa: E402
 
@@ -101,17 +102,27 @@ def render(name):
 
 # ---------------------------------------------------------------- building pieces
 
-def piece(kit, name, build, card=True, leaf=False):
+LICENCE = 'MIT'  # the repository's own; every shape and picture is made by these scripts
+
+
+def piece(kit, name, build, kind, card=True, leaf=False, length_m=None, wire_points=None, turn=0.0):
     """Build a piece at lod 0, 1 and 2 (build(lod) gives an object or a list
     of objects, joined into one), make the far card from lod 0, export the
-    lot as one .glb (nodes <name>-lod0, -lod1, -lod2, -card) and count each
-    one's triangles. `leaf`: a plant, whose card lets light through and
-    sways. Returns {lod: [object]} with lod 1, 2 and the card hidden."""
+    lot as one .glb (nodes <name>-lod0, -lod1, -lod2, -card) with its
+    sidecar and count each one's triangles. `kind` is the renderer's (tree,
+    palm, shrub, groundcover, prop, roadside, building-module, building);
+    `length_m` for a piece laid in runs (x 0..length_m, road side toward -y
+    here, which is glTF's +z); `wire_points` where a pole's wires leave it,
+    in glTF's frame; `turn` spins the mesh about z before export. `leaf`: a
+    plant, whose card lets light through and sways. Returns {lod: [object]}
+    with lod 1, 2 and the card hidden."""
     out, c, nodes = {}, {}, {}
     for lod in (0, 1, 2):
         objs = build(lod)
         objs = list(objs) if isinstance(objs, (list, tuple)) else [objs]
         o = K.join(objs, f'{name}-lod{lod}')
+        if turn:
+            o.data.transform(Matrix.Rotation(turn, 4, 'Z'))
         out[lod] = [o]
         nodes[o.name] = o
         c[f'lod{lod}'] = K.tris([o])
@@ -121,7 +132,14 @@ def piece(kit, name, build, card=True, leaf=False):
         out['card'] = [cd]
         nodes[cd.name] = cd
         c['card'] = K.tris([cd])
-    K.export_piece(nodes, name)
+    folder = 'jungle' if kit == 'jungle' else 'town'
+    side = {'kind': kind, 'biomes': [folder], 'licence': LICENCE,
+            'source': f'own (tools/art/blender/{folder}.py)', 'credit': ''}
+    if length_m:
+        side['length_m'] = length_m
+    if wire_points:
+        side['wire_points'] = wire_points
+    K.export_piece(nodes, name, folder, side)
     for k, objs in out.items():
         if k:
             K.hide(objs)
@@ -169,24 +187,33 @@ def town_kit():
     houses = {}
     for i, (name, style, levels, fp) in enumerate(HOUSES):
         def build(lod, fp=fp, style=style, levels=levels, i=i, name=name):
-            h, g, _ = T.house(fp, levels, style, seed=100 + i, lod=lod, name=name)
+            h, g, info = T.house(fp, levels, style, seed=100 + i, lod=lod, name=name)
+            # A hedge or picket fence brings texture sets of its own, which take
+            # a house over the renderer's 4 a level: left out, and the renderer
+            # lays fence-hedge / fence-picket runs. Walls share the house's brick or stone.
+            if info['garden'] in ('hedge', 'picket'):
+                bpy.data.objects.remove(g)
+                return [h]
             return [h, g]
-        houses[name] = piece('town', name, build)
-    furn = {
-        'letterbox': piece('town', 'letterbox', lambda lod: T.letterbox(lod, 0)),
-        'kerb-footpath': piece('town', 'kerb-footpath', lambda lod: T.kerb(lod), card=False),
-        'kerb-sump': piece('town', 'kerb-sump', lambda lod: T.kerb(lod, sump=True, name='kerb-sump'), card=False),
-        'power-pole': piece('town', 'power-pole', lambda lod: T.power_pole(lod)[0]),
-        'power-pole-transformer': piece('town', 'power-pole-transformer',
-                                        lambda lod: T.power_pole(lod, transformer=True, name='power-pole-transformer')[0]),
-        'road-sign-50': piece('town', 'road-sign-50', lambda lod: T.road_sign(lod)),
-        'street-lamp': piece('town', 'street-lamp', lambda lod: T.street_lamp(lod)),
-    }
+        houses[name] = piece('town', name, build, 'building')
+    # where the wires leave a pole, in glTF's frame (x, z up, -y toward the road)
     tmp, holds = T.power_pole(0, name='holds')
     bpy.data.objects.remove(tmp)
-    span = piece('town', 'power-lines-40m', lambda lod: T.wires([h for h in holds],
-                                                               [h + Vector((0, 40, 0)) for h in holds], lod),
-                 card=False)
+    wire_points = [[round(h.x, 3), round(h.z, 3), round(-h.y, 3)] for h in holds]
+    furn = {
+        'letterbox': piece('town', 'letterbox', lambda lod: T.letterbox(lod, 0), 'prop'),
+        # kerbs are built along +y with the road at +x: turned to run along +x, road toward -y
+        'kerb-footpath': piece('town', 'kerb-footpath', lambda lod: T.kerb(lod), 'roadside', card=False,
+                               length_m=4.0, turn=-math.pi / 2),
+        'kerb-sump': piece('town', 'kerb-sump', lambda lod: T.kerb(lod, sump=True, name='kerb-sump'), 'roadside',
+                           card=False, length_m=4.0, turn=-math.pi / 2),
+        'power-pole': piece('town', 'power-pole', lambda lod: T.power_pole(lod)[0], 'prop', wire_points=wire_points),
+        'power-pole-transformer': piece('town', 'power-pole-transformer',
+                                        lambda lod: T.power_pole(lod, transformer=True, name='power-pole-transformer')[0],
+                                        'prop', wire_points=wire_points),
+        'road-sign-50': piece('town', 'road-sign-50', lambda lod: T.road_sign(lod), 'prop'),
+        'street-lamp': piece('town', 'street-lamp', lambda lod: T.street_lamp(lod), 'prop'),
+    }
     K.save_counts(COUNTS['town'], 'town-kit')
     town_parts()
     K.glow_leaves()
@@ -200,7 +227,6 @@ def town_kit():
         move(houses[name][0], x, y)
         labels.append(K.label(f'{name}  ({T.STYLES[style]["label"]}, {levels} level{"s" * (levels > 1)})',
                               (x, y - 14.5, 0.2), size=0.9))
-    K.hide(span[0])
     for k in furn:
         K.hide(furn[k][0])
     camera((0, -75, 34), (0, 4, 2), 32)
@@ -209,12 +235,13 @@ def town_kit():
         K.hide(houses[name][0])
     K.hide(labels)
 
-    # sheet 2: road furniture, on a stretch of kerb and footpath
+    # sheet 2: road furniture, on a stretch of kerb and footpath (the road
+    # behind, toward +y: each length turned round, so it runs back from its origin)
     kerbs = []
     for k in range(6):
         o = bpy.data.objects.new(f'kerb.{k}', furn['kerb-sump' if k == 2 else 'kerb-footpath'][0][0].data)
-        o.location = (-10 + 4 * k, 0, 0)
-        o.rotation_euler = (0, 0, -math.pi / 2)
+        o.location = (-6 + 4 * k, 0, 0)
+        o.rotation_euler = (0, 0, math.pi)
         bpy.context.scene.collection.objects.link(o)
         kerbs.append(o)
     road = K.Mesh('road')
@@ -233,15 +260,16 @@ def town_kit():
     sign = furn['road-sign-50'][0]
     move(sign, -3, -1.0)
     lb = furn['letterbox'][0]
-    move(lb, 1.0, -3.6)
+    move(lb, 1.0, -4.15, 0.17)  # at the back of the footpath
     K.hide(lamp + sign + lb, False)
     fences = []
     for k, kind in enumerate(('picket', 'hedge', 'brickwall', 'stonewall')):
         me = K.Mesh(f'fence-{kind}')
         p = T.choose('nz', 3 + k, 1, None)
-        getattr(T, kind)(me, Vector((-10 + 6.2 * k, -4.6)), Vector((-4.2 + 6.2 * k, -4.6)), p, 0, random.Random(k))
+        # a row of their own in front, low enough that the footpath behind shows
+        getattr(T, kind)(me, Vector((-8.0 + 4.0 * k, -8.0)), Vector((-4.4 + 4.0 * k, -8.0)), p, 0, random.Random(k))
         fences.append(me.finish())
-    camera((-2, -22, 5.5), (1, 2, 3.2), 28)
+    camera((-2, -24, 6.0), (1, 2, 3.0), 28)
     render('town-furniture')
     K.hide(kerbs + [road, wires] + pole + pole2 + lamp + sign + lb + fences)
 
@@ -274,15 +302,16 @@ def town_parts():
         for kind in ('window', 'door'):
             nm = f'{kind}-{style}'
             parts[nm] = piece('town-parts', nm, lambda lod, s=style, k=kind, nm=nm:
-                              T.unit(s, k, lod, name=f'{nm}-lod{lod}')[0], card=False)
+                              T.unit(s, k, lod, name=f'{nm}-lod{lod}')[0], 'building-module', card=False)
     for k, kind in enumerate(('picket', 'hedge', 'brickwall', 'stonewall')):
         nm = f'fence-{kind}-2.4m'
 
         def run(lod, kind=kind, nm=nm, k=k):
             me = K.Mesh(f'{nm}-lod{lod}')
-            getattr(T, kind)(me, Vector((0, 0)), Vector((2.4, 0)), T.choose('nz', 3 + k, 1, None), lod, random.Random(k))
+            args = (me, Vector((0, 0)), Vector((2.4, 0)), T.choose('nz', 3 + k, 1, None), lod, random.Random(k))
+            getattr(T, kind)(*args, **({'run': True} if kind == 'brickwall' else {}))
             return me.finish()
-        parts[nm] = piece('town-parts', nm, run, card=False)
+        parts[nm] = piece('town-parts', nm, run, 'roadside', card=False, length_m=2.4)
     for objs in parts.values():
         K.hide(objs[0])
     K.save_counts(COUNTS['town-parts'], 'town-parts')
@@ -381,8 +410,12 @@ def town_map():
 
 # ---------------------------------------------------------------- jungle
 
-PLANTS = ['palm-coconut', 'palm-nikau', 'tree-fern', 'banana', 'buttress-tree', 'vines',
-          'undergrowth-broadleaf', 'undergrowth-fern', 'undergrowth-shrub']
+# (name, seed, the renderer's kind). The vines hang from the buttress tree's
+# branches: the renderer takes no piece that hangs on its own, so `J.vines`
+# (a curtain under a branch) is only drawn in the jungle scene.
+PLANTS = [('palm-coconut', 10, 'palm'), ('palm-nikau', 11, 'palm'), ('tree-fern', 12, 'palm'),
+          ('banana', 13, 'palm'), ('buttress-tree', 14, 'tree'), ('undergrowth-broadleaf', 16, 'shrub'),
+          ('undergrowth-fern', 17, 'groundcover'), ('undergrowth-shrub', 18, 'shrub')]
 
 
 def jungle_kit():
@@ -392,16 +425,16 @@ def jungle_kit():
     L.setup_render()
     floor_mat = K.mat('forest-floor', 'forest-floor', None, tile=2.5, rough=0.95, normal=1.0)
     plants = {}
-    for i, name in enumerate(PLANTS):
+    for name, seed, kind in PLANTS:
         fn = getattr(J, name.replace('-', '_'))
-        plants[name] = piece('jungle', name, lambda lod, fn=fn, i=i, name=name: fn(lod, seed=10 + i, name=name),
-                             leaf=True)
+        plants[name] = piece('jungle', name, lambda lod, fn=fn, seed=seed, name=name: fn(lod, seed=seed, name=name),
+                             kind, leaf=True)
     K.save_counts(COUNTS['jungle'], 'jungle-kit')
     K.glow_leaves()
     L.haze()
     floor(400, floor_mat)
     spots = {'buttress-tree': (-6, 30), 'palm-coconut': (-24, 14), 'palm-nikau': (-13, 10), 'tree-fern': (-2, 8),
-             'banana': (8, 7), 'vines': (20, 16), 'undergrowth-broadleaf': (-14, -3), 'undergrowth-fern': (-4, -4),
+             'banana': (8, 7), 'undergrowth-broadleaf': (-14, -3), 'undergrowth-fern': (-4, -4),
              'undergrowth-shrub': (6, -4)}
     for name, (x, y) in spots.items():
         move(plants[name][0], x, y)
@@ -444,8 +477,7 @@ def jungle_scene():
 
 def main():
     bpy.ops.wm.read_factory_settings(use_empty=True)
-    for d in ('glb', 'cards'):
-        os.makedirs(os.path.join(L.OUT, d), exist_ok=True)
+    os.makedirs(os.path.join(L.OUT, 'cards'), exist_ok=True)
     {'town': town_kit, 'jungle': jungle_kit, 'town-close': town_close, 'town-scene': town_scene,
      'jungle-scene': jungle_scene, 'town-map': town_map}[L.WHAT]()
 

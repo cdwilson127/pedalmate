@@ -843,7 +843,7 @@ def buttress_tree(lod, seed, name):
             me.tube(root, [0.16 - 0.025 * k for k in range(6)], 6, m['bark'], cap=True, squash=0.6)
     # crown: branches high up, leaf clumps at their ends
     prim = {0: 5, 1: 4, 2: 3}[lod]
-    tips = []
+    tips, mids = [], []
     for i in range(prim):
         a = 2 * math.pi * (i + r.uniform(-0.2, 0.2)) / prim
         start = path[int(rings * r.uniform(0.72, 0.9))]
@@ -851,6 +851,7 @@ def buttress_tree(lod, seed, name):
         br = arch(start, a, math.radians(r.uniform(30, 48)), ln, 0.012, {0: 5, 1: 3, 2: 2}[lod])
         me.new_part()
         me.tube(br, [0.24 * (1 - 0.6 * k / (len(br) - 1)) for k in range(len(br))], {0: 8, 1: 5, 2: 4}[lod], m['bark'])
+        mids.append(br[len(br) // 2])
         if lod == 2:
             tips.append((br[-1], 3.4))
             continue
@@ -878,6 +879,15 @@ def buttress_tree(lod, seed, name):
                 a = 2 * math.pi * k / 7
                 frond(me, c + Vector((0.4 * math.cos(i * 2.5), 0.4 * math.sin(i * 2.5), 0)), a, math.radians(55), 0.9,
                       0.3, 0.25, m['fern'], 3, fold=0.1)
+    # the vines lod 0 hangs from its branches, as plain strips
+    segs = {1: 4, 2: 2}[lod]
+    for i in range({1: 5, 2: 3}[lod]):
+        top = mids[i % len(mids)] + Vector((r.uniform(-0.6, 0.6), r.uniform(-0.6, 0.6), -0.1))
+        ln = r.uniform(3.0, 7.0)
+        pts = [top + Vector((0.2 * math.sin(k + i), 0, -ln * k / segs)) for k in range(segs + 1)]
+        me.new_part()
+        me.ribbon(pts, [0.4] * (segs + 1), m['vine'], hint=Vector((0, 1, 0)), v0=ln / 1.1, v1=0.0)
+        me.new_part()
     return me.finish(wind='plant')
 
 
@@ -1026,23 +1036,25 @@ def grow(me, r, m, p, d, length, rad, level, cfg, axis, out, pic):
             along = (tg + o * 0.35 + Z * 0.15 + Vector((r.gauss(0, 0.45), r.gauss(0, 0.45), r.gauss(0, 0.3)))).normalized()
             face = (Z * 0.8 + o * 0.5 + Vector((r.gauss(0, 0.5), r.gauss(0, 0.5), r.gauss(0, 0.3)))).normalized()
             s = c['leaf'] * r.uniform(0.8, 1.2)
-            leaf_card(me, q + along * (0.3 * s), along, face, s, m['leaves'], pic, cup=0.1, bend=0.12)
+            leaf_card(me, q + along * (0.3 * s), along, face, s, m['leaves'], pic, cup=0.1, bend=0.12, rows=2)
     if level == 1:
         me.new_part()
 
 
+# Sized for the renderer's 30k-triangle tree budget: 228 twigs with four
+# cards each (8 triangles a card), the cards larger to keep the crown as full.
 CROWN = [
     # limbs
-    dict(segs=8, sides=12, up=0.1, wig=0.12, tipr=0.45, kids=3, t0=0.4, angle=(22, 40), out=0.55, rise=0.0,
+    dict(segs=8, sides=10, up=0.1, wig=0.12, tipr=0.45, kids=3, t0=0.4, angle=(22, 40), out=0.55, rise=0.0,
          ratio=0.58, rr=0.75),
     # branches
-    dict(segs=6, sides=8, up=0.1, wig=0.2, tipr=0.4, kids=4, t0=0.3, angle=(30, 55), out=0.35, rise=0.08,
+    dict(segs=5, sides=6, up=0.1, wig=0.2, tipr=0.4, kids=4, t0=0.3, angle=(30, 55), out=0.35, rise=0.08,
          ratio=0.6, rr=0.7),
     # sub-branches
-    dict(segs=4, sides=6, up=0.05, wig=0.25, tipr=0.45, kids=4, t0=0.25, angle=(30, 60), out=0.25, rise=0.1,
-         ratio=0.6, rr=0.7, cards=2, leaf=1.2),
+    dict(segs=3, sides=5, up=0.05, wig=0.25, tipr=0.45, kids=3, t0=0.25, angle=(30, 60), out=0.25, rise=0.1,
+         ratio=0.6, rr=0.7, cards=2, leaf=1.5),
     # twigs, in leaf
-    dict(segs=3, sides=4, up=-0.15, wig=0.3, tipr=0.3, cards=6, leaf=1.2),
+    dict(segs=2, sides=3, up=-0.15, wig=0.3, tipr=0.3, cards=4, leaf=1.6),
 ]
 
 
@@ -1068,12 +1080,12 @@ def buttress0(seed, name):
         planks.append(dict(a=2 * math.pi * (i + r.uniform(-0.18, 0.18)) / nb, reach=r.uniform(2.4, 3.8),
                            h=r.uniform(3.2, 5.0), th=r.uniform(0.13, 0.2), snake=r.uniform(-0.12, 0.12)))
     planks.sort(key=lambda p: p['a'])
-    ends = buttress_base(me, m['bark'], centre, rad, planks)
+    ends = buttress_base(me, m['bark'], centre, rad, planks, rings=12, ns=6)
     hb = max(p['h'] for p in planks)
     top_z = 0.8 * h
     n = 40
     zs = [hb - 0.1 + (top_z - hb + 0.1) * k / n for k in range(n + 1)]
-    stem(me, [centre(z) for z in zs], [rad(z) for z in zs], 20, m['bark'], side0=Vector((1, 0, 0)), cap=True,
+    stem(me, [centre(z) for z in zs], [rad(z) for z in zs], 16, m['bark'], side0=Vector((1, 0, 0)), cap=True,
          bump=lambda i, a: lump(i, a, zs[i], 0.05, 1.3))
     # surface roots running on from the planks' ends, half sunk, forking
     for e, th in ends:
@@ -1082,12 +1094,12 @@ def buttress0(seed, name):
             ln = r.uniform(2.0, 3.6) * (0.6 if f else 1.0)
             st = e if not f else e + Vector((math.cos(th), math.sin(th), 0)) * r.uniform(0.6, 1.4)
             pts = []
-            for k in range(11):
-                t = k / 10
+            for k in range(9):
+                t = k / 8
                 a = d0 + 0.35 * math.sin(t * 3.0 + f + th)
                 pts.append(st + Vector((math.cos(a), math.sin(a), 0)) * (ln * t) + Z * (0.06 - 0.07 * t))
             rr = 0.17 if not f else 0.1
-            stem(me, pts, [rr * (1 - 0.7 * k / 10) for k in range(11)], 8, m['bark'],
+            stem(me, pts, [rr * (1 - 0.7 * k / 8) for k in range(9)], 6, m['bark'],
                  side0=Vector((-math.sin(d0), math.cos(d0), 0)), flat=0.7)
     # the crown
     out = []
@@ -1116,44 +1128,46 @@ def buttress0(seed, name):
         g = Vector((p.x * 0.7 + r.uniform(-1.5, 1.5), p.y * 0.7 + r.uniform(-1.5, 1.5), -0.1))
         sw = Vector((r.uniform(-1.0, 1.0), r.uniform(-1.0, 1.0), 0))
         pts = [p.lerp(g, t) + sw * math.sin(math.pi * t) * 1.4 + Vector((0.25 * math.sin(t * 9 + i), 0.25 * math.cos(t * 7 + i), 0))
-               for t in (k / 44 for k in range(45))]
-        stem(me, pts, [0.055 - 0.015 * k / 44 for k in range(45)], 6, m['liana'])
+               for t in (k / 30 for k in range(31))]
+        stem(me, pts, [0.055 - 0.015 * k / 30 for k in range(31)], 6, m['liana'])
         if i == 0:
             path = Path(pts)
             tw = []
-            for k in range(90):
-                q, tg, sd, up = path.at(k / 89)
-                a = k * 0.55
+            for k in range(60):
+                q, tg, sd, up = path.at(k / 59)
+                a = k * 0.82
                 tw.append(q + (sd * math.cos(a) + up * math.sin(a)) * 0.075)
-            stem(me, tw, [0.022] * 90, 5, m['liana'])
+            stem(me, tw, [0.022] * 60, 5, m['liana'])
         me.new_part()
     me.new_part()
     a0 = (planks[0]['a'] + planks[1]['a']) / 2
     pts = []
-    for k in range(61):
-        z = 0.75 * h * k / 60
+    for k in range(41):
+        z = 0.75 * h * k / 40
         a = a0 + (0.0 if z < hb else 2 * math.pi * 1.4 * (z - hb) / (0.75 * h - hb))
         c = centre(z)
         rr = rad(z) * (1.06 if z >= hb else 1.0) + 0.05
         pts.append(c + Vector((math.cos(a) * rr, math.sin(a) * rr, 0)))
-    stem(me, pts, [0.06 - 0.025 * k / 60 for k in range(61)], 6, m['liana'])
+    stem(me, pts, [0.06 - 0.025 * k / 40 for k in range(41)], 6, m['liana'])
     me.new_part()
     # bird's-nest ferns where limbs leave the trunk and along them; vines
-    # hanging from the branches
+    # hanging from the branches (the kit's vines: the renderer takes no
+    # piece that hangs on its own)
     nest = fit('banana-leaf', leaflets=False, slant=0.03)
     for i in range(3):
         p, _, dv = limbs[(2 * i + 1) % len(limbs)]
         c = p - dv * (0.8 if i < 2 else 0.0) + Z * 0.15
         me.new_part()
-        for k in range(12):
-            a = 2 * math.pi * k / 12 + r.uniform(-0.2, 0.2)
-            frond0(me, c, a, math.radians(r.uniform(30, 70)), r.uniform(0.8, 1.2), 0.25, r.uniform(0.24, 0.3),
+        for k in range(8):
+            a = 2 * math.pi * k / 8 + r.uniform(-0.25, 0.25)
+            frond0(me, c, a, math.radians(r.uniform(30, 70)), r.uniform(0.8, 1.2), 0.25, r.uniform(0.26, 0.33),
                    m['nest'], m['rachis'], r, nest, r0=0.012, sides=4, segs=8, rows=8, cols=2, start=0.08,
                    droop=math.radians(15), curl=0.4, twist=r.uniform(-0.4, 0.4))
         me.new_part()
-    for i in range(4):
-        p, _, _ = branches[(3 * i + 1) % len(branches)]
-        strand(me, p, r.uniform(2.5, 5.0), r, m['vine'], m['liana'], fit('vine-leaves', leaflets=False), ribbons=2)
+    vpic = fit('vine-leaves', leaflets=False)
+    for i in range(8):
+        p, _, _ = branches[(2 * i + 1) % len(branches)]
+        strand(me, p, r.uniform(3.0, 7.5), r, m['vine'], m['liana'], vpic, ribbons=2)
     return me.finish(wind='plant')
 
 

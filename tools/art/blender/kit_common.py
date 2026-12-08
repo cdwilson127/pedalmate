@@ -6,8 +6,9 @@ URI). Mesh builders write UVs in metres; `Mesh.finish` divides
 them by the material's tile size (metres per repeat). Leaf and card
 materials use 0..1 UVs (tile 1).
 
-Export (see export_piece): one .glb per piece, nodes <name>-lod0, -lod1,
--lod2 and -card; glTF metallic-roughness with albedo (sRGB), normal (+Y)
+Export (see export_piece): one .glb per piece in <out>/<kit>/glb with its
+sidecar .json, nodes <name>-lod0, -lod1, -lod2 and -card; textures shared
+in <out>/<kit>/textures; glTF metallic-roughness with albedo (sRGB), normal (+Y)
 and one ORM image (occlusion, roughness, metallic); paint colours as
 baseColorFactor; foliage carries wind data in COLOR_0 (see Mesh.finish) and
 KHR_materials_diffuse_transmission.
@@ -635,24 +636,38 @@ def join(objs, name):
     return o
 
 
-def export_piece(nodes, name):
-    """One .glb for a piece: `nodes` maps node names (<name>-lod0 ... -card)
-    to objects. Then fix_glb, and its pictures move out to <out>/textures,
-    one file per picture that every piece using it points to
-    (shared_textures)."""
+def export_piece(nodes, name, kit, side):
+    """One piece for the GPU renderer (its asset spec, render-gpu/ASSETS.md):
+    <out>/<kit>/glb/<name>.glb with nodes <name>-lod0 ... -card (`nodes` maps
+    node names to objects), then fix_glb; its pictures move out to
+    <out>/<kit>/textures, one file per picture that every piece using it
+    points to (shared_textures); and the sidecar <name>.json beside it:
+    `side` (kind, biomes, licence, source, credit, and length_m or
+    wire_points where they apply) with height_m and radius_m measured from
+    lod 0 the way the renderer's checker does."""
     for x in bpy.context.scene.objects:
         x.select_set(False)
     for o in nodes.values():
         o.hide_viewport = False
         o.select_set(True)
     bpy.context.view_layer.objects.active = next(iter(nodes.values()))
-    path = os.path.join(L.OUT, 'glb', name + '.glb')
+    folder = os.path.join(L.OUT, kit, 'glb')
+    os.makedirs(folder, exist_ok=True)
+    path = os.path.join(folder, name + '.glb')
     bpy.ops.export_scene.gltf(filepath=path, use_selection=True, export_format='GLB', export_apply=True,
                               export_extras=True, export_vertex_color='ACTIVE')
     fix_glb(path)
-    shared = os.path.join(L.OUT, 'textures')
+    shared = os.path.join(L.OUT, kit, 'textures')
     S.share_textures(path, shared)
-    S.prune(os.path.dirname(path), shared)
+    S.prune(folder, shared)
+    lod0 = nodes[f'{name}-lod0']
+    pts = [lod0.matrix_world @ v.co for v in lod0.data.vertices]
+    span = [max(p[i] for p in pts) - min(p[i] for p in pts) for i in range(3)]
+    out = {'kind': side['kind'], 'biomes': side['biomes'], 'height_m': round(span[2], 2),
+           'radius_m': round(max(span[0], span[1]) / 2, 2)}
+    out.update({k: v for k, v in side.items() if k not in out})
+    with open(os.path.join(folder, name + '.json'), 'w') as f:
+        json.dump(out, f, indent=1)
     return path
 
 

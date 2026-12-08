@@ -196,8 +196,8 @@ if KITS:
     kits = {
         'TOWN_SCENE': kit_img('town-scene', 'A road through a small New Zealand town, golden hour', 2560),
         'JUNGLE_SCENE': kit_img('jungle-scene', 'A road through jungle, golden hour', 2560),
-        'TOWN_SHEETS': kit_img('town-houses', 'Houses made from footprints: NZ weatherboard, brick and European stone, each with its garden fence, wall or hedge')
-        + kit_img('town-furniture', 'Road furniture: kerb and channel with berm and footpath, power poles and lines, the 50 sign, a street light, a letterbox, and the four kinds of garden boundary')
+        'TOWN_SHEETS': kit_img('town-houses', 'Houses made from footprints: NZ weatherboard, brick and European stone, each with its garden fence or wall (a hedge or picket fence is left out of the house, as exported: the renderer lays its runs)')
+        + kit_img('town-furniture', 'Road furniture: kerb and channel with berm and footpath, power poles (the lines drawn as the renderer strings them), the 50 sign, a street light, a letterbox, and the four kinds of garden run')
         + kit_img('town-lods', 'Levels of detail: a villa and a street light at lod 0, 1, 2 and the far card'),
         'TOWN_COUNTS': kit_table('town'),
         'TOWN_CLOSE': kit_pair([('town-close-nz-villa', 'NZ villa at full detail: sash windows with facings, hood and apron, turned veranda posts, corner boards, a downpipe and its swan neck'),
@@ -206,7 +206,7 @@ if KITS:
         'PARTS_COUNTS': kit_table('town-parts'),
         'TOWN_KERB': kit_img('town-close-kerb', 'The kerb at full detail: dished channel, rounded kerb nose, berm and footpath, a sump with its grate and kerb inlet, a letterbox and the base of a street light, the 50 sign and a power pole'),
         'TOWN_MAP': map_section(),
-        'JUNGLE_SHEETS': kit_img('jungle-plants', 'The jungle kit: buttress-root canopy tree, coconut palm, nikau, tree fern, banana, vines and three undergrowth clumps')
+        'JUNGLE_SHEETS': kit_img('jungle-plants', 'The jungle kit: buttress-root canopy tree with its vines, coconut palm, nikau, tree fern, banana and three undergrowth clumps')
         + kit_img('jungle-lods', 'Levels of detail: coconut palm, tree fern and broadleaf clump at lod 0, 1, 2 and the far card'),
         'JUNGLE_COUNTS': kit_table('jungle'),
         'KIT_TEXTURES': kit_textures(),

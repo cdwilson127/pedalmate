@@ -1,27 +1,37 @@
-"""Check the kits' .glb files against the GPU renderer's asset spec v1.
+"""Check kit pieces against the Ultra renderer's asset spec v1.1
+(render-gpu/ASSETS.md; its own checker is `cargo run -p render-gpu --bin
+asset-check`). The rules are the same, so a piece that passes here loads there.
 
-  python check_glb.py <glb dir or files...>
+  python check_glb.py <kit>/glb [more folders or .glb files...]
 
-Per file it lists the nodes, their triangles, each material's textures and
-the range of the wind data in COLOR_0, then:
+Per piece it lists each level's triangles, materials, texture sets and the
+range of the wind data in COLOR_0, and the size of lod0, then:
 
-ERROR for what the renderer refuses to load (the spec's "Checking" list):
-  - names: `<kit>-<piece>.glb`, lower-case words joined by `-`; mesh nodes
-    `<piece>-lod0`, `-lod1`, `-lod2` and optionally `-card`, nothing else;
+ERROR for what the renderer refuses to load:
+  - the name (the file's stem): lower-case letters, digits, '-' between
+    words, '.' only inside a number; nodes <name>-lod0, -lod1, -lod2 and
+    optionally -card, every mesh under one of them;
   - no cameras, lights, animations, skins or morph targets; no required
-    extensions, no KHR_texture_transform, no texCoord below 0;
-  - the sidecar `<kit>-<piece>.json`: kind, biomes, height_m, radius_m,
-    licence, source, credit;
-  - triangles within the kind's budget, and the card's count;
-  - textures: external PNGs by relative URI (not embedded), 8 bits a
-    channel, power-of-two sides of at most 4096;
-  - foliage (tree, palm, shrub, groundcover): COLOR_0 on every LOD;
-    COLOR_0 within 0..1 on anything;
-  - more than 4 materials on one LOD.
-NOTE for the spec's advice: more than 2 materials on a LOD, cut-outs not
-at 0.5 or not double-sided, ORM not one image, flutter not reaching 1, the
-origin away from the base centre, a sidecar size that doesn't match the
-model, a card on a kind that has none.
+    extension the renderer doesn't read;
+  - the sidecar <name>.json beside it: kind, biomes, height_m, radius_m,
+    licence, source, credit, length_m, wire_points and nothing else;
+    sizes above 0, licence and source not empty;
+  - triangles within the kind's budget, levels getting lighter, a card of
+    2 to 8 triangles;
+  - more than 4 texture sets (albedo + normal + ORM) on a level;
+  - plants (tree, palm, shrub, groundcover): COLOR_0 on every primitive
+    of lod0 to lod2;
+  - lod0 starting above y 0.05; a run (length_m) not spanning x 0..length;
+    a wire point off the piece;
+  - BLEND; a cut-out not double-sided; a texture reading a UV set other
+    than 0; a primitive with no normals, or textured with no TEXCOORD_0;
+  - images inside the file; images not PNG, not power-of-two or over 4096.
+NOTE for the renderer's warnings: more than 2 texture sets, a sidecar size
+off lod0 by more than 15% (height) or 25% (radius), the origin away from the
+middle of the base, lod0 reaching more than 1 m below y 0, a cutoff other
+than 0.5, a separate occlusion image, images not 8 bits, extensions it
+ignores, a plant with no biomes or no leaf flutter. And the kits' own: COLOR_0
+outside 0..1, flutter not reaching 1.
 """
 
 import json
@@ -34,21 +44,30 @@ import sys
 COMP = {5120: ('b', 1), 5121: ('B', 1), 5122: ('h', 2), 5123: ('H', 2), 5125: ('I', 4), 5126: ('f', 4)}
 WIDTH = {'SCALAR': 1, 'VEC2': 2, 'VEC3': 3, 'VEC4': 4}
 
-# kind: (lod0, lod1, lod2) triangle budgets, card triangles (low, high) or None
-KINDS = {
-    'tree': ((30000, 8000, 1500), (2, 8)),
-    'palm': ((30000, 8000, 1500), (2, 8)),
-    'shrub': ((6000, 1500, 300), (2, 4)),
-    'groundcover': ((6000, 1500, 300), (2, 4)),
-    'rock': ((5000, 1200, 250), None),
-    'prop': ((3000, 800, 150), None),
-    'roadside': ((3000, 800, 150), None),
-    'building-module': ((2000, 500, 100), None),
+BUDGET = {
+    'tree': (30000, 8000, 1500),
+    'palm': (30000, 8000, 1500),
+    'shrub': (6000, 1500, 300),
+    'groundcover': (6000, 1500, 300),
+    'rock': (5000, 1200, 250),
+    'prop': (3000, 800, 150),
+    'roadside': (3000, 800, 150),
+    'building-module': (2000, 500, 100),
+    'building': (12000, 3000, 600),
 }
-FOLIAGE = {'tree', 'palm', 'shrub', 'groundcover'}
-SIDECAR = {'kind': str, 'biomes': list, 'height_m': (int, float), 'radius_m': (int, float),
-           'licence': str, 'source': str, 'credit': str}
-WORDS = re.compile(r'^[a-z0-9]+(-[a-z0-9]+)*$')
+MOVES = {'tree', 'palm', 'shrub', 'groundcover'}   # need wind in COLOR_0
+OWN_ORIGIN = {'building-module', 'building'}       # placed by their own origin rule
+CARD = (2, 8)
+KNOWN_EXTENSIONS = {'KHR_texture_transform', 'KHR_materials_diffuse_transmission'}
+LEVELS = ('lod0', 'lod1', 'lod2', 'card')
+NUM = (int, float)
+REQUIRED = {'kind': str, 'height_m': NUM, 'radius_m': NUM, 'licence': str, 'source': str}
+OPTIONAL = {'biomes': list, 'credit': str, 'length_m': NUM, 'wire_points': list}
+
+
+def name_ok(n):
+    return (bool(n) and re.fullmatch(r'[a-z0-9.-]+', n) is not None and not n.startswith('-')
+            and not n.endswith('-') and '--' not in n)
 
 
 def load(path):
@@ -74,7 +93,7 @@ def accessor(js, binary, i):
     for k in range(a['count']):
         vals = struct.unpack_from('<' + fmt * w, binary, off + k * stride)
         if a.get('normalized'):
-            vals = tuple(x / (2 ** (8 * size) - 1) for x in vals)
+            vals = tuple(x / (2 ** (8 * size - (fmt.islower())) - 1) for x in vals)
         out.append(vals)
     return out
 
@@ -83,211 +102,292 @@ def png_header(data):
     """(width, height, bit depth) of a PNG, or None if it isn't one."""
     if data[:8] != b'\x89PNG\r\n\x1a\n' or data[12:16] != b'IHDR':
         return None
-    w, h, depth = struct.unpack('>IIB', data[16:25])
-    return w, h, depth
+    return struct.unpack('>IIB', data[16:25])
 
 
-def rotate(q, p):
-    x, y, z, w = q
-    tx, ty, tz = 2 * (y * p[2] - z * p[1]), 2 * (z * p[0] - x * p[2]), 2 * (x * p[1] - y * p[0])
-    return (p[0] + w * tx + y * tz - z * ty, p[1] + w * ty + z * tx - x * tz, p[2] + w * tz + x * ty - y * tx)
+# ---------------------------------------------------------------- transforms (column-major 4x4, as glTF)
+
+def mul(a, b):
+    return [sum(a[r + 4 * k] * b[k + 4 * c] for k in range(4)) for c in range(4) for r in range(4)]
 
 
-def points(js, binary, node):
-    """The node's vertices in the file's frame (its own translation, rotation, scale)."""
-    s, r, t = node.get('scale', [1, 1, 1]), node.get('rotation', [0, 0, 0, 1]), node.get('translation', [0, 0, 0])
+def local(node):
+    if 'matrix' in node:
+        return list(node['matrix'])
+    x, y, z, w = node.get('rotation', [0, 0, 0, 1])
+    sx, sy, sz = node.get('scale', [1, 1, 1])
+    tx, ty, tz = node.get('translation', [0, 0, 0])
+    r = [1 - 2 * (y * y + z * z), 2 * (x * y + z * w), 2 * (x * z - y * w),
+         2 * (x * y - z * w), 1 - 2 * (x * x + z * z), 2 * (y * z + x * w),
+         2 * (x * z + y * w), 2 * (y * z - x * w), 1 - 2 * (x * x + y * y)]
+    return [r[0] * sx, r[1] * sx, r[2] * sx, 0, r[3] * sy, r[4] * sy, r[5] * sy, 0,
+            r[6] * sz, r[7] * sz, r[8] * sz, 0, tx, ty, tz, 1]
+
+
+def apply(m, p):
+    return [m[i] * p[0] + m[4 + i] * p[1] + m[8 + i] * p[2] + m[12 + i] for i in range(3)]
+
+
+# ---------------------------------------------------------------- one piece
+
+def read(js, binary, name):
+    """Walk the scene as the renderer does: {level: [(mesh index, world matrix)]}
+    and the names of meshes outside every level."""
+    levels, stray = {}, []
+
+    def walk(i, parent, level):
+        n = js['nodes'][i]
+        world = mul(parent, local(n))
+        nm = n.get('name', '')
+        level = level or next((l for l in LEVELS if nm == f'{name}-{l}'), None)
+        if 'mesh' in n:
+            if level:
+                levels.setdefault(level, []).append((n['mesh'], world))
+            else:
+                stray.append(nm or f'(node {i})')
+        for c in n.get('children', []):
+            walk(c, world, level)
+    scene = js.get('scenes', [{}])[js.get('scene', 0)] if js.get('scenes') else {'nodes': range(len(js.get('nodes', [])))}
+    ident = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
+    for i in scene.get('nodes', []):
+        walk(i, ident, None)
+    return levels, stray
+
+
+def material_sets(js):
+    """Per material: (albedo, normal, orm) image indices, or None if untextured."""
+    def img(t):
+        return js['textures'][t['index']].get('source') if t else None
     out = []
-    for p in js['meshes'][node['mesh']]['primitives']:
-        for v in accessor(js, binary, p['attributes']['POSITION']):
-            q = rotate(r, [v[i] * s[i] for i in range(3)])
-            out.append([q[i] + t[i] for i in range(3)])
+    for m in js.get('materials', []):
+        pbr = m.get('pbrMetallicRoughness', {})
+        s = (img(pbr.get('baseColorTexture')), img(m.get('normalTexture')), img(pbr.get('metallicRoughnessTexture')))
+        out.append(s if any(x is not None for x in s) else None)
     return out
+
+
+def read_sidecar(path, errs):
+    if not os.path.exists(path):
+        errs.append(f'no sidecar {os.path.basename(path)}')
+        return None
+    try:
+        side = json.load(open(path))
+    except ValueError as e:
+        errs.append(f'sidecar: not JSON ({e})')
+        return None
+    bad = False
+    for k in side:
+        if k not in REQUIRED and k not in OPTIONAL:
+            errs.append(f'sidecar: unknown field "{k}"')
+            bad = True
+    for k, t in REQUIRED.items():
+        if not isinstance(side.get(k), t) or isinstance(side.get(k), bool):
+            errs.append(f'sidecar: {k} missing or of the wrong type')
+            bad = True
+    for k, t in OPTIONAL.items():
+        if k in side and not isinstance(side[k], t):
+            errs.append(f'sidecar: {k} of the wrong type')
+            bad = True
+    if 'wire_points' in side and isinstance(side['wire_points'], list) and \
+            not all(isinstance(p, list) and len(p) == 3 and all(isinstance(x, NUM) for x in p) for p in side['wire_points']):
+        errs.append('sidecar: wire_points must be [[x, y, z], ...]')
+        bad = True
+    if side.get('kind') not in BUDGET:
+        errs.append(f'sidecar: kind "{side.get("kind")}" not one of {", ".join(BUDGET)}')
+        bad = True
+    if bad:
+        return None
+    if side['height_m'] <= 0 or side['radius_m'] <= 0:
+        errs.append('sidecar: height_m and radius_m must be above 0')
+    if not side['licence'].strip() or not side['source'].strip():
+        errs.append('sidecar: licence and source are needed (credits screen)')
+    return side
 
 
 def check(path):
     js, binary = load(path)
-    stem = os.path.basename(path)[:-4]
+    name = os.path.basename(path)[:-4]
     here = os.path.dirname(os.path.abspath(path))
-    errs, notes = [], []
+    errs, notes, lines = [], [], []
 
-    # Names and nodes.
-    nodes = {n.get('name'): n for n in js.get('nodes', [])}
-    mesh_nodes = {k: n for k, n in nodes.items() if 'mesh' in n}
-    lod0 = [k for k in mesh_nodes if k and k.endswith('-lod0')]
-    piece = lod0[0][:-5] if len(lod0) == 1 else None
-    if not WORDS.match(stem):
-        errs.append(f'file name "{stem}" is not lower-case words joined by -')
-    if piece is None:
-        errs.append(f'expected one <piece>-lod0 node, found {sorted(lod0)}')
-    else:
-        if not (stem.endswith('-' + piece) and WORDS.match(stem[:-len(piece) - 1] or '-')):
-            errs.append(f'file should be <kit>-{piece}.glb')
-        for k in ('lod1', 'lod2'):
-            if f'{piece}-{k}' not in mesh_nodes:
-                errs.append(f'no node {piece}-{k}')
-        extra = sorted(k for k in mesh_nodes if k not in {f'{piece}-{x}' for x in ('lod0', 'lod1', 'lod2', 'card')})
-        if extra:
-            errs.append(f'other mesh nodes {extra}')
+    if not name_ok(name):
+        errs.append(f'name "{name}": lower-case letters, digits and \'-\' between words')
+    side = read_sidecar(os.path.join(here, name + '.json'), errs)
+    kind = side['kind'] if side else None
+    if side and kind in MOVES and not side.get('biomes'):
+        notes.append('sidecar: no biomes, so it is placed in none')
+
     for key in ('cameras', 'animations', 'skins'):
         if js.get(key):
-            errs.append(f'has {key}')
-    if 'KHR_lights_punctual' in js.get('extensionsUsed', []):
-        errs.append('has lights')
+            errs.append(f'{len(js[key])} {key}: none allowed (wind is done in the shader)')
     if any('targets' in p for m in js.get('meshes', []) for p in m['primitives']):
-        errs.append('has morph targets')
-    if js.get('extensionsRequired'):
-        errs.append(f'extensionsRequired {js["extensionsRequired"]}')
-    if 'KHR_texture_transform' in js.get('extensionsUsed', []):
-        errs.append('KHR_texture_transform used')
-    if '"texCoord": -' in json.dumps(js):
-        errs.append('texCoord below 0')
+        errs.append('morph targets: none allowed')
+    used, required = js.get('extensionsUsed', []), js.get('extensionsRequired', [])
+    if 'KHR_lights_punctual' in used:
+        errs.append('lights: none allowed')
+    for x in required:
+        if x not in KNOWN_EXTENSIONS:
+            errs.append(f'requires extension {x}, which the renderer doesn\'t read')
+    for x in used:
+        if x not in KNOWN_EXTENSIONS and x not in required and x != 'KHR_lights_punctual':
+            notes.append(f'extension {x} is ignored')
 
-    # Sidecar.
-    side, kind = None, None
-    side_path = os.path.join(here, stem + '.json')
-    if not os.path.exists(side_path):
-        errs.append(f'no sidecar {stem}.json')
-    else:
-        side = json.load(open(side_path))
-        for k, t in SIDECAR.items():
-            if not isinstance(side.get(k), t):
-                errs.append(f'sidecar: {k} missing or not {t}')
-        kind = side.get('kind')
-        if kind not in KINDS:
-            errs.append(f'sidecar: kind "{kind}" not one of {sorted(KINDS)}')
-            kind = None
-        if isinstance(side.get('biomes'), list) and not side['biomes']:
-            errs.append('sidecar: biomes empty')
-        for k in ('licence', 'source'):
-            if side.get(k) == '':
-                errs.append(f'sidecar: {k} empty')
-
-    # Triangles, wind and materials per node.
-    lines = [f'{stem}: kind {kind or "?"}  nodes {sorted(mesh_nodes)}  extensions {js.get("extensionsUsed", [])}']
-    budget, card_range = KINDS[kind] if kind else (None, None)
-    for nn, n in sorted(mesh_nodes.items()):
-        prims = js['meshes'][n['mesh']]['primitives']
-        tris, wind, all_colour = 0, None, True
-        for p in prims:
-            tris += (js['accessors'][p['indices']]['count'] if 'indices' in p else js['accessors'][p['attributes']['POSITION']]['count']) // 3
-            if 'COLOR_0' in p['attributes']:
-                c = accessor(js, binary, p['attributes']['COLOR_0'])
-                lo = [min(x[i] for x in c) for i in range(3)]
-                hi = [max(x[i] for x in c) for i in range(3)]
-                wind = (lo, hi) if wind is None else ([min(a, b) for a, b in zip(wind[0], lo)], [max(a, b) for a, b in zip(wind[1], hi)])
-            else:
-                all_colour = False
-        mats = {p.get('material') for p in prims}
-        w = '' if wind is None else '  wind R %.2f..%.2f G %.2f..%.2f B %.2f..%.2f' % (wind[0][0], wind[1][0], wind[0][1], wind[1][1], wind[0][2], wind[1][2])
-        lines.append(f'  {nn}: {tris:,} triangles, {len(mats)} materials{w}')
+    levels, stray = read(js, binary, name)
+    if stray:
+        errs.append(f'mesh nodes outside {name}-lod0/1/2/card: {", ".join(stray)}')
+    sets_of = material_sets(js)
+    tris, pts0 = {}, []
+    for lv in LEVELS:
+        if lv not in levels:
+            if lv != 'card':
+                errs.append(f'no node {name}-{lv}')
+            continue
+        t, mats, all_wind, wind, no_normals, no_uv = 0, set(), True, None, False, False
+        for mi, world in levels[lv]:
+            for p in js['meshes'][mi]['primitives']:
+                if p.get('mode', 4) != 4:
+                    errs.append(f'{lv}: a primitive is not a triangle list')
+                at = p['attributes']
+                t += (js['accessors'][p['indices']]['count'] if 'indices' in p else js['accessors'][at['POSITION']]['count']) // 3
+                mats.add(p.get('material'))
+                no_normals |= 'NORMAL' not in at
+                no_uv |= 'TEXCOORD_0' not in at and p.get('material') is not None and sets_of[p['material']] is not None
+                if 'COLOR_0' in at:
+                    c = accessor(js, binary, at['COLOR_0'])
+                    lo = [min(x[i] for x in c) for i in range(len(c[0]))]
+                    hi = [max(x[i] for x in c) for i in range(len(c[0]))]
+                    wind = (lo, hi) if wind is None else ([min(a, b) for a, b in zip(wind[0], lo)],
+                                                          [max(a, b) for a, b in zip(wind[1], hi)])
+                else:
+                    all_wind = False
+                if lv == 'lod0':
+                    pts0 += [apply(world, v) for v in accessor(js, binary, at['POSITION'])]
+        tris[lv] = t
+        sets = {sets_of[m] for m in mats if m is not None and sets_of[m] is not None}
+        if no_normals:
+            errs.append(f'{lv}: a primitive has no normals')
+        if no_uv:
+            errs.append(f'{lv}: a textured primitive has no TEXCOORD_0')
+        if len(sets) > 4:
+            errs.append(f'{lv}: {len(sets)} texture sets, at most 4 (2 is best)')
+        elif len(sets) > 2:
+            notes.append(f'{lv}: {len(sets)} texture sets; 2 is best')
+        if kind in MOVES and lv != 'card':
+            if not all_wind:
+                errs.append(f'{lv}: no COLOR_0 (wind) on every primitive')
+            elif wind[1][2] <= 0:
+                notes.append(f'{lv}: leaf flutter (COLOR_0 B) is 0 everywhere')
+            elif wind[1][2] < 0.99:
+                notes.append(f'{lv}: leaf flutter (COLOR_0 B) reaches only {wind[1][2]:.2f}')
         if wind and (min(wind[0]) < -1e-4 or max(wind[1]) > 1 + 1e-4):
-            errs.append(f'{nn}: COLOR_0 outside 0..1')
-        level = nn.rsplit('-', 1)[-1]
-        if level == 'card':
-            if kind and card_range is None:
-                notes.append(f'{nn}: kind {kind} has no card in the spec')
-            elif card_range and not card_range[0] <= tris <= card_range[1]:
-                errs.append(f'{nn}: {tris} triangles, card wants {card_range[0]} to {card_range[1]}')
-        elif level in ('lod0', 'lod1', 'lod2'):
-            if budget and tris > budget[int(level[-1])]:
-                errs.append(f'{nn}: {tris:,} triangles over the {kind} budget of {budget[int(level[-1])]:,}')
-            if kind in FOLIAGE:
-                if not all_colour:
-                    errs.append(f'{nn}: foliage without COLOR_0 on every primitive')
-                elif wind and wind[1][2] < 0.99:
-                    notes.append(f'{nn}: flutter (B) reaches only {wind[1][2]:.2f}')
-        if len(mats) > 4:
-            errs.append(f'{nn}: {len(mats)} materials (4 at most)')
-        elif len(mats) > 2:
-            notes.append(f'{nn}: {len(mats)} materials (2 advised)')
+            errs.append(f'{lv}: COLOR_0 outside 0..1')
+        w = '' if not all_wind or wind is None else '  wind ' + ' '.join(
+            f'{ch} {wind[0][i]:.2f}..{wind[1][i]:.2f}' for i, ch in enumerate('RGBA'[:len(wind[0])]))
+        lines.append(f'  {lv}: {t:,} triangles, {len(mats)} materials, {len(sets)} texture sets{w}')
+    if all(lv in tris for lv in ('lod0', 'lod1', 'lod2')) and not tris['lod0'] >= tris['lod1'] >= tris['lod2']:
+        errs.append(f'levels should get lighter: {tris["lod0"]} / {tris["lod1"]} / {tris["lod2"]} triangles')
+    if kind:
+        for i, lv in enumerate(('lod0', 'lod1', 'lod2')):
+            if tris.get(lv, 0) > BUDGET[kind][i]:
+                errs.append(f'{lv}: {tris[lv]:,} triangles, over the {BUDGET[kind][i]:,} budget for {kind}')
+    if 'card' in tris and not CARD[0] <= tris['card'] <= CARD[1]:
+        errs.append(f'card: {tris["card"]} triangles, want {CARD[0]} to {CARD[1]}')
 
-    # Origin and size, from lod0. The base is the lowest 25 cm of the model
-    # (a trunk's foot, a pole's base), so a leaning crown or a lamp's arm
-    # doesn't count; a building module's origin is the bottom centre of its
-    # opening, so only its sideways centre is checked.
-    if piece and f'{piece}-lod0' in mesh_nodes:
-        pts = points(js, binary, mesh_nodes[f'{piece}-lod0'])
-        lo = [min(p[i] for p in pts) for i in range(3)]
-        hi = [max(p[i] for p in pts) for i in range(3)]
-        radius = max(abs(lo[0]), abs(hi[0]), abs(lo[2]), abs(hi[2]))
-        lines.append(f'  lod0 box x {lo[0]:.2f}..{hi[0]:.2f}  y {lo[1]:.2f}..{hi[1]:.2f}  z {lo[2]:.2f}..{hi[2]:.2f}')
-        if kind == 'building-module':
-            cx, cz, what = (lo[0] + hi[0]) / 2, 0.0, 'the opening\'s centre'
-        else:
-            base = [p for p in pts if p[1] < lo[1] + 0.25]
-            cx = (min(p[0] for p in base) + max(p[0] for p in base)) / 2
-            cz = (min(p[2] for p in base) + max(p[2] for p in base)) / 2
-            what = 'the base centre'
-            if lo[1] > 0.02:
-                notes.append(f'floats: lowest point {lo[1]:.2f} m above the origin')
-            elif lo[1] < -0.55:
-                notes.append(f'sinks {-lo[1]:.2f} m below y 0 (0.3 to 0.5 advised)')
-        if math.hypot(cx, cz) > (0.05 if kind == 'building-module' else max(0.15, 0.15 * radius)):
-            notes.append(f'origin {math.hypot(cx, cz):.2f} m from {what} (x {cx:.2f} z {cz:.2f})')
+    # Size and origin, from lod0.
+    if pts0:
+        lo = [min(p[i] for p in pts0) for i in range(3)]
+        hi = [max(p[i] for p in pts0) for i in range(3)]
+        h = hi[1] - lo[1]
+        rad = max(hi[0] - lo[0], hi[2] - lo[2]) / 2
+        lines.append(f'  lod0 spans x {lo[0]:.2f}..{hi[0]:.2f}, y {lo[1]:.2f}..{hi[1]:.2f}, z {lo[2]:.2f}..{hi[2]:.2f} m')
+        if not 0.01 <= h <= 120:
+            errs.append(f'lod0 is {h:.3f} m tall: metres, real size?')
+        if lo[1] > 0.05:
+            errs.append(f'lod0 starts {lo[1]:.2f} m above its origin: it would float (stand it on y = 0)')
+        if lo[1] < -1.0:
+            notes.append(f'lod0 reaches {-lo[1]:.2f} m below its origin; 0.3 to 0.5 m is enough')
+        base = [p for p in pts0 if p[1] <= lo[1] + 0.5]
+        bx = (min(p[0] for p in base), max(p[0] for p in base))
+        bz = (min(p[2] for p in base), max(p[2] for p in base))
+        length = side.get('length_m') if side else None
+        if length is not None:
+            if abs(lo[0]) > 0.1 or abs(hi[0] - length) > 0.05 * max(length, 1.0) + 0.1:
+                errs.append(f'length_m {length}: lod0 should run x 0..{length}, it spans {lo[0]:.2f}..{hi[0]:.2f}')
+        elif kind == 'building-module':
+            cx = (bx[0] + bx[1]) / 2
+            if abs(cx) > 0.05 + 0.1 * (bx[1] - bx[0]):
+                notes.append(f'origin is {abs(cx):.2f} m to the side of the opening\'s centre')
+        elif kind not in OWN_ORIGIN:
+            cx, cz = (bx[0] + bx[1]) / 2, (bz[0] + bz[1]) / 2
+            size = max(bx[1] - bx[0], bz[1] - bz[0])
+            if math.hypot(cx, cz) > 0.1 + 0.25 * size:
+                notes.append(f'origin is {math.hypot(cx, cz):.2f} m from the middle of the base; '
+                             'if it is laid in runs, give length_m (x 0..length)')
         if side:
-            for k, real in (('height_m', hi[1]), ('radius_m', radius)):
-                v = side.get(k)
-                if isinstance(v, (int, float)) and real > 0 and abs(v - real) > 0.2 * real:
-                    notes.append(f'sidecar {k} {v} but the model is {real:.2f}')
+            for p in side.get('wire_points', []):
+                if not all(lo[i] - 0.5 <= p[i] <= hi[i] + 0.5 for i in range(3)):
+                    errs.append(f'wire point {p} is off the piece')
+            if abs(h - side['height_m']) > 0.15 * max(side['height_m'], 0.1):
+                notes.append(f'sidecar height_m {side["height_m"]} but lod0 is {h:.2f} m')
+            if abs(rad - side['radius_m']) > 0.25 * max(side['radius_m'], 0.1):
+                notes.append(f'sidecar radius_m {side["radius_m"]} but lod0 is {rad:.2f} m')
 
     # Materials.
     for m in js.get('materials', []):
+        what = f'material {m.get("name") or "(unnamed)"}'
+        mode = m.get('alphaMode', 'OPAQUE')
+        if mode == 'BLEND':
+            errs.append(f'{what}: BLEND; use MASK with cutoff 0.5')
+        elif mode == 'MASK':
+            if abs(m.get('alphaCutoff', 0.5) - 0.5) > 0.01:
+                notes.append(f'{what}: alphaCutoff {m.get("alphaCutoff")}, spec is 0.5')
+            if not m.get('doubleSided'):
+                errs.append(f'{what}: cut-out but not double-sided')
         pbr = m.get('pbrMetallicRoughness', {})
-        img = lambda t: js['images'][js['textures'][t['index']]['source']].get('name', '?') if t else '-'
-        bits = [f'base {img(pbr.get("baseColorTexture"))}', f'normal {img(m.get("normalTexture"))}',
-                f'mr {img(pbr.get("metallicRoughnessTexture"))}', f'occ {img(m.get("occlusionTexture"))}']
-        if 'baseColorFactor' in pbr:
-            bits.append('tint %s' % ','.join(f'{x:.2f}' for x in pbr['baseColorFactor'][:3]))
-        if m.get('alphaMode'):
-            bits.append(f'{m["alphaMode"]} {m.get("alphaCutoff", 0.5)}')
-        if 'KHR_materials_diffuse_transmission' in m.get('extensions', {}):
-            bits.append('transmission')
-        lines.append(f'  material {m.get("name")}: ' + '; '.join(bits))
-        if m.get('alphaMode') == 'MASK' and (m.get('alphaCutoff', 0.5) != 0.5 or not m.get('doubleSided')):
-            notes.append(f'material {m.get("name")}: cut-out should be MASK 0.5, double-sided')
-        if pbr.get('metallicRoughnessTexture') and m.get('occlusionTexture') and \
-                js['textures'][pbr['metallicRoughnessTexture']['index']]['source'] != js['textures'][m['occlusionTexture']['index']]['source']:
-            notes.append(f'material {m.get("name")}: occlusion and metallic-roughness are not one ORM image')
+        texs = [pbr.get('baseColorTexture'), m.get('normalTexture'), pbr.get('metallicRoughnessTexture'),
+                m.get('occlusionTexture'), m.get('emissiveTexture')]
+        if any(t and t.get('texCoord', 0) != 0 for t in texs):
+            errs.append(f'{what}: a texture reads a UV set other than 0')
+        orm, occ = pbr.get('metallicRoughnessTexture'), m.get('occlusionTexture')
+        if orm and occ and js['textures'][orm['index']].get('source') != js['textures'][occ['index']].get('source'):
+            notes.append(f'{what}: occlusion is its own image; pack it as ORM\'s R')
 
     # Images.
-    embedded = 0
+    inside = [im for im in js.get('images', []) if 'bufferView' in im or im.get('uri', '').startswith('data:')]
+    if inside:
+        mb = sum(js['bufferViews'][im['bufferView']]['byteLength'] for im in inside if 'bufferView' in im) / 1e6
+        errs.append(f'{len(inside)} images inside the file ({mb:.1f} MB): shared PNGs beside it, by relative URI')
     for im in js.get('images', []):
-        label = im.get('name') or im.get('uri', '?')
-        data = None
-        if 'bufferView' in im:
-            embedded += 1
-            v = js['bufferViews'][im['bufferView']]
-            data = binary[v.get('byteOffset', 0):v.get('byteOffset', 0) + v['byteLength']]
-        elif im.get('uri', '').startswith('data:'):
-            errs.append(f'image {label}: embedded as a data URI')
-        elif 'uri' in im:
-            f = os.path.normpath(os.path.join(here, im['uri']))
-            if os.path.isabs(im['uri']) or '://' in im['uri']:
-                errs.append(f'image {label}: URI must be relative')
-            elif not os.path.exists(f):
-                errs.append(f'image {label}: {im["uri"]} not found')
-            else:
-                data = open(f, 'rb').read(32)
-        if data is not None:
-            head = png_header(data)
-            if head is None:
-                errs.append(f'image {label}: not a PNG')
-            else:
-                w, h, depth = head
-                if depth != 8:
-                    errs.append(f'image {label}: {depth} bits a channel, wants 8')
-                if w & (w - 1) or h & (h - 1) or max(w, h) > 4096:
-                    errs.append(f'image {label}: {w}x{h}, wants power-of-two sides up to 4096')
-    if embedded:
-        errs.append(f'{embedded} images embedded; the spec wants external PNGs by relative URI')
-    return lines, errs, notes
+        if im in inside:
+            continue
+        what = f'image {im.get("name") or im.get("uri", "?")}'
+        uri = im.get('uri', '')
+        if not uri or os.path.isabs(uri) or '://' in uri:
+            errs.append(f'{what}: wants a relative URI')
+            continue
+        f = os.path.normpath(os.path.join(here, uri.replace('%20', ' ')))
+        if not os.path.exists(f):
+            errs.append(f'{what}: {uri} not found')
+            continue
+        head = png_header(open(f, 'rb').read(32))
+        if head is None:
+            errs.append(f'{what}: not PNG')
+            continue
+        w, h, depth = head
+        if depth != 8:
+            notes.append(f'{what}: {depth} bits a channel, spec is 8')
+        if w & (w - 1) or h & (h - 1):
+            errs.append(f'{what}: {w}x{h}, not a power of two')
+        if max(w, h) > 4096:
+            errs.append(f'{what}: {w}x{h}, over 4096')
+    return [f'{name}: {"FAIL" if errs else "pass"} ({kind or "kind unknown"})'] + lines, errs, notes
 
 
 def main():
     files = []
     for a in sys.argv[1:]:
         files += [os.path.join(a, f) for f in sorted(os.listdir(a)) if f.endswith('.glb')] if os.path.isdir(a) else [a]
-    bad = 0
+    bad = noted = 0
     for f in files:
         lines, errs, notes = check(f)
         print('\n'.join(lines))
@@ -296,8 +396,10 @@ def main():
         for n in notes:
             print('  NOTE', n)
         bad += bool(errs)
-    print(f'{len(files)} files, {bad} with errors')
+        noted += bool(notes)
+    print(f'{len(files)} pieces: {len(files) - bad} pass, {bad} fail, {noted} with notes')
     sys.exit(1 if bad else 0)
 
 
-main()
+if __name__ == '__main__':
+    main()

@@ -51,8 +51,9 @@ towns can be built from map data rather than modelled by hand.
   pictures (`-raw.png`) again without the image model.
 - `blender/kits.py --what town|town-close|jungle|town-scene|jungle-scene|town-map`
   (add `--quick` for a small, fast test): builds a kit, exports every piece
-  to `<out>/glb/<piece>.glb` with its pictures stored once in
-  `<out>/textures` (see `shared_textures.py` below), writes
+  to `<out>/<kit>/glb/<piece>.glb` with its sidecar `<piece>.json` and its
+  pictures stored once in `<out>/<kit>/textures` (`town` or `jungle`; see
+  `shared_textures.py` below), writes
   `<out>/<kit>-kit.json` (triangles for
   each level) and renders the kit's sheets; `town-close` renders three
   houses and the kerb at full detail from the road, the `-scene` ones a
@@ -62,39 +63,59 @@ towns can be built from map data rather than modelled by hand.
   renders it from the air. The town kit also exports its parts (`town-parts.json`):
   each style's window and door unit and 2.4 m runs of each garden boundary,
   for a renderer that fits them to footprints itself.
-- The format the GPU renderer reads, one `.glb` per piece:
+- The format the Ultra renderer reads (its asset spec v1.1,
+  `render-gpu/ASSETS.md` on the `claude/render-gpu` branch), one `.glb` per
+  piece in `<kit>/glb`:
   - nodes `<piece>-lod0`, `-lod1`, `-lod2` and `-card` (the far card: two
     crossed quads with a front and a side picture of the full model, and a
-    normal map rendered from it, in `<out>/cards/`; the kerb, the power
-    lines and the parts have none); metres, y up as glTF has it;
+    normal map rendered from it, in `<out>/cards/`; the kerbs, the windows,
+    doors and fence runs have none); metres, y up and front +z as glTF has
+    it (Blender's -y);
+  - the sidecar `<piece>.json` beside it: `kind` (tree, palm, shrub,
+    groundcover, prop, roadside, building-module, building), `biomes`,
+    `height_m` and `radius_m` measured from lod 0, `licence` (MIT, the
+    repository's: every shape and picture is made by these scripts),
+    `source` and `credit`; runs add `length_m`, poles `wire_points`;
+  - runs (kerb lengths, fence, hedge and wall runs) go from their origin
+    along +x to `length_m`, road side +z, for the renderer to repeat along
+    the road; `kits.py` turns the kerb (built along +y, road at +x) to
+    match, and a brick wall run has one pier, at its start;
+  - nothing hangs from anything: the renderer strings power lines between
+    poles from their `wire_points`, so there is no lines piece; the vines
+    are part of the buttress tree (lod 0 their leafy strands, lod 1 and 2
+    plain strips), and `jungle.vines` is only drawn in the jungle scene;
+  - whole houses (`building`) leave out a hedge or picket fence: their
+    own texture sets would take a house over the spec's 4 a level, and the
+    renderer lays `fence-hedge-2.4m` or `fence-picket-2.4m` runs instead
+    (brick and stone walls share the house's pictures and stay);
   - glTF metallic-roughness: albedo, normal and one packed ORM image used
     for both occlusion and metallic-roughness; paint colours as
-    `baseColorFactor`; UV scale baked into the UVs (no texture transform,
-    no required extensions); cut-outs as `MASK` at 0.5;
+    `baseColorFactor` (tints of one texture set count once); UV scale baked
+    into the UVs (no texture transform, no required extensions); cut-outs
+    as `MASK` at 0.5, double-sided;
   - leaves add `KHR_materials_diffuse_transmission` and wind data in
     `COLOR_0`: red how far the part sways (0 at the base, 1 at the tips),
     green a phase per frond or strand so they don't move together, blue
     leaf flutter (0 at the stem).
   - textures are not inside the `.glb`: each picture is one PNG in
-    `<out>/textures`, named after it plus 8 hex digits of its SHA-256
+    `<kit>/textures`, named after it plus 8 hex digits of its SHA-256
     (`rainforest-bark-real-albedo-fdda3dd3.png`), and every piece that uses
     it points there by relative URI (`../textures/...`). The renderer loads
     it once. `blender/shared_textures.py` does this after each export, then
     deletes pictures no `.glb` uses any more; `python
-    blender/shared_textures.py <out>/glb` converts glbs made before it.
+    blender/shared_textures.py <kit>/glb` converts glbs made before it.
     The kits went from 1.6 GB of `.glb` to 8 MB of models and 438 MB of
     textures (the 21 at 4096 px are 252 MB of it).
-  - `python check_glb.py <out>/glb` lists each file's nodes, triangles,
-    materials and wind ranges, and checks it against the GPU renderer's
-    asset spec v1 (8 Dec 2026): ERROR for what the renderer won't load
-    (names `<kit>-<piece>.glb`, the LOD nodes, the sidecar
-    `<kit>-<piece>.json`, the triangle budget of the sidecar's kind,
-    textures as external 8-bit power-of-two PNGs by relative URI, COLOR_0
-    on every foliage LOD, more than 4 materials on a LOD), NOTE for the
-    spec's advice (2 materials a LOD, the origin at the base centre,
-    0.3 to 0.5 m sunk into slopes, the sidecar's size against the model).
-    The kits fail it until they are exported with sidecars and kit-prefixed
-    names.
+  - `python check_glb.py <out>/town/glb <out>/jungle/glb` checks each piece
+    against the spec with the same rules as the renderer's own checker
+    (`cargo run -p render-gpu --bin asset-check`): ERROR for what the
+    renderer won't load (names, the LOD nodes, the sidecar and its fields,
+    the kind's triangle budget, levels getting lighter, more than 4 texture
+    sets a level, COLOR_0 on every plant level, lod 0 starting above
+    y 0.05, runs spanning x 0..length_m, wire points on the piece, BLEND,
+    one-sided cut-outs, textures as external power-of-two PNGs by relative
+    URI), NOTE for its warnings (more than 2 texture sets, the origin away
+    from the middle of the base, the sidecar's size against lod 0).
 - `blender/town.py`: `house(footprint, levels, style, seed, lod, front)`
   takes a map footprint (a polygon in metres), a level count and a style
   (`nz` weatherboard and corrugated iron, `brick`, `stone`) and returns the
@@ -124,11 +145,14 @@ towns can be built from map data rather than modelled by hand.
     walls and roof as plain faces with dark panes for windows.
   - Road furniture: letterbox, kerb and footpath (4 m piece, and one with
     a stormwater sump), power pole
-    (with a transformer on some) and the lines between poles, NZ 50 sign,
+    (with a transformer on some; `wires` draws the lines between poles for
+    the sheets and scenes, the renderer strings its own), NZ 50 sign,
     street lamp.
 - `blender/jungle.py`: coconut palm, nikau palm, tree fern, banana,
-  buttress-root canopy tree (with lianas and bird's-nest ferns), hanging
-  vines, and three undergrowth clumps (taro, fern, shrub).
+  buttress-root canopy tree (with lianas, bird's-nest ferns and vines
+  hanging from its branches; sized for the 30,000-triangle tree budget),
+  a curtain of vines for the scene, and three undergrowth clumps (taro,
+  fern, shrub).
   Each frond, leaf and strand is its own part for the wind data.
 - `blender/scenes.py`: the two scenes. Each piece picks its level by
   distance (by default level 0 nearer than 60 m, level 1 to 160 m, level 2
