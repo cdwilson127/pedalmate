@@ -156,6 +156,11 @@ uniform sampler2DShadow u_sm0;
 uniform sampler2DShadow u_sm1;
 uniform mat4 u_lvp0;
 uniform mat4 u_lvp1;
+// The close-up map around your rider: on (0 or 1), texel size, 1 / its
+// size in texels.
+uniform sampler2DShadow u_sm2;
+uniform mat4 u_lvp2;
+uniform vec4 u_sm2c;
 // Shadow strength, world size of a texel in each cascade, 1 / resolution.
 uniform vec4 u_sm;
 
@@ -237,7 +242,18 @@ float sm_far(vec3 p, vec3 n, float k) {
                                         : sm_pcf(u_sm1, at, 1.2 * u_sm.w);
     return mix(v, 1.0, smoothstep(0.85, 1.0, e));
 }
-// Sunlight reaching `p` (0 in shadow): two cascades around the camera.
+// Sunlight past your rider (1 away from it): the close-up map, fine
+// enough that the bike's shadow reaches its tyres.
+float sm_close(vec3 p, vec3 n) {
+    if (u_sm2c.x <= 0.0) return 1.0;
+    float k = 1.0 + 2.0 * (1.0 - clamp(dot(n, u_sun), 0.0, 1.0));
+    vec4 c = u_lvp2 * vec4(p + n * u_sm2c.y * k, 1.0);
+    if (max(abs(c.x), abs(c.y)) >= 1.0 || abs(c.z) >= 1.0) return 1.0;
+    vec3 s = c.xyz * 0.5 + 0.5;
+    return sm_pcf(u_sm2, vec3(s.xy, s.z - 0.00005), 1.5 * u_sm2c.z);
+}
+// Sunlight reaching `p` (0 in shadow): two cascades around the camera,
+// and the close-up map around your rider.
 float sun_shadow(vec3 p, vec3 n) {
     if (u_sm.x <= 0.0) return 1.0;
     float k = 1.0 + 2.0 * (1.0 - clamp(dot(n, u_sun), 0.0, 1.0));
@@ -251,6 +267,7 @@ float sun_shadow(vec3 p, vec3 n) {
     } else {
         vis = sm_far(p, n, k);
     }
+    vis *= sm_close(p, n);
     return mix(1.0, vis, u_sm.x);
 }
 // One-tap version for grass.
@@ -268,6 +285,13 @@ float sun_shadow_fast(vec3 p) {
             vec3 s = c.xyz * 0.5 + 0.5;
             vis = mix(texture(u_sm1, vec3(s.xy, clamp(s.z, 0.0, 1.0) - 0.00006)), 1.0,
                       smoothstep(0.85, 1.0, e));
+        }
+    }
+    if (u_sm2c.x > 0.0) {
+        vec4 q = u_lvp2 * vec4(p, 1.0);
+        if (max(abs(q.x), abs(q.y)) < 1.0 && abs(q.z) < 1.0) {
+            vec3 s = q.xyz * 0.5 + 0.5;
+            vis *= texture(u_sm2, vec3(s.xy, s.z - 0.0001));
         }
     }
     return mix(1.0, vis, u_sm.x);

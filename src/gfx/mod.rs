@@ -166,6 +166,14 @@ impl Graphics {
             _ => 2048,
         }
     }
+    /// Texels across the close-up shadow map around your rider.
+    fn close_shadow_res(self) -> i32 {
+        match self.shadows {
+            Self::OFF => 0,
+            Self::SOFT => 512,
+            _ => 1024,
+        }
+    }
     fn grass(self) -> usize {
         match self.grass {
             Self::OFF => 0,
@@ -462,6 +470,29 @@ fn shadow_cascades(eye: V3, fwd: V3, sun: V3, res: f32) -> ([M4; 2], [f32; 2]) {
     (vps, texels)
 }
 
+/// Half the width of the close-up shadow map around your rider (metres).
+/// Seen from the sun a shadow covers the same spot as what casts it, so
+/// this only has to hold the rider and bike, whatever the sun's height.
+/// Along the rays it reaches 40 m each way, for the long shadows of a low
+/// sun.
+const CLOSE_RADIUS: f32 = 1.8;
+
+/// The sun's view of the few metres around `centre` (the middle of your
+/// rider), for the close-up shadow map, and the size of one of its texels.
+fn close_cascade(centre: V3, sun: V3, res: f32) -> (M4, f32) {
+    let up = if sun[1].abs() > 0.95 {
+        [1.0, 0.0, 0.0]
+    } else {
+        [0.0, 1.0, 0.0]
+    };
+    let view = look_at(add(centre, sun), centre, up);
+    let r = CLOSE_RADIUS;
+    (
+        mul(&ortho(-r, r, -r, r, -40.0, 40.0), &view),
+        2.0 * r / res.max(1.0),
+    )
+}
+
 /// Everything the GPU needs for one frame.
 struct FrameData {
     vp: M4,
@@ -500,6 +531,12 @@ struct FrameData {
     lamp_dir: V3,
     light_vp: [M4; 2],
     shadow_texels: [f32; 2],
+    /// The close-up shadow map around your rider (`close_cascade`), and
+    /// its texel size, or none when you are not drawn.
+    close_vp: Option<(M4, f32)>,
+    /// How many of `rider`'s vertices are your own bike (it comes first):
+    /// your rider casts into the close-up map only.
+    own_bike: usize,
     terrain: Option<Arc<TerrainData>>,
     /// New distant land to upload, when there is some.
     far: Option<Arc<FarData>>,
@@ -1031,6 +1068,7 @@ impl GpuWorld {
         let mut rider = Vec::new();
         let mut skins = Vec::new();
         let mut rider_shadow = Vec::new();
+        let (mut own_bike, mut own_centre) = (0, None);
         let mut tags = Vec::new();
         let (mut lamp_pos, mut lamp_dir) = ([0.0; 3], [0.0, 0.0, -1.0]);
         for (i, fig) in scene.riders.iter().enumerate() {
@@ -1101,6 +1139,10 @@ impl GpuWorld {
             }
             kit[body::JERSEY] = pose.jersey;
             skins.push((body::skinning(&self.rest_inverse, &joints), kit));
+            if i == 0 {
+                own_bike = rider.len() / mesh::VERTEX_STRIDE;
+                own_centre = Some(add(pos, scale(up_r, 0.9)));
+            }
             // An oval along the bike: wheels 1 m apart, 0.66 m across.
             let along = norm([fwd_r[0], 0.0, fwd_r[2]]);
             rider_shadow.extend_from_slice(&[
@@ -1363,9 +1405,13 @@ impl GpuWorld {
         };
         let (light_vp, shadow_texels) =
             shadow_cascades(eye, fwd, look.sun_dir, graphics.shadow_res() as f32);
+        let close_vp =
+            own_centre.map(|c| close_cascade(c, look.sun_dir, graphics.close_shadow_res() as f32));
         let frame = FrameData {
             light_vp,
             shadow_texels,
+            close_vp,
+            own_bike,
             vp,
             inv_vp,
             cam: eye,
@@ -1557,8 +1603,10 @@ impl Made {
 
 struct ShadowMaps {
     res: i32,
-    fbo: [glow::Framebuffer; 2],
-    tex: [glow::Texture; 2],
+    /// The two cascades, then the close-up map around your rider.
+    fbo: [glow::Framebuffer; 3],
+    tex: [glow::Texture; 3],
+    close_res: i32,
 }
 
 /// How strong the shafts of light are this frame (0: none drawn), and where
@@ -2149,6 +2197,7 @@ const UNIT_CARD_ALBEDO: u32 = 9;
 const UNIT_CARD_NORMAL: u32 = 10;
 const UNIT_CARD_DEPTH: u32 = 11;
 const UNIT_NOISE: u32 = 12;
+const UNIT_SM2: u32 = 13;
 /// Width and height of the noise texture (texels): its pattern repeats
 /// every this many cells of the finest noise, 24 m of tarmac grain.
 const NOISE_SIZE: usize = 1024;
@@ -3645,24 +3694,29 @@ impl GlState {
     unsafe fn ensure_shadow_maps(&mut self, gl: &glow::Context, g: Graphics) -> Result<(), String> {
         // A tiny stand-in keeps the shadow samplers valid when shadows are off.
         let res = g.shadow_res().max(4);
-        if self.shadow_maps.as_ref().is_some_and(|s| s.res == res) {
+        let close_res = g.close_shadow_res().max(4);
+        if self
+            .shadow_maps
+            .as_ref()
+            .is_some_and(|s| s.res == res && s.close_res == close_res)
+        {
             return Ok(());
         }
         self.events.push("the shadow maps".into());
         unsafe {
             if let Some(s) = self.shadow_maps.take() {
-                for k in 0..2 {
+                for k in 0..3 {
                     gl.delete_framebuffer(s.fbo[k]);
                     gl.delete_texture(s.tex[k]);
                 }
             }
             let mut fbos = Vec::new();
             let mut texs = Vec::new();
-            for _ in 0..2 {
+            for size in [res, res, close_res] {
                 let tex = Self::texture(
                     gl,
-                    res,
-                    res,
+                    size,
+                    size,
                     glow::DEPTH_COMPONENT24,
                     glow::DEPTH_COMPONENT,
                     glow::UNSIGNED_INT,
@@ -3701,8 +3755,9 @@ impl GlState {
             }
             self.shadow_maps = Some(ShadowMaps {
                 res,
-                fbo: [fbos[0], fbos[1]],
-                tex: [texs[0], texs[1]],
+                fbo: [fbos[0], fbos[1], fbos[2]],
+                tex: [texs[0], texs[1], texs[2]],
+                close_res,
             });
         }
         Ok(())
@@ -3763,6 +3818,7 @@ impl GlState {
             p.m4(gl, "u_lvp1", &f.light_vp[1]);
             p.i1(gl, "u_sm0", UNIT_SM0 as i32);
             p.i1(gl, "u_sm1", UNIT_SM1 as i32);
+            p.i1(gl, "u_sm2", UNIT_SM2 as i32);
             p.i1(gl, "u_cloud_map", UNIT_CLOUD as i32);
             p.v3(gl, "u_cloud_box", self.cloud_box);
             p.i1(gl, "u_ground", UNIT_GROUND as i32);
@@ -3779,18 +3835,40 @@ impl GlState {
                 l.shadow
             };
             gl.uniform_4_f32(p.loc(gl, "u_sm"), strength, texels[0], texels[1], inv_res);
+            // The close-up map, where your rider was drawn into it.
+            let close = self.shadow_maps.as_ref().map_or(0, |s| s.close_res);
+            match f.close_vp.filter(|_| strength > 0.0 && close > 4) {
+                Some((vp, texel)) => {
+                    p.m4(gl, "u_lvp2", &vp);
+                    gl.uniform_4_f32(p.loc(gl, "u_sm2c"), 1.0, texel, 1.0 / close as f32, 0.0);
+                }
+                None => gl.uniform_4_f32(p.loc(gl, "u_sm2c"), 0.0, 0.0, 1.0, 0.0),
+            }
         }
     }
 
     /// Draw each rider's body with `program` (bound, its other uniforms
     /// set): the sculpted mesh bent by the rider's bones.
     unsafe fn draw_skins(&mut self, gl: &glow::Context, f: &FrameData, program: &'static str) {
+        unsafe { self.draw_skins_of(gl, f, program, 0..f.skins.len()) }
+    }
+
+    /// Draw the bodies of the riders in `which` (see [`Self::draw_skins`]).
+    unsafe fn draw_skins_of(
+        &mut self,
+        gl: &glow::Context,
+        f: &FrameData,
+        program: &'static str,
+        which: std::ops::Range<usize>,
+    ) {
         let Some((vao, count)) = self.skin.as_ref().map(|b| (b.vao, b.count)) else {
             return;
         };
         unsafe {
             let p = self.programs.get_mut(program).unwrap();
-            for (bones, kit) in &f.skins {
+            for (bones, kit) in
+                &f.skins[which.start.min(f.skins.len())..which.end.min(f.skins.len())]
+            {
                 let flat: Vec<f32> = bones.iter().flatten().copied().collect();
                 gl.uniform_matrix_4_f32_slice(p.loc(gl, "u_bones"), false, &flat);
                 let colours: Vec<f32> = kit.iter().flatten().copied().collect();
@@ -3982,6 +4060,20 @@ impl GlState {
         }
     }
 
+    /// Draw the vertices `range` of the riders' bikes (clamped to those
+    /// there are).
+    unsafe fn draw_rider_bikes(&self, gl: &glow::Context, range: std::ops::Range<usize>) {
+        let b = &self.objects[OBJ_RIDER];
+        let n = b.count.max(0) as usize;
+        let (a, z) = (range.start.min(n), range.end.min(n));
+        if b.instances > 0 && z > a {
+            unsafe {
+                gl.bind_vertex_array(Some(b.vao));
+                gl.draw_arrays_instanced(glow::TRIANGLES, a as i32, (z - a) as i32, b.instances);
+            }
+        }
+    }
+
     /// Draw the instances that cast a shadow into cascade `k`.
     unsafe fn draw_shadowed(&self, gl: &glow::Context, which: &[usize], k: usize) {
         unsafe {
@@ -4001,7 +4093,7 @@ impl GlState {
         let Some(maps) = &self.shadow_maps else {
             return;
         };
-        let (res, fbos) = (maps.res, maps.fbo);
+        let (res, fbos, close_res) = (maps.res, maps.fbo, maps.close_res);
         unsafe {
             gl.enable(glow::DEPTH_TEST);
             gl.depth_func(glow::LEQUAL);
@@ -4010,7 +4102,7 @@ impl GlState {
             gl.enable(glow::POLYGON_OFFSET_FILL);
             gl.polygon_offset(2.5, 6.0);
             gl.viewport(0, 0, res, res);
-            for (k, fbo) in fbos.into_iter().enumerate() {
+            for (k, fbo) in fbos[..2].iter().copied().enumerate() {
                 gl.bind_framebuffer(glow::FRAMEBUFFER, Some(fbo));
                 gl.clear_depth_f32(1.0);
                 gl.clear(glow::DEPTH_BUFFER_BIT);
@@ -4054,12 +4146,34 @@ impl GlState {
                 gl.use_program(Some(p.id));
                 p.f1(gl, "u_wind", 0.0);
                 self.draw_instanced(gl, &STILL);
-                self.draw_instanced(gl, &[OBJ_POST, OBJ_PLANK, OBJ_RIDER]);
+                self.draw_instanced(gl, &[OBJ_POST, OBJ_PLANK]);
+                // Other riders; yours casts into the close-up map instead.
+                let own = if f.close_vp.is_some() { f.own_bike } else { 0 };
+                self.draw_rider_bikes(gl, own..usize::MAX);
                 self.draw_instanced(gl, &BUILDINGS);
                 let p = self.programs.get_mut("sh_skinned").unwrap();
                 gl.use_program(Some(p.id));
                 p.m4(gl, "u_vp", &f.light_vp[k]);
-                self.draw_skins(gl, f, "sh_skinned");
+                let first = usize::from(f.close_vp.is_some());
+                self.draw_skins_of(gl, f, "sh_skinned", first..usize::MAX);
+            }
+            // Your rider alone, close up: fine enough for the wheels and
+            // frame, and their shadow reaching the tyres.
+            if let Some((vp, _)) = f.close_vp {
+                gl.viewport(0, 0, close_res, close_res);
+                gl.bind_framebuffer(glow::FRAMEBUFFER, Some(fbos[2]));
+                gl.clear_depth_f32(1.0);
+                gl.clear(glow::DEPTH_BUFFER_BIT);
+                gl.polygon_offset(1.5, 2.0);
+                let p = self.programs.get_mut("sh_object").unwrap();
+                gl.use_program(Some(p.id));
+                p.m4(gl, "u_vp", &vp);
+                p.f1(gl, "u_wind", 0.0);
+                self.draw_rider_bikes(gl, 0..f.own_bike);
+                let p = self.programs.get_mut("sh_skinned").unwrap();
+                gl.use_program(Some(p.id));
+                p.m4(gl, "u_vp", &vp);
+                self.draw_skins_of(gl, f, "sh_skinned", 0..1);
             }
             gl.disable(glow::POLYGON_OFFSET_FILL);
             gl.color_mask(true, true, true, true);
@@ -4402,7 +4516,11 @@ impl GlState {
                 self.shadow_pass(gl, f);
             }
             if let Some(maps) = &self.shadow_maps {
-                for (unit, tex) in [(UNIT_SM0, maps.tex[0]), (UNIT_SM1, maps.tex[1])] {
+                for (unit, tex) in [
+                    (UNIT_SM0, maps.tex[0]),
+                    (UNIT_SM1, maps.tex[1]),
+                    (UNIT_SM2, maps.tex[2]),
+                ] {
                     gl.active_texture(glow::TEXTURE0 + unit);
                     gl.bind_texture(glow::TEXTURE_2D, Some(tex));
                 }
@@ -4717,7 +4835,16 @@ impl GlState {
                 }
             }
             self.time_end(gl);
-            for unit in [1, 2, 3, UNIT_HEIGHT, UNIT_SM0, UNIT_SM1, UNIT_CLOUD] {
+            for unit in [
+                1,
+                2,
+                3,
+                UNIT_HEIGHT,
+                UNIT_SM0,
+                UNIT_SM1,
+                UNIT_SM2,
+                UNIT_CLOUD,
+            ] {
                 gl.active_texture(glow::TEXTURE0 + unit);
                 gl.bind_texture(glow::TEXTURE_2D, None);
             }
@@ -5430,6 +5557,35 @@ mod tests {
             vec![(48, 6), (24, 6), (0, 6)],
             "nearest first"
         );
+    }
+
+    #[test]
+    fn the_close_up_shadow_holds_your_rider_and_their_shadow() {
+        let pos = [3.0, 1.0, -7.0];
+        let centre = add(pos, [0.0, 0.9, 0.0]);
+        let along = norm([0.4, 0.0, -1.0]);
+        let side = [-along[2], 0.0, along[0]];
+        for sun in [dir(2.3, 0.62), dir(2.3, 0.12), dir(0.4, 1.3), dir(4.0, 0.3)] {
+            let (vp, texel) = close_cascade(centre, sun, 1024.0);
+            assert!(texel < 0.004);
+            // The corners of the rider and bike, and where the sun casts
+            // each onto the road, are inside the map.
+            for x in [-1.0, 1.0] {
+                for y in [0.0, 1.9] {
+                    for z in [-0.4, 0.4] {
+                        let p = add(
+                            add(pos, scale(along, x)),
+                            add(scale(side, z), [0.0, y, 0.0]),
+                        );
+                        let ground = add(p, scale(sun, -y / sun[1]));
+                        for q in [p, ground] {
+                            let c = transform(&vp, [q[0], q[1], q[2], 1.0]);
+                            assert!(c.iter().take(3).all(|v| v.abs() < 1.0), "{sun:?} {c:?}");
+                        }
+                    }
+                }
+            }
+        }
     }
 
     #[test]
