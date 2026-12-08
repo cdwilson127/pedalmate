@@ -33,6 +33,8 @@ impl App {
                     gpu: gpu_ms.map_or(0.0, |g| g.iter().sum()),
                     events,
                 });
+            } else {
+                b.early.extend(events);
             }
             b.last = now;
             return;
@@ -111,6 +113,9 @@ pub(super) struct Bench {
     measuring: bool,
     /// Frames of the warm-up once the land was built.
     warm: Vec<WarmFrame>,
+    /// What reached the graphics card before the land was ready (hidden
+    /// behind the loading card).
+    early: Vec<String>,
     /// Where along the route the ride started (`--km`).
     pub(super) from_km: f64,
 }
@@ -164,6 +169,7 @@ impl Bench {
             last_cpu: [0.0; 4],
             measuring: false,
             warm: Vec::new(),
+            early: Vec::new(),
             from_km: 0.0,
         }
     }
@@ -322,12 +328,14 @@ impl Bench {
             .iter()
             .max_by(|&&a, &&b| self.warm[a].ms.total_cmp(&self.warm[b].ms))
         else {
-            return format!(
-                "Warm-up (first {:.0} s, not measured above): no frame over 50 ms\n",
-                Bench::WARM_UP
-            );
+            return self.loading_line()
+                + &format!(
+                    "Warm-up (first {:.0} s, not measured above): no frame over 50 ms\n",
+                    Bench::WARM_UP
+                );
         };
-        let mut out = format!(
+        let mut out = self.loading_line();
+        out += &format!(
             "Warm-up (first {:.0} s, not measured above): {} frames over 50 ms, the slowest {:.0} ms at {:.1} s\n",
             Bench::WARM_UP,
             slow.len(),
@@ -360,6 +368,14 @@ impl Bench {
             shown = Some(i);
         }
         out
+    }
+
+    /// What arrived while the loading card hid the view.
+    fn loading_line(&self) -> String {
+        if self.early.is_empty() {
+            return String::new();
+        }
+        format!("While loading: {}\n", summarise(&self.early))
     }
 
     /// What the frames that missed the screen's pace had around them.

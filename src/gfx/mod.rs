@@ -1622,6 +1622,10 @@ struct GlState {
     card_tex_failed: bool,
     /// The cards' textures handed over so far, one a frame.
     card_upload: Vec<glow::Texture>,
+    /// Room on the graphics card for every card texture, made before the
+    /// pictures are ready (while the land is still being built, out of
+    /// sight): the driver finding 150 MB is what stuttered, not the copying.
+    card_room: Vec<glow::Texture>,
     /// Each tree's level of detail, by where it stands in the world (in
     /// tenths of a metre), and the frame count for forgetting trees no
     /// longer in view.
@@ -2861,6 +2865,66 @@ impl GlState {
     /// Hand the cards' pictures to the graphics card once they are made,
     /// with all their mipmap levels: one texture a frame (some 110 MB in
     /// all, which in one frame made a stutter a few seconds into a ride).
+    /// Make room for every card texture, at full size with all its smaller
+    /// levels, for [`Self::ensure_card_textures`] to fill.
+    unsafe fn make_card_room(&mut self, gl: &glow::Context) {
+        let t0 = std::time::Instant::now();
+        unsafe {
+            Self::drain_errors(gl);
+            gl.pixel_store_i32(glow::UNPACK_ALIGNMENT, 1);
+            for i in 0..3 * TREE_COUNT {
+                let Ok(tex) = gl.create_texture() else {
+                    self.card_tex_failed = true;
+                    break;
+                };
+                gl.bind_texture(glow::TEXTURE_2D, Some(tex));
+                let (internal, format) = match i % 3 {
+                    2 => (glow::R8, glow::RED),
+                    _ => (glow::RGBA8, glow::RGBA),
+                };
+                let mut size = impostor::SIZE;
+                let mut level = 0;
+                loop {
+                    gl.tex_image_2d(
+                        glow::TEXTURE_2D,
+                        level,
+                        internal as i32,
+                        size as i32,
+                        size as i32,
+                        0,
+                        format,
+                        glow::UNSIGNED_BYTE,
+                        glow::PixelUnpackData::Slice(None),
+                    );
+                    if size == 1 {
+                        break;
+                    }
+                    size /= 2;
+                    level += 1;
+                }
+                for (p, v) in [
+                    (glow::TEXTURE_MIN_FILTER, glow::LINEAR_MIPMAP_LINEAR),
+                    (glow::TEXTURE_MAG_FILTER, glow::LINEAR),
+                    (glow::TEXTURE_WRAP_S, glow::CLAMP_TO_EDGE),
+                    (glow::TEXTURE_WRAP_T, glow::CLAMP_TO_EDGE),
+                ] {
+                    gl.tex_parameter_i32(glow::TEXTURE_2D, p, v as i32);
+                }
+                self.card_room.push(tex);
+            }
+            gl.bind_texture(glow::TEXTURE_2D, None);
+            gl.pixel_store_i32(glow::UNPACK_ALIGNMENT, 4);
+            if gl.get_error() != glow::NO_ERROR {
+                self.card_tex_failed = true;
+            }
+        }
+        self.events.push(format!(
+            "room for the tree pictures ({:.0} ms)",
+            t0.elapsed().as_secs_f32() * 1000.0
+        ));
+    }
+
+    /// Fill the room made for the cards' textures, one texture a frame.
     unsafe fn ensure_card_textures(&mut self, gl: &glow::Context) {
         if self.card_tex.is_some() || self.card_tex_failed {
             return;
@@ -2868,54 +2932,42 @@ impl GlState {
         let Some(atlases) = CARDS.get() else {
             return;
         };
+        let t0 = std::time::Instant::now();
         unsafe {
             let i = self.card_upload.len();
-            if i == 0 {
-                Self::drain_errors(gl);
-            }
             let (a, k) = (&atlases[i / 3], i % 3);
-            let tex = match gl.create_texture() {
-                Ok(t) => t,
-                Err(_) => {
-                    self.card_tex_failed = true;
-                    return;
-                }
+            let Some(&tex) = self.card_room.get(i) else {
+                self.card_tex_failed = true;
+                return;
             };
             gl.bind_texture(glow::TEXTURE_2D, Some(tex));
             gl.pixel_store_i32(glow::UNPACK_ALIGNMENT, 1);
             for (level, l) in a.levels.iter().enumerate() {
-                let (data, internal, format) = match k {
-                    0 => (&l.albedo, glow::RGBA8, glow::RGBA),
-                    1 => (&l.normal, glow::RGBA8, glow::RGBA),
-                    _ => (&l.depth, glow::R8, glow::RED),
+                let (data, format) = match k {
+                    0 => (&l.albedo, glow::RGBA),
+                    1 => (&l.normal, glow::RGBA),
+                    _ => (&l.depth, glow::RED),
                 };
-                gl.tex_image_2d(
+                gl.tex_sub_image_2d(
                     glow::TEXTURE_2D,
                     level as i32,
-                    internal as i32,
-                    l.size as i32,
-                    l.size as i32,
                     0,
+                    0,
+                    l.size as i32,
+                    l.size as i32,
                     format,
                     glow::UNSIGNED_BYTE,
                     glow::PixelUnpackData::Slice(Some(data)),
                 );
             }
             gl.pixel_store_i32(glow::UNPACK_ALIGNMENT, 4);
-            for (p, v) in [
-                (glow::TEXTURE_MIN_FILTER, glow::LINEAR_MIPMAP_LINEAR),
-                (glow::TEXTURE_MAG_FILTER, glow::LINEAR),
-                (glow::TEXTURE_WRAP_S, glow::CLAMP_TO_EDGE),
-                (glow::TEXTURE_WRAP_T, glow::CLAMP_TO_EDGE),
-            ] {
-                gl.tex_parameter_i32(glow::TEXTURE_2D, p, v as i32);
-            }
             gl.bind_texture(glow::TEXTURE_2D, None);
             self.card_upload.push(tex);
             self.events.push(format!(
-                "tree picture {} of {}",
+                "tree picture {} of {} ({:.0} ms)",
                 self.card_upload.len(),
-                3 * atlases.len()
+                3 * atlases.len(),
+                t0.elapsed().as_secs_f32() * 1000.0
             ));
             if self.card_upload.len() < 3 * atlases.len() {
                 return;
@@ -4172,6 +4224,7 @@ impl GlState {
                     return;
                 }
                 self.ready = true;
+                self.make_card_room(gl);
             }
             if !self.skin_tried {
                 if let Some(skin) = SKIN.get() {
