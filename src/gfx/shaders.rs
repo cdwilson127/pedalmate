@@ -1173,7 +1173,11 @@ in vec3 v_pat;
 vec3 jersey_pattern(vec3 col) {
     float design = u_kit[6].x;
     if (v_pat.z <= 0.0 || design < 0.5) return col;
-    return v_pat.z * mix(u_kit[0], u_kit[5], jersey_mask(design, v_pat.xy));
+    // Only the jersey part of the colour changes: where a triangle runs
+    // from jersey to skin, v_col is already their blend (z * jersey at the
+    // jersey end, skin at the other) and z is interpolated with it, so the
+    // skin share is kept.
+    return col + v_pat.z * (mix(u_kit[0], u_kit[5], jersey_mask(design, v_pat.xy)) - u_kit[0]);
 }
 "#;
 
