@@ -10,9 +10,6 @@
 //! How a frame or a wheel set rides is not here: every choice rides as the
 //! classic or aero bike always has.
 
-// The Garage, the kit block and the crowds use the rest as they arrive.
-#![allow(dead_code)]
-
 use crate::awards;
 use crate::earn::Progress;
 use crate::xp;
@@ -133,6 +130,7 @@ pub struct Reach {
 }
 
 impl Reach {
+    #[cfg(test)]
     pub fn new(level: u32, awards: &[&'static str]) -> Reach {
         Reach {
             level,
@@ -170,13 +168,13 @@ pub fn allowed(kind: Kind, id: u8, reach: &Reach, fallback: u8) -> u8 {
     }
 }
 
-/// What reaching `level` opens (not what an award opens): for the finish
-/// window's level-up.
-pub fn opened_by_level(level: u32) -> Vec<(Kind, &'static Item)> {
+/// What `after` opens that `before` did not: for the finish window's
+/// level-up. A ride that climbs several levels lists them all.
+pub fn newly_open(before: &Reach, after: &Reach) -> Vec<(Kind, &'static Item)> {
     Kind::ALL
         .into_iter()
         .flat_map(|k| k.items().iter().map(move |i| (k, i)))
-        .filter(|(_, i)| i.unlock == Level(level) && level > 1)
+        .filter(|(_, i)| after.opens(i.unlock) && !before.opens(i.unlock))
         .collect()
 }
 
@@ -332,17 +330,21 @@ mod tests {
 
     #[test]
     fn a_level_lists_what_it_opens() {
-        let names = |l| {
-            opened_by_level(l)
+        let names = |from: u32, to: u32, got: &[&'static str]| {
+            newly_open(&Reach::new(from, &[]), &Reach::new(to, got))
                 .iter()
                 .map(|(_, i)| i.name)
                 .collect::<Vec<_>>()
         };
-        assert_eq!(names(12), ["30 mm carbon"]);
-        assert_eq!(names(2), ["Hoops"]);
-        assert!(names(3).is_empty());
-        // Level 1 opens nothing: it is where everyone starts.
-        assert!(opened_by_level(1).is_empty());
+        assert_eq!(names(11, 12, &[]), ["30 mm carbon"]);
+        assert_eq!(names(1, 2, &[]), ["Hoops"]);
+        assert!(names(2, 3, &[]).is_empty());
+        // A ride that climbs several levels lists each one's.
+        assert_eq!(names(1, 7, &[]), ["Hoops", "Chest band", "Side panels"]);
+        // Nothing opens at the same level, and level 1 is where everyone starts.
+        assert!(names(5, 5, &[]).is_empty());
+        // An award that opens something counts too.
+        assert_eq!(names(3, 3, &["ride_100km"]), ["Yoke"]);
     }
 
     #[test]

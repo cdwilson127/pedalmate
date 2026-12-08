@@ -4,6 +4,7 @@
 //! After the preview in the redesign contributed by petiole-burst.
 
 use super::*;
+use crate::world::Look;
 
 /// What the preview shows (colours in sRGB).
 #[derive(Debug, Clone, Copy)]
@@ -11,8 +12,11 @@ pub struct Preview {
     pub jersey: [u8; 3],
     /// Helmet, gloves, socks and shoes.
     pub kit: [[u8; 3]; 4],
-    /// The aero bike in this frame colour, or the classic bike.
-    pub bike: Option<[u8; 3]>,
+    /// The frame, painted `paint` (the classic bike is not painted).
+    pub bike: Bike,
+    pub paint: [u8; 3],
+    /// The jersey's design and second colour, and the wheels.
+    pub look: Look,
     pub bottle: [u8; 3],
     /// Angle round the rider: 0 from their right side, growing towards
     /// the front.
@@ -44,7 +48,9 @@ out vec3 v_nrm;
 out vec3 v_col;
 out float v_mat;
 out float v_h;
+out vec3 v_pat;
 void main() {
+    v_pat = vec3(0.0);
     v_pos = a_pos;
     v_nrm = a_nrm;
     v_col = a_col;
@@ -60,10 +66,16 @@ in vec3 v_nrm;
 in vec3 v_col;
 in float v_mat;
 in float v_h;
+in vec3 v_pat;
 uniform vec3 u_cam;
+uniform vec3 u_kit[7];
 out vec4 frag;
 void main() {
     vec3 albedo = v_col;
+    // The jersey's design, as the road draws it (`JERSEY_PATTERN`).
+    if (v_pat.z > 0.0 && u_kit[6].x > 0.5) {
+        albedo = v_pat.z * mix(u_kit[0], u_kit[5], jersey_mask(u_kit[6].x, v_pat.xy));
+    }
     vec3 n = normalize(v_nrm);
     vec3 v = normalize(u_cam - v_pos);
     if (dot(n, v) < 0.0) n = -n;
@@ -232,15 +244,30 @@ impl GpuWorld {
         };
         let joints = mesh::joints(&pose);
         let mut bike = Vec::new();
-        match look.bike {
-            Some(colour) => {
-                let pieces = self.aero_pieces(look.bottle);
-                pieces[0].place(&pose, &joints, s(colour), &mut bike);
+        let model = match look.bike {
+            Bike::Aero => Some(aero_bike::Model::Aero),
+            Bike::Climbing => Some(aero_bike::Model::Climbing),
+            Bike::Classic => None,
+        };
+        let wheels = aero_bike::Wheels::ridden(look.look.wheels, model);
+        match model {
+            Some(model) => {
+                let pieces = self.aero_pieces(look.bottle, model, wheels);
+                pieces[0].place(&pose, &joints, s(look.paint), &mut bike);
             }
-            None => bike = mesh::bike_with(&pose, &joints, s(look.bottle)).v,
+            None if wheels == aero_bike::Wheels::Alloy => {
+                bike = mesh::bike_with(&pose, &joints, s(look.bottle)).v
+            }
+            None => {
+                bike = mesh::bike_with_wheels(&pose, &joints, s(look.bottle), false).v;
+                let pieces = self.aero_pieces(look.bottle, aero_bike::Model::Aero, wheels);
+                pieces[0].place_wheels(&pose, &joints, &mut bike);
+            }
         }
         let mut kit = body::DEFAULT_KIT;
         kit[body::JERSEY] = jersey;
+        kit[body::SECOND] = s(look.look.second);
+        kit[body::DESIGN] = [f32::from(look.look.design), 0.0, 0.0];
         for (slot, c) in look.kit.iter().enumerate() {
             kit[slot + 1] = s(*c);
         }
@@ -275,18 +302,27 @@ impl GpuWorld {
     /// The aero bike's pieces for this bottle colour (built once for each;
     /// the frame is painted as it is placed): the full bike, and the lighter
     /// one other riders ride.
-    pub(super) fn aero_pieces(&mut self, bottle: [u8; 3]) -> &[aero_bike::Pieces; 2] {
+    pub(super) fn aero_pieces(
+        &mut self,
+        bottle: [u8; 3],
+        model: aero_bike::Model,
+        wheels: aero_bike::Wheels,
+    ) -> &[aero_bike::Pieces; 2] {
         if self.aero.as_ref().is_none_or(|a| a.0 != bottle) {
-            let bottle_linear = srgb(bottle[0], bottle[1], bottle[2]);
-            self.aero = Some((
-                bottle,
-                [
-                    aero_bike::Pieces::new(bottle_linear, false),
-                    aero_bike::Pieces::new(bottle_linear, true),
-                ],
-            ));
+            self.aero = Some((bottle, HashMap::new()));
         }
-        &self.aero.as_ref().unwrap().1
+        let bottle_linear = srgb(bottle[0], bottle[1], bottle[2]);
+        self.aero
+            .as_mut()
+            .unwrap()
+            .1
+            .entry((model, wheels))
+            .or_insert_with(|| {
+                [
+                    aero_bike::Pieces::with(bottle_linear, false, model, wheels),
+                    aero_bike::Pieces::with(bottle_linear, true, model, wheels),
+                ]
+            })
     }
 }
 
@@ -327,7 +363,7 @@ impl GlState {
                         gl,
                         "preview_obj",
                         &[PREVIEW_OBJ_VS],
-                        &[PREVIEW_FS],
+                        &[shaders::JERSEY_MASK, PREVIEW_FS],
                         &attribs,
                     )
                     .and_then(|_| {
@@ -335,7 +371,7 @@ impl GlState {
                             gl,
                             "preview_skin",
                             &[shaders::SKINNED_VS],
-                            &[PREVIEW_FS],
+                            &[shaders::JERSEY_MASK, PREVIEW_FS],
                             &skinned,
                         )
                     })

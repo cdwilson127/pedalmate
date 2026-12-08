@@ -63,9 +63,7 @@ pub(super) const SILVER: V3 = [0.5, 0.5, 0.53];
 const GRAPHIC: V3 = [0.3, 0.3, 0.32];
 
 /// Which frame the bike is built round (the classic bike is `mesh::bike`).
-// The Garage chooses among them as it arrives.
-#[cfg_attr(not(test), allow(dead_code))]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Model {
     Aero,
     Climbing,
@@ -73,8 +71,7 @@ pub enum Model {
 
 /// The wheels: the numbers are `catalogue::WHEELS`' ids. Today's aero bike
 /// rides `Deep`.
-#[cfg_attr(not(test), allow(dead_code))]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Wheels {
     /// Shallow alloy, 10 spokes: the classic bike's own.
     Alloy = 0,
@@ -86,14 +83,27 @@ pub enum Wheels {
     Climbing = 3,
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
 impl Wheels {
+    #[cfg_attr(not(test), allow(dead_code))]
     pub const ALL: [Wheels; 4] = [
         Wheels::Alloy,
         Wheels::Carbon,
         Wheels::Deep,
         Wheels::Climbing,
     ];
+
+    /// The wheels a rider is on: the set `chosen` (a `catalogue` id), or
+    /// the frame's own when none (`model` None is the classic frame).
+    pub fn ridden(chosen: Option<u8>, model: Option<Model>) -> Wheels {
+        chosen.map_or(
+            match model {
+                Some(Model::Climbing) => Wheels::Climbing,
+                Some(Model::Aero) => Wheels::Deep,
+                None => Wheels::Alloy,
+            },
+            Wheels::from_id,
+        )
+    }
 
     /// The wheels with this id (an id this app does not know: the deep ones).
     pub fn from_id(id: u8) -> Wheels {
@@ -599,13 +609,12 @@ pub struct Pieces {
 impl Pieces {
     /// The bike with its bottle coloured `bottle`; `far` for the lighter
     /// one riders further off ride.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn new(bottle: V3, far: bool) -> Pieces {
         Pieces::with(bottle, far, Model::Aero, Wheels::Deep)
     }
 
     /// The same round `model`, on `wheels`.
-    // The app asks for others as the Garage arrives.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub fn with(bottle: V3, far: bool, model: Model, wheels: Wheels) -> Pieces {
         let mut b = Builder {
             m: Mesh::default(),
@@ -640,6 +649,14 @@ impl Pieces {
             cranks,
             cap,
             far,
+        }
+    }
+
+    /// Just the wheels, turned to `p`'s and carried to a bike in the pose
+    /// `j` (the classic bike on wheels that are not its own).
+    pub fn place_wheels(&self, p: &RiderPose, j: &Joints, out: &mut Vec<f32>) {
+        for (m, x) in self.wheels.iter().zip([REAR_X, FRONT_X]) {
+            put(m, &j.bike, Some(([x, HUB_Y], p.wheel)), None, out);
         }
     }
 
@@ -2063,6 +2080,25 @@ mod model_tests {
         assert_eq!(crate::catalogue::WHEELS.len(), Wheels::ALL.len());
         // An id from a newer app: the deep wheels.
         assert_eq!(Wheels::from_id(77), Wheels::Deep);
+    }
+
+    /// A rider who chose no wheels rides the frame's own, as the catalogue
+    /// says; a chosen set is that set.
+    #[test]
+    fn a_frame_without_chosen_wheels_rides_its_own() {
+        use crate::catalogue::{default_wheels, AERO, CLASSIC, CLIMBING};
+        for (frame, model) in [
+            (CLASSIC, None),
+            (AERO, Some(Model::Aero)),
+            (CLIMBING, Some(Model::Climbing)),
+        ] {
+            assert_eq!(
+                Wheels::ridden(None, model) as u8,
+                default_wheels(frame),
+                "frame {frame}"
+            );
+        }
+        assert_eq!(Wheels::ridden(Some(1), None), Wheels::Carbon);
     }
 
     /// Every frame on every wheel set is well formed, near and far, with

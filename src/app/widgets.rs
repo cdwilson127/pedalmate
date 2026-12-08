@@ -833,6 +833,8 @@ pub(super) struct FinishXp {
     pub lines: Vec<(&'static str, u64)>,
     /// Awards this ride earned: the award and its bonus XP.
     pub awards: Vec<&'static crate::awards::Award>,
+    /// What the ride's level and awards opened in the Garage.
+    pub unlocked: Vec<(crate::catalogue::Kind, &'static crate::catalogue::Item)>,
 }
 
 impl FinishXp {
@@ -864,6 +866,10 @@ impl FinishXp {
             shown_at: None,
             lines,
             awards: after.new_since(before).map(|e| e.award).collect(),
+            unlocked: crate::catalogue::newly_open(
+                &crate::catalogue::Reach::of(before),
+                &crate::catalogue::Reach::of(after),
+            ),
         }
     }
 }
@@ -925,7 +931,12 @@ pub(super) fn level_card(
 
 /// The finish window's XP: "+N XP" and a bar that fills over under a second,
 /// rolling over into the next level when the ride earned one.
-pub(super) fn finish_xp_card(ui: &mut egui::Ui, fx: &mut FinishXp) {
+pub(super) fn finish_xp_card(
+    ui: &mut egui::Ui,
+    fx: &mut FinishXp,
+    icons: &mut super::garage::Icons,
+    settings: &crate::store::Settings,
+) {
     use crate::xp::{fmt_xp, Standing};
     let now = ui.ctx().input(|i| i.time);
     let t0 = *fx.shown_at.get_or_insert(now);
@@ -992,6 +1003,39 @@ pub(super) fn finish_xp_card(ui: &mut egui::Ui, fx: &mut FinishXp) {
                         .color(theme::TEXT_DIM),
                 );
             });
+        });
+    }
+    if !fx.unlocked.is_empty() {
+        ui.add_space(8.0);
+        ui.label(
+            RichText::new("Unlocked in the Garage")
+                .font(theme::semibold(14.0))
+                .color(theme::TEXT),
+        );
+        ui.add_space(4.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = Vec2::new(10.0, 8.0);
+            for (kind, item) in &fx.unlocked {
+                let (r, _) = ui.allocate_exact_size(Vec2::new(96.0, 84.0), Sense::hover());
+                ui.painter()
+                    .rect_filled(r, CornerRadius::same(8), Color32::from_white_alpha(8));
+                let pic = Rect::from_min_size(r.min + Vec2::new(6.0, 4.0), Vec2::new(84.0, 50.0));
+                super::garage::item_picture(ui, icons, settings, *kind, item.id, pic);
+                ui.painter().text(
+                    Pos2::new(r.center().x, r.bottom() - 22.0),
+                    Align2::CENTER_CENTER,
+                    item.name,
+                    theme::regular(12.5),
+                    theme::TEXT,
+                );
+                ui.painter().text(
+                    Pos2::new(r.center().x, r.bottom() - 8.0),
+                    Align2::CENTER_CENTER,
+                    item.unlock.label(),
+                    theme::regular(11.0),
+                    theme::TEXT_DIM,
+                );
+            }
         });
     }
     ui.add_space(8.0);

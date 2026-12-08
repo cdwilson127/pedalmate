@@ -96,10 +96,17 @@ pub fn kit_from(s: &Settings) -> Kit {
         shoes: s.shoe_colour,
         bottle: s.bottle_colour,
         frame: s.bike_colour,
-        bike: s.aero_bike as u8,
+        bike: s.frame_id(),
         club: 0,
+        design: s.jersey_design,
+        second: s.jersey_second,
+        wheels: Some(s.wheels_id()),
     };
-    club_of(s.club).map_or(own, |c| c.kit(own.bike))
+    // The club's colours and design; the bike and wheels stay the rider's.
+    club_of(s.club).map_or(own, |c| Kit {
+        wheels: own.wheels,
+        ..c.kit(own.bike)
+    })
 }
 
 #[cfg(test)]
@@ -191,11 +198,51 @@ mod tests {
             ..own.clone()
         };
         let k = kit_from(&s);
-        assert_eq!(k, club.kit(0), "the club's colours, the rider's bike");
+        assert_eq!(
+            k,
+            Kit {
+                wheels: Some(0),
+                ..club.kit(0)
+            },
+            "the club's colours, the rider's bike and wheels"
+        );
         assert_eq!(k.club, club.id);
         // The rider's own colours are still there underneath.
         assert_eq!(s.jersey, [1, 2, 3]);
         assert_eq!(kit_from(&Settings { club: 0, ..s }).jersey, [1, 2, 3]);
+    }
+
+    /// What you wear on the wire: the design and second colour, the frame
+    /// and the wheels; a club keeps the rider's frame and wheels but brings
+    /// its own design.
+    #[test]
+    fn the_garage_choices_are_worn_and_sent() {
+        use crate::catalogue::CLIMBING;
+        let mut s = Settings {
+            jersey_design: 4,
+            jersey_second: [9, 8, 7],
+            wheels: Some(1),
+            ..Settings::default()
+        };
+        s.set_frame(CLIMBING);
+        let k = kit_from(&s);
+        assert_eq!(
+            (k.bike, k.design, k.second, k.wheels),
+            (2, 4, [9, 8, 7], Some(1))
+        );
+        // With no wheels chosen the frame's own are named (so an app that
+        // does not know the frame still draws the right ones).
+        let k = kit_from(&Settings::default());
+        assert_eq!((k.bike, k.design, k.wheels), (1, 0, Some(2)));
+
+        let club = relay_wire::CLUBS[0];
+        let k = kit_from(&Settings { club: club.id, ..s });
+        assert_eq!((k.bike, k.wheels), (2, Some(1)), "the rider's own");
+        assert_eq!(
+            (k.design, k.second),
+            (club.design, club.helmet),
+            "the club's own"
+        );
     }
 
     #[test]

@@ -457,6 +457,8 @@ pub struct Figure {
     pub paint: Option<[u8; 3]>,
     /// Which bike this rider rides; the scene's if none.
     pub bike: Option<Bike>,
+    /// Their jersey design and wheels.
+    pub look: Look,
     /// Name tag shown above the rider (companions only).
     pub tag: Option<String>,
     /// How strongly the tag shows (0 to 1), already worked out for the
@@ -468,10 +470,22 @@ pub struct Figure {
 }
 
 /// A rider's own kind of bike (`Figure::bike`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Bike {
     Aero,
     Classic,
+    Climbing,
+}
+
+/// What a rider wears and rides besides colours (`catalogue` ids): the
+/// default is the plain jersey and the wheels the frame has always had.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Look {
+    /// The jersey's design (0 plain) and the second colour it is drawn with.
+    pub design: u8,
+    pub second: [u8; 3],
+    /// The wheels; none: the frame's own.
+    pub wheels: Option<u8>,
 }
 
 /// What to draw: the route and the riders on it. The camera follows the

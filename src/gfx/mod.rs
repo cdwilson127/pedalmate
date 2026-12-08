@@ -41,6 +41,10 @@ use terrain::{Built, FarData, Group, TerrainData, Worker, INSTANCE_STRIDE, KINDS
 use crate::world::{Bike, Scene, Sky, TimeOfDay, Weather};
 use tiers::Tier;
 
+/// The bikes built so far for one bottle colour, by frame and wheels: each the
+/// full bike and the lighter one.
+type BikePieces = HashMap<(aero_bike::Model, aero_bike::Wheels), [aero_bike::Pieces; 2]>;
+
 /// How much the 3D view asks of the graphics card.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum Quality {
@@ -490,10 +494,10 @@ pub struct GpuWorld {
     water_side: f64,
     /// Each rider's standing and tucking, easing between poses.
     stances: Stances,
-    /// The aero bike's pieces, built once for its bottle colour: the full
-    /// bike (yours) and the lighter one (other riders'). Each rider's frame
-    /// is painted as it is placed.
-    aero: Option<([u8; 3], [aero_bike::Pieces; 2])>,
+    /// The bikes' pieces, built once for the bottle colour and each frame
+    /// and wheel set asked for: the full bike (yours) and the lighter one
+    /// (other riders'). Each rider's frame is painted as it is placed.
+    aero: Option<([u8; 3], BikePieces)>,
     /// The body's bones at rest, inverted.
     rest_inverse: [M4; body::BONES],
     /// Milliseconds the last frame took to prepare (for `--bench`).
@@ -1085,21 +1089,41 @@ impl GpuWorld {
             } else {
                 &mut rider
             };
-            // This rider's own bike, or the scene's.
-            let aero = match fig.bike {
-                Some(Bike::Aero) => Some(fig.paint.or(scene.bike).unwrap_or([200, 200, 200])),
-                Some(Bike::Classic) => None,
-                None => scene.bike.map(|colour| fig.paint.unwrap_or(colour)),
+            // This rider's own bike, or the scene's, on their wheels or the
+            // ones it has always had.
+            let (frame, colour) = match fig.bike {
+                Some(Bike::Aero) => (
+                    Some(aero_bike::Model::Aero),
+                    fig.paint.or(scene.bike).unwrap_or([200, 200, 200]),
+                ),
+                Some(Bike::Climbing) => (
+                    Some(aero_bike::Model::Climbing),
+                    fig.paint.or(scene.bike).unwrap_or([200, 200, 200]),
+                ),
+                Some(Bike::Classic) => (None, [0; 3]),
+                None => match scene.bike {
+                    Some(c) => (Some(aero_bike::Model::Aero), fig.paint.unwrap_or(c)),
+                    None => (None, [0; 3]),
+                },
             };
-            match aero {
-                Some(c) => {
-                    let pieces = self.aero_pieces(scene.bottle);
-                    pieces[usize::from(i > 0)].place(&pose, &joints, srgb(c[0], c[1], c[2]), bikes);
+            let wheels = aero_bike::Wheels::ridden(fig.look.wheels, frame);
+            let far = usize::from(i > 0);
+            match frame {
+                Some(model) => {
+                    let pieces = self.aero_pieces(scene.bottle, model, wheels);
+                    pieces[far].place(&pose, &joints, srgb(colour[0], colour[1], colour[2]), bikes);
                 }
                 None => {
                     let b = scene.bottle;
                     let bottle = srgb(b[0], b[1], b[2]);
-                    bikes.extend(mesh::bike_with(&pose, &joints, bottle).v);
+                    if wheels == aero_bike::Wheels::Alloy {
+                        bikes.extend(mesh::bike_with(&pose, &joints, bottle).v);
+                    } else {
+                        // The classic frame on other wheels.
+                        bikes.extend(mesh::bike_with_wheels(&pose, &joints, bottle, false).v);
+                        let pieces = self.aero_pieces(scene.bottle, aero_bike::Model::Aero, wheels);
+                        pieces[far].place_wheels(&pose, &joints, bikes);
+                    }
                 }
             }
             // Each rider's own kit, or the usual one.
@@ -1110,6 +1134,8 @@ impl GpuWorld {
                 }
             }
             kit[body::JERSEY] = pose.jersey;
+            kit[body::SECOND] = srgb(fig.look.second[0], fig.look.second[1], fig.look.second[2]);
+            kit[body::DESIGN] = [f32::from(fig.look.design), 0.0, 0.0];
             let skin = (body::skinning(&self.rest_inverse, &joints), kit);
             if coarse {
                 coarse_skins.push(skin);

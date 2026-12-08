@@ -270,6 +270,15 @@ impl App {
         })
     }
 
+    /// Put back any jersey design, frame or wheels the rider has not
+    /// unlocked (a hand-edited file, or rides deleted since).
+    pub(super) fn keep_choices_earned(&mut self) {
+        let reach = crate::catalogue::Reach::of(self.earned());
+        if self.store.settings.keep_to(&reach) {
+            self.mark_dirty();
+        }
+    }
+
     /// Total XP: the rides, awards, weekly goal and challenges.
     pub(super) fn xp_total(&mut self) -> u64 {
         self.earned().total_xp

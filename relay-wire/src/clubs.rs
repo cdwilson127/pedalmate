@@ -25,10 +25,14 @@ pub struct Club {
     pub shoes: [u8; 3],
     pub bottle: [u8; 3],
     pub frame: [u8; 3],
+    /// The jersey's design (a `catalogue` id in the app: 0 plain), drawn
+    /// with the helmet's colour as its second. Every club is plain today.
+    pub design: u8,
 }
 
 impl Club {
-    /// The kit a rider in this club wears on `bike` (0 classic, 1 aero).
+    /// The kit a rider in this club wears on `bike` (0 classic, 1 aero, 2
+    /// climbing). The wheels are left to the rider (see `worn`).
     pub fn kit(&self, bike: u8) -> Kit {
         Kit {
             jersey: self.jersey,
@@ -40,6 +44,9 @@ impl Club {
             frame: self.frame,
             bike,
             club: self.id,
+            design: self.design,
+            second: self.helmet,
+            wheels: None,
         }
     }
 }
@@ -74,6 +81,7 @@ const fn club(
         shoes,
         bottle,
         frame,
+        design: 0,
     }
 }
 
@@ -235,7 +243,11 @@ pub fn club_of(id: u16) -> Option<&'static Club> {
 /// that club, else exactly as sent. Never fails, whatever the id.
 pub fn worn(kit: Kit) -> Kit {
     match club_of(kit.club) {
-        Some(c) => c.kit(kit.bike),
+        // The club's colours and design, the rider's own bike and wheels.
+        Some(c) => Kit {
+            wheels: kit.wheels,
+            ..c.kit(kit.bike)
+        },
         None => kit,
     }
 }

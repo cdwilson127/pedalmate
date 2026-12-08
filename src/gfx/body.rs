@@ -68,9 +68,7 @@ pub const HELMET: usize = 1;
 pub const GLOVES: usize = 2;
 pub const SOCKS: usize = 3;
 pub const SHOES: usize = 4;
-#[allow(dead_code)] // the Garage fills them in
 pub const SECOND: usize = 5;
-#[allow(dead_code)]
 pub const DESIGN: usize = 6;
 
 /// The kit as it was before riders chose it (the jersey is filled in): a

@@ -25,6 +25,15 @@ pub struct Settings {
     pub aero_bike: bool,
     /// The aero bike's frame colour.
     pub bike_colour: [u8; 3],
+    /// The jersey's design (`catalogue::DESIGNS`; 0 plain) and the second
+    /// colour it is drawn with.
+    pub jersey_design: u8,
+    pub jersey_second: [u8; 3],
+    /// The frame (`catalogue::FRAMES`). None, as in a file from before
+    /// frames could be chosen: the aero or the classic by `aero_bike`.
+    pub frame: Option<u8>,
+    /// The wheels (`catalogue::WHEELS`). None: the frame's own.
+    pub wheels: Option<u8>,
     /// The rest of the kit: helmet, gloves, socks and shoes.
     pub helmet_colour: [u8; 3],
     pub glove_colour: [u8; 3],
@@ -130,6 +139,47 @@ pub struct Settings {
 }
 
 impl Settings {
+    /// The frame ridden: the one chosen, else the aero or the classic.
+    pub fn frame_id(&self) -> u8 {
+        self.frame.unwrap_or(if self.aero_bike {
+            crate::catalogue::AERO
+        } else {
+            crate::catalogue::CLASSIC
+        })
+    }
+
+    /// The wheels ridden: the ones chosen, else the frame's own.
+    pub fn wheels_id(&self) -> u8 {
+        self.wheels
+            .unwrap_or_else(|| crate::catalogue::default_wheels(self.frame_id()))
+    }
+
+    /// Choose a frame (and keep the aero/classic switch older code reads in
+    /// step with it).
+    pub fn set_frame(&mut self, id: u8) {
+        self.frame = Some(id);
+        self.aero_bike = id != crate::catalogue::CLASSIC;
+    }
+
+    /// Put back what is not earned: a design, frame or wheels this rider
+    /// has not unlocked (a hand-edited file, or rides deleted since) is
+    /// replaced by Plain and today's frame and wheels. True if anything
+    /// changed.
+    pub fn keep_to(&mut self, reach: &crate::catalogue::Reach) -> bool {
+        use crate::catalogue::{allowed, Kind, AERO};
+        let before = (self.jersey_design, self.frame, self.wheels, self.aero_bike);
+        self.jersey_design = allowed(Kind::Design, self.jersey_design, reach, 0);
+        let frame = allowed(Kind::Frame, self.frame_id(), reach, AERO);
+        if frame != self.frame_id() {
+            self.set_frame(frame);
+        }
+        if let Some(w) = self.wheels {
+            let fallback = crate::catalogue::default_wheels(self.frame_id());
+            self.wheels = Some(allowed(Kind::Wheels, w, reach, fallback));
+        }
+        before != (self.jersey_design, self.frame, self.wheels, self.aero_bike)
+    }
+
     /// Which side of the road riders keep to.
     pub fn side(&self) -> crate::group::two_way::Side {
         use crate::group::two_way::Side;
@@ -223,6 +273,10 @@ impl Default for Settings {
             jersey: [230, 90, 40],
             aero_bike: true,
             bike_colour: [236, 237, 240],
+            jersey_design: 0,
+            jersey_second: [240, 240, 242],
+            frame: None,
+            wheels: None,
             helmet_colour: [238, 238, 240],
             glove_colour: [44, 44, 48],
             sock_colour: [233, 233, 233],
@@ -598,6 +652,81 @@ mod tests {
         assert_eq!(asks, [true, false, false, false, false]);
         let targets: Vec<_> = VirtualRiders::ALL.iter().map(|c| c.fill_target()).collect();
         assert_eq!(targets, [None, None, Some(3), Some(5), Some(10)]);
+    }
+
+    /// The Garage's choices are saved, and a state.json from before them
+    /// reads as the plain jersey on today's frame and wheels.
+    #[test]
+    fn the_garage_is_saved_and_an_old_file_reads_as_today() {
+        use crate::catalogue::{AERO, CLASSIC, CLIMBING};
+        let mut store = Store::default();
+        store.settings.jersey_design = 5;
+        store.settings.jersey_second = [1, 2, 3];
+        store.settings.set_frame(CLIMBING);
+        store.settings.wheels = Some(1);
+        let text = serde_json::to_string(&store).unwrap();
+        let back: Store = serde_json::from_str(&text).unwrap();
+        let s = &back.settings;
+        assert_eq!((s.jersey_design, s.jersey_second), (5, [1, 2, 3]));
+        assert_eq!((s.frame_id(), s.wheels_id()), (CLIMBING, 1));
+        assert!(s.aero_bike, "the older switch follows the frame");
+
+        // A file from before: none of the new keys.
+        let mut v = serde_json::to_value(&store).unwrap();
+        for k in ["jersey_design", "jersey_second", "frame", "wheels"] {
+            v["settings"].as_object_mut().unwrap().remove(k);
+        }
+        v["settings"]["aero_bike"] = false.into();
+        let old: Store = serde_json::from_value(v.clone()).expect("an old file reads");
+        let s = &old.settings;
+        assert_eq!(s.jersey_design, 0);
+        assert_eq!((s.frame_id(), s.wheels_id()), (CLASSIC, 0));
+        v["settings"]["aero_bike"] = true.into();
+        let old: Store = serde_json::from_value(v).unwrap();
+        assert_eq!(
+            (old.settings.frame_id(), old.settings.wheels_id()),
+            (AERO, 2)
+        );
+        let d = Settings::default();
+        assert_eq!((d.jersey_design, d.frame_id(), d.wheels_id()), (0, AERO, 2));
+    }
+
+    /// A locked choice (a hand-edited state.json, or rides deleted since)
+    /// falls back to Plain and today's frame and wheels; an open one stays.
+    #[test]
+    fn a_locked_choice_falls_back() {
+        use crate::catalogue::{Reach, AERO, CLIMBING};
+        let mut v = serde_json::to_value(Store::default()).unwrap();
+        v["settings"]["jersey_design"] = 8.into(); // Yoke: an award
+        v["settings"]["frame"] = (CLIMBING as u64).into(); // an award
+        v["settings"]["wheels"] = 3.into(); // an award
+        let mut s = serde_json::from_value::<Store>(v).unwrap().settings;
+        assert_eq!(
+            (s.jersey_design, s.frame_id(), s.wheels_id()),
+            (8, CLIMBING, 3)
+        );
+        assert!(s.keep_to(&Reach::new(1, &[])));
+        assert_eq!((s.jersey_design, s.frame_id(), s.wheels_id()), (0, AERO, 2));
+        assert!(s.aero_bike);
+        assert!(!s.keep_to(&Reach::new(1, &[])), "nothing left to put back");
+
+        // Earned, they stay.
+        let mut s = Settings {
+            jersey_design: 8,
+            wheels: Some(1),
+            ..Settings::default()
+        };
+        s.set_frame(CLIMBING);
+        let got = Reach::new(12, &["ride_100km", "climb_ride_1000"]);
+        assert!(!s.keep_to(&got));
+        assert_eq!(
+            (s.jersey_design, s.frame_id(), s.wheels_id()),
+            (8, CLIMBING, 1)
+        );
+        // A design id that does not exist is plain.
+        s.jersey_design = 77;
+        s.keep_to(&got);
+        assert_eq!(s.jersey_design, 0);
     }
 
     /// Anything else that cannot be read loses only itself: one setting,
