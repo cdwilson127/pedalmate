@@ -1790,8 +1790,8 @@ mod tests {
         assert!(slope > 5.0 && (slope - slope_samples).abs() < 3.0);
     }
 
-    /// The pacer rides your bike: with your frame and wheels in `Physics`,
-    /// it climbs a little faster on light gear, at the same watts.
+    /// Your frame and wheels count only where our physics sets the speed:
+    /// not in trainer-speed mode, unless virtual shifting sets it aside.
     #[test]
     fn gear_applies_where_our_physics_sets_the_speed() {
         use crate::catalogue::{gear, CLIMBING};
@@ -1823,6 +1823,8 @@ mod tests {
         }
     }
 
+    /// The pacer rides your bike: with your frame and wheels in `Physics`,
+    /// it climbs a little faster on light gear, at the same watts.
     #[test]
     fn the_pacer_rides_your_setup() {
         use crate::catalogue::{gear, CLASSIC, CLIMBING};
