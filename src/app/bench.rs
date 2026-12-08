@@ -20,6 +20,12 @@ impl App {
         let now = Instant::now();
         let elapsed = now.duration_since(b.start).as_secs_f64();
         if elapsed < Bench::WARM_UP {
+            // Once the land is there, a frame much slower than the rest is a
+            // stutter worth reporting, though not measured with the rest.
+            if self.gpu.land_ready() {
+                let ms = now.duration_since(b.last).as_secs_f32() * 1000.0;
+                b.warm.push((elapsed as f32, ms));
+            }
             b.last = now;
             return;
         }
@@ -95,6 +101,8 @@ pub(super) struct Bench {
     /// The computer's latest timings (as in `cpu`).
     last_cpu: [f32; 4],
     measuring: bool,
+    /// Frames of the warm-up once the land was built: when, and how long.
+    warm: Vec<(f32, f32)>,
     /// Where along the route the ride started (`--km`).
     pub(super) from_km: f64,
 }
@@ -135,6 +143,7 @@ impl Bench {
             rows: Vec::new(),
             last_cpu: [0.0; 4],
             measuring: false,
+            warm: Vec::new(),
             from_km: 0.0,
         }
     }
@@ -279,7 +288,27 @@ impl Bench {
             );
         }
         out += &self.slow_frames();
+        out += &self.warm_up_stutters();
         out
+    }
+
+    /// Frames of the warm-up (once the land was built, before measuring)
+    /// over 50 ms: a stutter while things made in the background arrive.
+    fn warm_up_stutters(&self) -> String {
+        let slow: Vec<&(f32, f32)> = self.warm.iter().filter(|w| w.1 > 50.0).collect();
+        let Some(worst) = slow.iter().max_by(|a, b| a.1.total_cmp(&b.1)) else {
+            return format!(
+                "Warm-up (first {:.0} s, not measured above): no frame over 50 ms\n",
+                Bench::WARM_UP
+            );
+        };
+        format!(
+            "Warm-up (first {:.0} s, not measured above): {} frames over 50 ms, the slowest {:.0} ms at {:.1} s\n",
+            Bench::WARM_UP,
+            slow.len(),
+            worst.1,
+            worst.0,
+        )
     }
 
     /// What the frames that missed the screen's pace had around them.

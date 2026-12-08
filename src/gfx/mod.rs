@@ -1611,6 +1611,8 @@ struct GlState {
     shadow_cards: Vec<Buffers>,
     card_tex: Option<Vec<[glow::Texture; 3]>>,
     card_tex_failed: bool,
+    /// The cards' textures handed over so far, one a frame.
+    card_upload: Vec<glow::Texture>,
     /// Each tree's level of detail, by where it stands in the world (in
     /// tenths of a metre), and the frame count for forgetting trees no
     /// longer in view.
@@ -2842,7 +2844,8 @@ impl GlState {
     }
 
     /// Hand the cards' pictures to the graphics card once they are made,
-    /// with all their mipmap levels.
+    /// with all their mipmap levels: one texture a frame (some 110 MB in
+    /// all, which in one frame made a stutter a few seconds into a ride).
     unsafe fn ensure_card_textures(&mut self, gl: &glow::Context) {
         if self.card_tex.is_some() || self.card_tex_failed {
             return;
@@ -2851,56 +2854,61 @@ impl GlState {
             return;
         };
         unsafe {
-            Self::drain_errors(gl);
-            let mut made = Vec::new();
-            for a in atlases {
-                let mut set = [None, None, None];
-                for (k, slot) in set.iter_mut().enumerate() {
-                    let tex = match gl.create_texture() {
-                        Ok(t) => t,
-                        Err(_) => {
-                            self.card_tex_failed = true;
-                            return;
-                        }
-                    };
-                    gl.bind_texture(glow::TEXTURE_2D, Some(tex));
-                    gl.pixel_store_i32(glow::UNPACK_ALIGNMENT, 1);
-                    for (level, l) in a.levels.iter().enumerate() {
-                        let (data, internal, format) = match k {
-                            0 => (&l.albedo, glow::RGBA8, glow::RGBA),
-                            1 => (&l.normal, glow::RGBA8, glow::RGBA),
-                            _ => (&l.depth, glow::R8, glow::RED),
-                        };
-                        gl.tex_image_2d(
-                            glow::TEXTURE_2D,
-                            level as i32,
-                            internal as i32,
-                            l.size as i32,
-                            l.size as i32,
-                            0,
-                            format,
-                            glow::UNSIGNED_BYTE,
-                            glow::PixelUnpackData::Slice(Some(data)),
-                        );
-                    }
-                    gl.pixel_store_i32(glow::UNPACK_ALIGNMENT, 4);
-                    for (p, v) in [
-                        (glow::TEXTURE_MIN_FILTER, glow::LINEAR_MIPMAP_LINEAR),
-                        (glow::TEXTURE_MAG_FILTER, glow::LINEAR),
-                        (glow::TEXTURE_WRAP_S, glow::CLAMP_TO_EDGE),
-                        (glow::TEXTURE_WRAP_T, glow::CLAMP_TO_EDGE),
-                    ] {
-                        gl.tex_parameter_i32(glow::TEXTURE_2D, p, v as i32);
-                    }
-                    *slot = Some(tex);
+            let i = self.card_upload.len();
+            if i == 0 {
+                Self::drain_errors(gl);
+            }
+            let (a, k) = (&atlases[i / 3], i % 3);
+            let tex = match gl.create_texture() {
+                Ok(t) => t,
+                Err(_) => {
+                    self.card_tex_failed = true;
+                    return;
                 }
-                made.push([set[0].unwrap(), set[1].unwrap(), set[2].unwrap()]);
+            };
+            gl.bind_texture(glow::TEXTURE_2D, Some(tex));
+            gl.pixel_store_i32(glow::UNPACK_ALIGNMENT, 1);
+            for (level, l) in a.levels.iter().enumerate() {
+                let (data, internal, format) = match k {
+                    0 => (&l.albedo, glow::RGBA8, glow::RGBA),
+                    1 => (&l.normal, glow::RGBA8, glow::RGBA),
+                    _ => (&l.depth, glow::R8, glow::RED),
+                };
+                gl.tex_image_2d(
+                    glow::TEXTURE_2D,
+                    level as i32,
+                    internal as i32,
+                    l.size as i32,
+                    l.size as i32,
+                    0,
+                    format,
+                    glow::UNSIGNED_BYTE,
+                    glow::PixelUnpackData::Slice(Some(data)),
+                );
+            }
+            gl.pixel_store_i32(glow::UNPACK_ALIGNMENT, 4);
+            for (p, v) in [
+                (glow::TEXTURE_MIN_FILTER, glow::LINEAR_MIPMAP_LINEAR),
+                (glow::TEXTURE_MAG_FILTER, glow::LINEAR),
+                (glow::TEXTURE_WRAP_S, glow::CLAMP_TO_EDGE),
+                (glow::TEXTURE_WRAP_T, glow::CLAMP_TO_EDGE),
+            ] {
+                gl.tex_parameter_i32(glow::TEXTURE_2D, p, v as i32);
             }
             gl.bind_texture(glow::TEXTURE_2D, None);
-            if gl.get_error() != glow::NO_ERROR || made.len() != TREE_COUNT {
+            self.card_upload.push(tex);
+            if self.card_upload.len() < 3 * atlases.len() {
+                return;
+            }
+            if gl.get_error() != glow::NO_ERROR || atlases.len() != TREE_COUNT {
                 self.card_tex_failed = true;
                 return;
             }
+            let made = self
+                .card_upload
+                .chunks(3)
+                .map(|c| [c[0], c[1], c[2]])
+                .collect();
             self.card_tex = Some(made);
         }
     }
