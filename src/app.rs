@@ -24,6 +24,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::path::Path;
 use std::time::Instant;
 
+mod awards_ui;
 mod bench;
 mod calendar_screen;
 mod devices_screen;
@@ -282,6 +283,10 @@ pub struct App {
     settings_page: settings_ui::SettingsPage,
     /// The angle Settings' preview of your rider is seen from.
     preview_yaw: f32,
+    /// What the saved rides have earned, worked out again when they change.
+    xp_cache: Option<crate::earn::Progress>,
+    /// What the ride just saved earned, while the finish window shows it.
+    finish_xp: Option<widgets::FinishXp>,
     /// Which view of the Progress tab is open.
     progress_view: progress_screen::ProgressView,
     /// The welcome's step: 0 hello, 1 about you, 2 your trainer.
@@ -413,6 +418,8 @@ impl App {
             remote_pushed: Instant::now(),
             settings_page: Default::default(),
             preview_yaw: 0.7,
+            xp_cache: None,
+            finish_xp: None,
             progress_view: Default::default(),
             welcome_step: 0,
             pedalling_since: None,

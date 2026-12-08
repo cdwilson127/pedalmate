@@ -803,3 +803,155 @@ pub(super) fn help_tip(ui: &mut egui::Ui, text: &str) -> egui::Response {
         ui.label(text);
     })
 }
+
+/// What the ride just finished earned, kept while the finish window is open.
+pub(super) struct FinishXp {
+    pub gained: u64,
+    /// Total XP before the ride.
+    pub before: u64,
+    /// When the window first showed it (egui time), to time the bar.
+    pub shown_at: Option<f64>,
+    /// XP for the ride's distance and climbing.
+    pub ride_xp: u64,
+    /// Awards this ride earned.
+    pub awards: Vec<&'static crate::awards::Award>,
+}
+
+impl FinishXp {
+    /// What a ride just saved earned: the XP and award ids from before it,
+    /// the progress after it, its own XP, and the awards it tipped over.
+    pub fn new(
+        before_xp: u64,
+        before_awards: &[&'static str],
+        after: &crate::earn::Progress,
+        ride: &Summary,
+    ) -> FinishXp {
+        FinishXp {
+            gained: after.total_xp.saturating_sub(before_xp),
+            before: before_xp,
+            shown_at: None,
+            ride_xp: crate::xp::ride_xp(ride),
+            awards: after.new_since(before_awards).map(|e| e.award).collect(),
+        }
+    }
+}
+
+/// A level card: the level, a bar to the next one, and what is left. `note`
+/// goes under the bar and `right` at the top right.
+pub(super) fn level_card(
+    ui: &mut egui::Ui,
+    st: crate::xp::Standing,
+    title: &str,
+    right: &str,
+    note: &str,
+    fill: Color32,
+) {
+    let (r, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 96.0), Sense::hover());
+    let p = ui.painter();
+    p.rect_filled(r, CornerRadius::same(14), fill);
+    let inner = r.shrink2(Vec2::new(16.0, 12.0));
+    p.text(
+        inner.left_top(),
+        Align2::LEFT_TOP,
+        title,
+        theme::semibold(26.0),
+        ACCENT,
+    );
+    p.text(
+        inner.right_top() + Vec2::new(0.0, 6.0),
+        Align2::RIGHT_TOP,
+        right,
+        theme::medium(14.0),
+        theme::TEXT_DIM,
+    );
+    let bar = Rect::from_min_size(
+        Pos2::new(inner.left(), inner.top() + 44.0),
+        Vec2::new(inner.width(), 10.0),
+    );
+    let track = if fill == theme::WELL {
+        theme::CARD_HI
+    } else {
+        theme::WELL
+    };
+    p.rect_filled(bar, CornerRadius::same(5), track);
+    if st.fraction() > 0.0 {
+        let w = (bar.width() * st.fraction()).max(10.0);
+        p.rect_filled(
+            Rect::from_min_size(bar.min, Vec2::new(w, bar.height())),
+            CornerRadius::same(5),
+            ACCENT,
+        );
+    }
+    p.text(
+        inner.left_bottom(),
+        Align2::LEFT_BOTTOM,
+        note,
+        theme::regular(13.0),
+        theme::TEXT_DIM,
+    );
+}
+
+/// "340 XP to level 6", or "Top level".
+pub(super) fn to_next_level(st: crate::xp::Standing) -> String {
+    match st.xp_left() {
+        Some(n) => format!("{} XP to level {}", crate::xp::fmt_xp(n), st.level + 1),
+        None => "Top level".to_string(),
+    }
+}
+
+/// The finish window's XP: "+N XP" and a bar that fills over under a second,
+/// rolling over into the next level when the ride earned one.
+pub(super) fn finish_xp_card(ui: &mut egui::Ui, fx: &mut FinishXp) {
+    use crate::xp::{fmt_xp, Standing};
+    let now = ui.ctx().input(|i| i.time);
+    let t0 = *fx.shown_at.get_or_insert(now);
+    // A short pause, then 0.8 s of filling.
+    let t = (((now - t0) - 0.2) / 0.8).clamp(0.0, 1.0);
+    if t < 1.0 {
+        ui.ctx().request_repaint();
+    }
+    let ease = 1.0 - (1.0 - t).powi(3);
+    let shown = fx.before + (fx.gained as f64 * ease) as u64;
+    let st = Standing::of(shown);
+    let after = Standing::of(fx.before + fx.gained);
+    let up = after.level > Standing::of(fx.before).level;
+    let title = if t >= 1.0 && up {
+        format!("Level {}!", after.level)
+    } else {
+        format!("Level {}", st.level)
+    };
+    level_card(
+        ui,
+        st,
+        &title,
+        &format!("+{} XP", fmt_xp(fx.gained)),
+        &to_next_level(st),
+        theme::WELL,
+    );
+    // "Distance and climbing +540", then each award with what it added.
+    ui.add_space(4.0);
+    ui.label(
+        RichText::new(format!("Distance and climbing +{}", fmt_xp(fx.ride_xp)))
+            .color(theme::TEXT_DIM),
+    );
+    for a in &fx.awards {
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            let (r, _) = ui.allocate_exact_size(Vec2::splat(34.0), Sense::hover());
+            super::awards_ui::paint_badge(ui.painter(), r.center(), 15.0, a, true);
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                ui.label(
+                    RichText::new(format!("Award earned: {}", a.name))
+                        .font(theme::semibold(14.0))
+                        .color(theme::TEXT),
+                );
+                ui.label(
+                    RichText::new(format!("{}  ·  +{} XP", a.how, fmt_xp(a.xp())))
+                        .font(theme::regular(12.5))
+                        .color(theme::TEXT_DIM),
+                );
+            });
+        });
+    }
+}

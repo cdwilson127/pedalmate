@@ -4,11 +4,13 @@
 mod activity;
 mod app;
 mod awake;
+mod awards;
 mod builder;
 mod charts;
 #[cfg(test)]
 mod demo_data;
 mod devices;
+mod earn;
 mod fit;
 mod gears;
 mod gfx;
@@ -32,6 +34,7 @@ mod update;
 mod window;
 mod workout;
 mod world;
+mod xp;
 mod zwift;
 
 /// Window configurations to try: (MSAA samples, depth bits). Some GL drivers

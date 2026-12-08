@@ -221,7 +221,18 @@ impl App {
             self.ride.plan_date,
             started.date_naive(),
         );
+        let (before_xp, before_awards) = {
+            let p = self.earned();
+            (p.total_xp, p.award_ids())
+        };
         self.store.history.push(summary.clone());
+        self.xp_cache = None;
+        self.finish_xp = Some(widgets::FinishXp::new(
+            before_xp,
+            &before_awards,
+            self.earned(),
+            &summary,
+        ));
         self.store.efforts.append(&mut self.ride_efforts);
         if self.store.settings.icu_upload {
             self.icu_upload(summary.file.clone(), summary.name.clone());
@@ -232,6 +243,22 @@ impl App {
         self.save_now();
         self.modal = Some(Modal::Saved(Box::new(summary)));
         self.reset_ride();
+    }
+
+    /// What the saved rides have earned, worked out again only after the
+    /// saved rides change. Nothing of it is saved.
+    pub(super) fn earned(&mut self) -> &crate::earn::Progress {
+        let routes = &self.routes;
+        let history = &self.store.history;
+        self.xp_cache.get_or_insert_with(|| {
+            crate::earn::Progress::compute(history, &|id| {
+                routes.iter().find(|r| r.id == id).map(|r| r.length)
+            })
+        })
+    }
+
+    pub(super) fn xp_standing(&mut self) -> crate::xp::Standing {
+        crate::xp::Standing::of(self.earned().total_xp)
     }
 
     pub(super) fn reset_ride(&mut self) {
@@ -406,6 +433,7 @@ impl App {
             self.strava_upload(&summary);
         }
         self.store.history.push(summary);
+        self.xp_cache = None;
         self.store.history.sort_by_key(|h| h.start);
         self.save_now();
         self.notify(format!(
