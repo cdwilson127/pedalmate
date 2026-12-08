@@ -97,9 +97,8 @@ impl Wheels {
     pub fn ridden(chosen: Option<u8>, model: Option<Model>) -> Wheels {
         chosen.map_or(
             match model {
-                Some(Model::Climbing) => Wheels::Climbing,
                 Some(Model::Aero) => Wheels::Deep,
-                None => Wheels::Alloy,
+                Some(Model::Climbing) | None => Wheels::Alloy,
             },
             Wheels::from_id,
         )

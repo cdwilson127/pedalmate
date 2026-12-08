@@ -112,11 +112,12 @@ impl Kind {
     }
 }
 
-/// The wheels a frame comes with: what each has always ridden on.
+/// The wheels a frame comes with: what each has always ridden on. The
+/// climbing frame has no history, and takes an open set (the climbing
+/// wheels are an award's, and are chosen on purpose).
 pub fn default_wheels(frame: u8) -> u8 {
     match frame {
-        CLASSIC => 0,
-        CLIMBING => 3,
+        CLASSIC | CLIMBING => 0,
         _ => 2,
     }
 }
@@ -257,9 +258,14 @@ mod tests {
             assert!(is_open(Kind::Wheels, wheels, &nobody));
             assert_eq!(default_wheels(frame), wheels);
         }
-        // Every frame's own wheels exist.
+        // Every frame's own wheels exist and are open to everyone, so a
+        // frame chosen with no wheels never rides a set it has not earned.
         for f in &FRAMES {
-            assert!(Kind::Wheels.get(default_wheels(f.id)).is_some());
+            assert!(
+                is_open(Kind::Wheels, default_wheels(f.id), &nobody),
+                "{}",
+                f.name
+            );
         }
     }
 

@@ -230,7 +230,7 @@ fn tiles(
         ui.spacing_mut().item_spacing = Vec2::new(8.0, 8.0);
         for item in kind.items() {
             let open = reach.opens(item.unlock);
-            let (rect, resp) = ui.allocate_exact_size(Vec2::new(104.0, 104.0), Sense::click());
+            let (rect, resp) = ui.allocate_exact_size(Vec2::new(112.0, 104.0), Sense::click());
             let on = worn == item.id;
             let painter = ui.painter();
             let fill = if on {
@@ -249,7 +249,7 @@ fn tiles(
                     egui::StrokeKind::Inside,
                 );
             }
-            let pic = Rect::from_min_size(rect.min + Vec2::new(8.0, 6.0), Vec2::new(88.0, 58.0));
+            let pic = Rect::from_min_size(rect.min + Vec2::new(12.0, 6.0), Vec2::new(88.0, 58.0));
             item_picture(ui, icons, s, kind, item.id, pic);
             let painter = ui.painter();
             if !open {
@@ -259,7 +259,7 @@ fn tiles(
                 Pos2::new(rect.center().x, rect.bottom() - 30.0),
                 Align2::CENTER_CENTER,
                 item.name,
-                theme::regular(13.0),
+                theme::regular(12.5),
                 if open { theme::TEXT } else { theme::TEXT_DIM },
             );
             painter.text(
