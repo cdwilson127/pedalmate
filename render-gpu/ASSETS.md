@@ -63,7 +63,9 @@ No other fields: an unknown one is an error, so a typo doesn't pass quietly.
     front +Z toward the road; the front garden may reach further toward +Z.
 - Nothing hangs from anything. Power lines come from the renderer: give each pole
   `wire_points` and it strings sagging wires between neighbouring poles, following the road's
-  bends and hills. Vines either climb from the ground (y = 0) or are part of a tree piece
+  bends and hills. A pole stands like a run piece: the road runs along X past it and +Z faces
+  the road, so the crossarm runs along Z (across the road) and the wires leave along ±X. The
+  points must spread more in z than in x. Vines either climb from the ground (y = 0) or are part of a tree piece
   (e.g. `buttress-tree-vines`).
 
 ## Materials

@@ -289,6 +289,20 @@ pub fn check(
                     e.push(format!("wire point {p:?} is off the piece"));
                 }
             }
+            // The road runs along X past a pole, so the wires must be spread
+            // across it (in z), or they would lie on one another.
+            let spread = |i: usize| {
+                let v = s.wire_points.iter().map(|p| p[i]);
+                v.clone().fold(f32::MIN, f32::max) - v.fold(f32::MAX, f32::min)
+            };
+            if s.wire_points.len() > 1 && spread(0) > spread(2) {
+                e.push(format!(
+                    "wire points spread {:.2} m in x but {:.2} m in z: the crossarm should run \
+                     along Z, across the road (wires leave along X)",
+                    spread(0),
+                    spread(2)
+                ));
+            }
         }
         if let Some(s) = side {
             if (h - s.height_m).abs() > 0.15 * s.height_m.max(0.1) {
@@ -542,6 +556,23 @@ mod tests {
         );
         s.length_m = Some(4.0);
         assert!(!check(&p, &Ok(Some(s)), None).ok());
+    }
+
+    #[test]
+    fn pole_wires_spread_across_the_road() {
+        let p = piece("power-pole", false);
+        let mut s = side(Kind::Prop).unwrap().unwrap();
+        // The quad spans x -1..1, y -0.3..3.7, z 0: points along x fail.
+        s.wire_points = vec![[-0.9, 3.5, 0.0], [0.9, 3.5, 0.0]];
+        let r = check(&p, &Ok(Some(s.clone())), None);
+        assert!(
+            r.errors.iter().any(|e| e.contains("crossarm")),
+            "{:?}",
+            r.errors
+        );
+        s.wire_points = vec![[0.0, 3.5, -0.4], [0.0, 3.5, 0.4]];
+        let r = check(&p, &Ok(Some(s)), None);
+        assert!(r.ok(), "{:?}", r.errors);
     }
 
     #[test]
