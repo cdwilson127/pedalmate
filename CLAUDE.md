@@ -100,32 +100,43 @@ owner's Model Lab artifact: https://claude.ai/artifact/XRwTc47KujMQ1f3Fbrft2D
 - `print_grades` (`VELOFORGE_ROUTE_JSON`) and `gpx_to_json`
   (`VELOFORGE_GPX_IN`, `VELOFORGE_GPX_OUT`) in `src/route.rs`.
 
-## "Merge it and bump"
+## Workflow: pull requests
 
-Releases go to `main` through a pull request, never by pushing to `main`:
-the pull request keeps what changed and why on GitHub, runs CI before the
-merge, and shows people with forks what they get when they sync.
+Everything reaches `main` through a pull request, never by pushing to
+`main`: the pull request keeps what changed and why on GitHub, runs CI
+before the merge, and shows people with forks what they get when they sync.
 
-1. Bring the branch up to date: `git fetch origin main`, and if `main` has
-   moved (other people's pull requests), `git merge origin/main` into the
-   branch (never rebase). Build, test and look at what their change touches.
-2. Bump `version` in `Cargo.toml` (patch for fixes, minor for features),
-   build so `Cargo.lock` follows, commit as "VeloForge X.Y.Z" on the branch
-   and push it.
-3. Open a pull request from the branch to `main` (`gh api
-   repos/hmaltawil/veloforge-1/pulls`), titled "VeloForge X.Y.Z". Its
-   description: "## New" and "## Fixed" in plain rider's language, the
-   benchmark numbers where speed changed, and how it was checked.
-4. Check CI passes on the pull request. The owner merges it on GitHub; do
+**A fix or feature** (one per session, on the session's own branch):
+
+1. Work and push on the branch; the owner pulls it, tries it on the laptop
+   and says what they see, until they are happy.
+2. When the owner says "open a PR" (or "PR it"): bring the branch up to
+   date (`git fetch origin main`; if `main` has moved, `git merge
+   origin/main`, never rebase; build, test and look at what the other
+   change touches), then open a pull request from the branch to `main`
+   (`gh api repos/hmaltawil/veloforge-1/pulls`). Title: what changed for
+   the rider. Description: what changed and why, in plain rider's
+   language, benchmark numbers where speed changed, and how it was checked.
+   Don't bump the version in it.
+3. Check CI passes on the pull request. The owner merges it on GitHub; do
    not merge it yourself unless asked.
-5. Give the owner release notes: "## New" and "## Fixed" sections in plain
+
+**Someone else's pull request**: read the change, check CI, try it, and
+tell the owner what it does and anything that looks wrong before they
+merge it.
+
+**"Release it"** (or "merge it and bump"):
+
+1. On a fresh branch from the latest `main`, bump `version` in
+   `Cargo.toml` (patch if only fixes since the last release, minor if any
+   features), build so `Cargo.lock` follows, commit as "VeloForge X.Y.Z",
+   push, and open a pull request titled "VeloForge X.Y.Z" listing what is
+   new and fixed since the last release.
+2. Check CI passes; the owner merges it.
+3. Give the owner release notes: "## New" and "## Fixed" sections in plain
    rider's language, then the whole of `packaging/release-notes.md` (the
    Download section) unchanged. Give them as a raw markdown block and as a
    file, with the title "VeloForge X.Y.Z" and tag `vX.Y.Z`.
-
-Pull requests from other people: read the change, check CI, try it, and
-tell the owner what it does and anything that looks wrong before they
-merge it.
 
 The owner publishes the release on GitHub. That starts
 `.github/workflows/release.yml`, which attaches five files: the Windows
