@@ -306,17 +306,20 @@ def levels_from_height(height):
     return 1 if h < 6.5 else 2 if h < 9.5 else 3
 
 
-def house_from_map(ring, height, front, style, seed=None, lod=0, name='house'):
+def house_from_map(ring, height, front, style, seed=None, lod=0, name='house', levels=None):
     """A house straight from the corridor's map data: `ring` the outline in
     the route's metres (x east, y north), `height` in metres, `front` the
-    unit vector toward its road, `style` by region. `seed`: the corridor's
-    hash of the centroid; without one it is made the same way here (the
-    centroid rounded to 0.1 m), so a house comes out the same every ride."""
+    unit vector toward its road (None, for houses far from one: south),
+    `style` by region, `levels` when the map gives them (else from the
+    height; this kit builds up to three). `seed`: the corridor's (from the map's id);
+    without one it is made from the centroid rounded to 0.1 m, so a house
+    comes out the same every ride."""
     if seed is None:
         cx = sum(q[0] for q in ring) / len(ring)
         cy = sum(q[1] for q in ring) / len(ring)
         seed = (round(cx * 10) * 73856093 ^ round(cy * 10) * 19349663) & 0x7fffffff
-    return house(ring, levels_from_height(height), style, seed, lod, front=front, name=name)
+    lv = int(round(levels)) if levels else levels_from_height(height)
+    return house(ring, max(1, min(3, lv)), style, seed, lod, front=front or (0, -1), name=name)
 
 
 def unit(style, kind, lod, seed=1, name=None):
@@ -987,7 +990,7 @@ def hedge(me, a, b, p, lod, r):
         return
     h = p['hedge_h']
     n = Vector((d.y, -d.x))
-    hm = K.mat('hedge', 'hedge', None, tile=1.2, rough=0.9, normal=1.0)
+    hm = K.mat('hedge', 'hedge', (0.62, 0.72, 0.5), tile=1.2, rough=0.9, normal=1.0)
     if lod == 2:
         me.box(Vector((*(a + d * ln / 2), h / 2)), (ln, 0.8, h), hm, rot=yaw)
         return
@@ -1083,21 +1086,26 @@ def letterbox(lod, colour=0, name='letterbox'):
         me.face([(-0.06, -dd / 2 - 0.003, z0 + 0.04), (0.06, -dd / 2 - 0.003, z0 + 0.04),
                  (0.06, -dd / 2 - 0.003, z0 + 0.15), (-0.06, -dd / 2 - 0.003, z0 + 0.15)], num)
         me.box((0, dd / 2 + 0.01, z0 + h / 2 + 0.05), (w - 0.06, 0.02, h - 0.02), box)
+        # a hood over the slot, the bearer under the box, the door's knob
+        me.box((0, -dd / 2 - 0.012, z0 + h - 0.012), (0.26, 0.024, 0.012), box)
+        me.box((0, 0.0, z0 - 0.025), (0.12, dd - 0.06, 0.05), post, bottom=True)
+        me.box((0, dd / 2 + 0.03, z0 + h / 2 + 0.08), (0.04, 0.02, 0.04), box)
     return me.finish()
 
 
-def kerb(lod, length=4.0, name='kerb-footpath'):
+def kerb(lod, length=4.0, name='kerb-footpath', sump=False):
     """Kerb and channel, grass berm and concrete footpath: a 4 m length
-    along +y, the road on the +x side (its edge at x = 0, road level z = 0)."""
+    along +y, the road on the +x side (its edge at x = 0, road level z = 0).
+    `sump`: a stormwater sump in the middle, its grate in the channel and
+    its inlet in the kerb face."""
     me = K.Mesh(f'{name}-lod{lod}')
     conc = K.mat('concrete', 'concrete', None, tile=1.5, rough=0.9)
     path = K.mat('footpath', 'concrete', (0.93, 0.92, 0.9), tile=1.5, rough=0.9)
     grass = K.mat('berm', 'ground', None, tile=3.0, rough=0.95, normal=0.8)
     if lod == 0:
-        prof = [(0, 0, conc), (-0.18, -0.03, conc), (-0.34, -0.012, conc), (-0.37, 0.13, conc), (-0.39, 0.15, conc),
-                (-0.5, 0.15, grass), (-0.5, 0.14, grass), (-1.0, 0.15, grass), (-1.5, 0.155, grass), (-2.0, 0.16, grass),
-                (-2.4, 0.16, path), (-2.4, 0.185, path), (-3.9, 0.185, grass), (-3.9, 0.165, grass), (-4.4, 0.17, None)]
-    elif lod == 1:
+        kerb_full(me, length, conc, path, grass, sump)
+        return me.finish()
+    if lod == 1:
         prof = [(0, 0, conc), (-0.34, -0.015, conc), (-0.38, 0.15, conc), (-0.5, 0.15, grass), (-2.4, 0.17, path),
                 (-3.9, 0.185, grass), (-4.4, 0.17, None)]
     else:
@@ -1108,12 +1116,83 @@ def kerb(lod, length=4.0, name='kerb-footpath'):
         me.face([(x0, 0, z0), (x0, length, z0), (x1, length, z1), (x1, 0, z1)], mt,
                 uvs=[(acc, 0), (acc, length), (acc + seg, length), (acc + seg, 0)])
         acc += seg
-    if lod == 0:  # saw cuts across the footpath
-        cut = K.paint('saw-cut', (0.25, 0.25, 0.24), rough=0.9)
-        for k in range(3):
-            y = 1.5 * k + 0.5
-            me.face([(-2.4, y, 0.187), (-3.9, y, 0.187), (-3.9, y + 0.012, 0.187), (-2.4, y + 0.012, 0.187)][::-1], cut)
+    if sump:  # the grate and the inlet, drawn on
+        iron = K.paint('cast-iron', (0.1, 0.1, 0.1), rough=0.55, metal=0.7)
+        y0, y1 = length / 2 - 0.45, length / 2 + 0.45
+        me.face([(-0.04, y0, 0.002), (-0.04, y1, 0.002), (-0.33, y1, 0.002), (-0.33, y0, 0.002)][::-1], iron)
+        if lod == 1:
+            me.face([(-0.35, y0, 0.02), (-0.35, y1, 0.02), (-0.36, y1, 0.11), (-0.36, y0, 0.11)], iron, out_from=(0, length / 2, 0.06))
     return me.finish()
+
+
+def kerb_full(me, length, conc, path, grass, sump):
+    """Kerb and channel at full detail: a dished channel, a battered kerb
+    face with a rounded nose, the berm rising gently to a footpath with
+    eased edges and saw cuts; with `sump`, a grated pit and a kerb inlet."""
+    def strip(prof, mt, ys, u0=0.0):
+        """A smooth sheet along y over a profile of (x, z) points."""
+        acc, us = u0, []
+        for k, (x, z) in enumerate(prof):
+            if k:
+                acc += math.hypot(x - prof[k - 1][0], z - prof[k - 1][1])
+            us.append(acc)
+        ys = ys[::-1]  # rows toward -y, so the faces look up
+        me.quad_strip([[Vector((x, y, z)) for x, z in prof] for y in ys], mt,
+                      [[(u, y) for u in us] for y in ys])
+        return acc
+    chan = [(-0.34 * k / 6, -0.03 * math.sin(math.pi * k / 6) - 0.012 * k / 6) for k in range(7)]
+    nose = [(-0.4 + 0.03 * math.cos(math.pi / 2 * k / 3), 0.12 + 0.03 * math.sin(math.pi / 2 * k / 3)) for k in range(4)]
+    face_ = [(-0.34, -0.012)] + nose + [(-0.475, 0.15), (-0.49, 0.147), (-0.5, 0.14)]
+    berm = [(-0.5, 0.14), (-0.9, 0.148), (-1.45, 0.155), (-2.0, 0.158), (-2.38, 0.16)]
+    foot = [(-2.38, 0.16), (-2.4, 0.18), (-2.41, 0.185), (-3.89, 0.185), (-3.9, 0.18), (-3.92, 0.165)]
+    back = [(-3.92, 0.165), (-4.15, 0.168), (-4.4, 0.17)]
+    ends = (0.0, length)
+    if sump:
+        y0, y1 = length / 2 - 0.45, length / 2 + 0.45
+        iron = K.paint('cast-iron', (0.1, 0.1, 0.1), rough=0.55, metal=0.7)
+        pit = K.paint('sump-dark', (0.02, 0.02, 0.02), rough=0.9)
+        for ys in ((0.0, y0), (y1, length)):
+            strip(chan, conc, ys)
+        # grate frame flush with the channel, bars across the flow, the pit below
+        x0, x1, zt = -0.03, -0.33, -0.022
+        me.face([(x0, y0, -0.3), (x0, y1, -0.3), (x1, y1, -0.3), (x1, y0, -0.3)][::-1], pit)
+        for a, b in (((x0, y0), (x0, y1)), ((x1, y1), (x1, y0))):
+            mx = (a[0] + b[0]) / 2
+            me.face([(a[0], a[1], zt), (b[0], b[1], zt), (b[0], b[1], -0.3), (a[0], a[1], -0.3)], pit,
+                    out_from=(2 * mx + 0.18, length / 2, -0.15))
+        for y, s in ((y0, -1), (y1, 1)):  # the channel's dish closed down to the pit
+            me.face([(x, y, z) for x, z in chan] + [(-0.34, y, -0.3), (0, y, -0.3)], conc,
+                    out_from=(-0.17, y + s, -0.15))
+        me.face([(0, y0, 0), (0, y1, 0), (x0, y1, zt), (x0, y0, zt)][::-1], conc)
+        me.face([(x1, y0, zt), (x1, y1, zt), (-0.34, y1, -0.012), (-0.34, y0, -0.012)][::-1], conc)
+        for k in range(10):
+            y = y0 + 0.03 + (y1 - y0 - 0.06) * k / 9
+            me.box((-0.18, y, zt - 0.02), (0.3, 0.025, 0.04), iron, bottom=False)
+        for x in (x0 - 0.005, x1 + 0.005):
+            me.box((x, length / 2, zt - 0.02), (0.012, y1 - y0, 0.04), iron)
+        # the kerb: whole either side, the inlet between under a steel lintel
+        for ys in ((0.0, y0), (y1, length)):
+            strip(face_, conc, ys)
+        lip = [(-0.34, -0.012), (-0.345, 0.02)]
+        strip(lip, conc, (y0, y1))
+        top = [(-0.37, 0.11)] + nose + face_[5:]
+        strip(top, conc, (y0, y1))
+        me.box((-0.36, length / 2, 0.1), (0.03, y1 - y0, 0.03), iron, bottom=True)
+        me.face([(-0.345, y0, 0.02), (-0.345, y1, 0.02), (-0.37, y1, 0.11), (-0.37, y0, 0.11)], pit,
+                out_from=(0, length / 2, 0.06))
+        for y, s in ((y0, 1), (y1, -1)):
+            me.face([(-0.34, y, -0.012), (-0.37, y, 0.11), (-0.42, y, 0.11), (-0.42, y, -0.012)], conc,
+                    out_from=(-0.38, y - s * 0.1, 0.05))
+    else:
+        strip(chan, conc, ends)
+        strip(face_, conc, ends)
+    strip(berm, grass, ends)
+    strip(foot, path, ends)
+    strip(back, grass, ends)
+    cut = K.paint('saw-cut', (0.25, 0.25, 0.24), rough=0.9)
+    for k in range(3):  # saw cuts across the footpath
+        y = 1.5 * k + 0.5
+        me.face([(-2.41, y, 0.1855), (-3.89, y, 0.1855), (-3.89, y + 0.012, 0.1855), (-2.41, y + 0.012, 0.1855)][::-1], cut)
 
 
 def power_pole(lod, transformer=False, name='power-pole'):
@@ -1244,6 +1323,12 @@ def street_lamp(lod, name='street-lamp'):
     if lod == 0:
         me.box((0, 0, 0.02), (0.32, 0.32, 0.04), steel)
         me.box((0, 0, 0.35), (0.2, 0.2, 0.7), steel, top=False)
+        door = K.paint('galv-door', (0.55, 0.57, 0.57), rough=0.5, metal=0.8)
+        me.box((0.105, 0, 0.38), (0.012, 0.13, 0.42), door)
+        for sx in (-1, 1):  # hold-down bolts
+            for sy in (-1, 1):
+                me.box((sx * 0.12, sy * 0.12, 0.05), (0.025, 0.025, 0.03), steel)
+        me.tube([(0, 0, H - 0.3), (0, 0, H - 0.12)], [0.075, 0.075], sides, steel, cap=True)
     segs = {0: 8, 1: 4, 2: 2}[lod]
     arm = []
     for k in range(segs + 1):

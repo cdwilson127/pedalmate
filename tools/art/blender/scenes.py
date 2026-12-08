@@ -179,10 +179,14 @@ class Town:
         # kerb, channel, berm and footpath
         for side in (-1, 1):
             y = Y0
+            k = 0
             while y < Y1:
                 d = Vector((side * -3.6, y, 0)) - cam
                 lod = lod_for(d.length, (90, 260, 2000))
-                src = lib.get(('kerb', 0), lod, lambda lod: T.kerb(lod))
+                sump = k % 11 == (3 if side < 0 else 8)  # a sump every 44 m
+                k += 1
+                src = lib.get(('kerb', sump), lod, lambda lod, sump=sump: T.kerb(lod, sump=sump,
+                                                                                 name='kerb-sump' if sump else 'kerb-footpath'))
                 if side < 0:
                     place(src, (-3.6, y, self.z(y)), 0.0, shadow=d.length < 250)
                 else:
@@ -325,6 +329,154 @@ def footprint(r, w, d):
         return [(-hw, -hd), (hw, -hd), (hw, hd), (x0 + bw, hd), (x0 + bw, hd + pr), (x0, hd + pr), (x0, hd), (-hw, hd)]
     sk = r.uniform(0.8, 1.6)
     return [(-hw, -hd), (hw, -hd + sk * 0.4), (hw - sk * 0.3, hd), (-hw + sk, hd)]
+
+
+# ---------------------------------------------------------------- a real town, from map data
+
+def area_of(ring):
+    return abs(sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(ring, ring[1:] + ring[:1]))) / 2
+
+
+class MapTown:
+    """A stretch of a real town built from the corridor's map data: every
+    building within `radius` of `centre` (route metres, x east, y north)
+    made by T.house_from_map with its mapped levels, seed and front, and the
+    roads from <area>-roads.json beside the footprints when it is there
+    (centrelines with a width). Trees go in the gaps. Outbuildings under
+    30 m² (sheds, garages) are left out: the kit makes houses."""
+
+    ROAD_W = {'motorway': 10.0, 'trunk': 8.5, 'primary': 8.0, 'secondary': 7.5, 'tertiary': 7.0,
+              'unclassified': 6.0, 'residential': 6.5, 'service': 3.5, 'living_street': 5.0}
+
+    def __init__(self, folder, area, centre=None, radius=170.0, style='nz'):
+        import glob
+        import json
+        import os
+        self.b = []
+        for f in sorted(glob.glob(os.path.join(folder, f'{area}-*.json'))):
+            if f.endswith('-roads.json'):
+                continue
+            self.b += json.load(open(f, encoding='utf-8'))
+        self.roads = []
+        rf = os.path.join(folder, f'{area}-roads.json')
+        if os.path.exists(rf):
+            self.roads = json.load(open(rf, encoding='utf-8'))
+        cen = [(sum(q[0] for q in b['ring']) / len(b['ring']), sum(q[1] for q in b['ring']) / len(b['ring']))
+               for b in self.b]
+        if centre is None:  # the busiest 150 m square
+            from collections import Counter
+            (i, j), _ = Counter((int(x // 150), int(y // 150)) for x, y in cen).most_common(1)[0]
+            centre = (150 * i + 75, 150 * j + 75)
+        self.centre = Vector((centre[0], centre[1], 0))
+        self.radius = radius
+        self.style = style
+        self.near = [(b, Vector((x, y, 0))) for b, (x, y) in zip(self.b, cen)
+                     if math.hypot(x - centre[0], y - centre[1]) < radius + 60]
+        self.CAM = tuple(self.centre + Vector((-150, -190, 120)))
+        self.LOOK = tuple(self.centre + Vector((0, 10, 0)))
+
+    def ground(self, x, y):
+        d = math.hypot(x - self.centre.x, y - self.centre.y)
+        return smooth(self.radius + 150, self.radius + 1400, d) * (180 + 220 * max(0.0, fbm(x / 700, y / 700, 4) + 0.4))
+
+    def build(self, cam):
+        r = random.Random(7)
+        lib = Library()
+        cam = Vector(cam)
+        grass = L.material('ground', None, rough=0.95, tile=3.0, bump=0.5, macro=True)
+        hills = L.material('ground', (0.78, 0.86, 0.68), rough=0.95, tile=40.0, bump=0)
+        asphalt = L.material('asphalt', (0.3, 0.3, 0.31), rough=0.8, tile=4.0, bump=0.3, macro=True)
+        conc = K.mat('footpath', 'concrete', (0.93, 0.92, 0.9), tile=1.5, rough=0.9)
+        bark, leaves = L.material('bark', (0.62, 0.52, 0.42), rough=0.9, tile=1.0, bump=1.0), L.leaf_material()
+        c = self.centre
+        R = self.radius + 400
+        grid('land', c.x - R, c.x + R, c.y - R, c.y + R, 8.0, self.ground, (grass,))
+        far = grid('land-far', c.x - 4000, c.x + 4000, c.y - 4000, c.y + 4000, 60.0,
+                   lambda x, y: self.ground(x, y) - 0.3, (hills,),
+                   hole=lambda x, y: abs(x - c.x) < R - 60 and abs(y - c.y) < R - 60)
+        far.visible_shadow = False
+
+        # roads: asphalt with a concrete edge strip (kerb and footpath seen from above)
+        segs = []
+        for rd in self.roads:
+            pts = [Vector((p[0], p[1], 0)) for p in rd['points']]
+            if not any((p - c).length < R for p in pts):
+                continue
+            w = rd.get('width') or self.ROAD_W.get(rd.get('class'), 6.0)
+            for o, wd, mt, z in ((0.0, w, asphalt, 0.03), (0.0, w + 3.2, conc, 0.02)):
+                me = K.Mesh('road' if mt is asphalt else 'edge')
+                rows, uvs, acc = [], [], 0.0
+                for k, p in enumerate(pts):
+                    t = (pts[min(k + 1, len(pts) - 1)] - pts[max(k - 1, 0)]).normalized()
+                    s = Vector((-t.y, t.x, 0))
+                    if k:
+                        acc += (p - pts[k - 1]).length
+                    rows.append([p - s * wd / 2 + Z * z, p + s * wd / 2 + Z * z])
+                    uvs.append([(0.0, acc), (wd, acc)])
+                rows.reverse()
+                uvs.reverse()
+                me.quad_strip(rows, mt, uvs, smooth=False)
+                me.finish()
+            segs += [(a, b, w / 2 + 1.6) for a, b in zip(pts, pts[1:])]
+
+        # the buildings
+        foot = []
+        n = 0
+        for b, cen in self.near:
+            ring = b['ring']
+            if b.get('part') or area_of(ring) < 30 or (cen - c).length > self.radius:
+                continue
+            dist = (cen - cam).length
+            lod = lod_for(dist, (260, 600, 1e9))
+            h, g, _ = T.house_from_map(ring, b.get('height'), b.get('front'), self.style, seed=b['seed'],
+                                       lod=lod, name=f'map{n}', levels=b.get('levels'))
+            bpy.data.objects.remove(g)  # no parcels in the map data, so no gardens
+            h.visible_shadow = dist < 700
+            xs, ys = [q[0] for q in ring], [q[1] for q in ring]
+            foot.append((min(xs) - 3, max(xs) + 3, min(ys) - 3, max(ys) + 3))
+            n += 1
+        self.count = n
+
+        # trees in the gaps: off the buildings and the roads
+        def clear(x, y):
+            if any(x0 < x < x1 and y0 < y < y1 for x0, x1, y0, y1 in foot):
+                return False
+            p = Vector((x, y, 0))
+            for a, b2, half in segs:
+                ab = b2 - a
+                t = max(0.0, min(1.0, (p - a).dot(ab) / max(1e-6, ab.length_squared)))
+                if (a + ab * t - p).length < half + 1.5:
+                    return False
+            return True
+        tree_src = {}
+
+        def tree(seed, lod):
+            if (seed, lod) not in tree_src:
+                t = L.tree(seed, lod, bark, leaves)
+                K.hide([t])
+                tree_src[(seed, lod)] = t
+            return tree_src[(seed, lod)]
+        planted = 0
+        for _ in range(int(self.radius ** 2 * 0.03)):
+            a, d = r.uniform(0, 6.283), self.radius * math.sqrt(r.random())
+            x, y = c.x + d * math.cos(a), c.y + d * math.sin(a)
+            if fbm(x / 90, y / 90 + 3.0, 3) < -0.15 or not clear(x, y):
+                continue
+            tdist = (Vector((x, y, 0)) - cam).length
+            place(tree(r.randint(1, 3), 0 if tdist < 220 else 1), (x, y, -0.2), r.uniform(0, 6.28),
+                  r.uniform(0.5, 0.85), shadow=tdist < 600)
+            planted += 1
+        # and out to the hills, as cards
+        card = lib.get(('tree', 1), 'card', lambda lod: tree(1, 0))
+        card2 = lib.get(('tree', 2), 'card', lambda lod: tree(2, 0))
+        for _ in range(6000):
+            a, d = r.uniform(0, 6.283), r.uniform(self.radius + 20, 3200)
+            x, y = c.x + d * math.cos(a), c.y + d * math.sin(a)
+            if fbm(x / 260, y / 260 + 9.0, 3) < 0.05:
+                continue
+            place(r.choice((card, card2)), (x, y, self.ground(x, y) - 0.5), r.uniform(0, 6.28),
+                  r.uniform(0.9, 1.5), shadow=False)
+        print('MAP TOWN', n, 'houses', planted, 'trees', len(self.roads), 'roads', flush=True)
 
 
 # ---------------------------------------------------------------- jungle

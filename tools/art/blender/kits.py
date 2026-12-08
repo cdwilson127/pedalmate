@@ -13,6 +13,9 @@
 --what town-scene / jungle-scene
                 a road through a small New Zealand town / through jungle, at
                 golden hour, as a rider sees it.
+--what town-map --map <folder> --area <name> [--centre x,y] [--radius m]
+                a real town from the corridor's map data (its footprint and
+                road dumps), every house made by the generator, from the air.
 --quick         small and fast, for checking the script.
 
 Near-real look only. Textures come from the art pipeline
@@ -53,6 +56,23 @@ def golden(elev, az):
     sun.data.color = (1.0, 0.7, 0.45)
     sun.data.energy = 3.8
     return sun
+
+
+def crisp(energy=5.5, shadow=0.01, sky_fill=0.35):
+    """For small sets (sheets, close-ups): the sun lamp alone lights from the
+    sun's direction (the sky's own sun disc is light no shadow can stop), the
+    sky only fills the shade (`sky_fill` of its strength), and the shadows
+    are sharp. Not for the scenes: kilometre-long shadows at fine resolution
+    lose Eevee's GL context on SimRig."""
+    nodes = bpy.context.scene.world.node_tree.nodes
+    sky = next((n for n in nodes if n.type == 'TEX_SKY'), None)
+    if sky is not None and hasattr(sky, 'sun_disc'):
+        sky.sun_disc = False
+    nodes['Background'].inputs['Strength'].default_value *= sky_fill
+    sun = bpy.data.objects['sun']
+    sun.data.energy = energy
+    if hasattr(sun.data, 'shadow_maximum_resolution'):
+        sun.data.shadow_maximum_resolution = shadow
 
 
 def camera(pos, look, lens):
@@ -142,6 +162,7 @@ HOUSES = [
 
 def town_kit():
     golden(12, 235)
+    crisp()
     L.setup_render()
     pal = {'grass': L.material('ground', None, rough=0.95, tile=3.0, bump=0.5, macro=True)}
     houses = {}
@@ -153,6 +174,7 @@ def town_kit():
     furn = {
         'letterbox': piece('town', 'letterbox', lambda lod: T.letterbox(lod, 0)),
         'kerb-footpath': piece('town', 'kerb-footpath', lambda lod: T.kerb(lod), card=False),
+        'kerb-sump': piece('town', 'kerb-sump', lambda lod: T.kerb(lod, sump=True, name='kerb-sump'), card=False),
         'power-pole': piece('town', 'power-pole', lambda lod: T.power_pole(lod)[0]),
         'power-pole-transformer': piece('town', 'power-pole-transformer',
                                         lambda lod: T.power_pole(lod, transformer=True, name='power-pole-transformer')[0]),
@@ -189,7 +211,7 @@ def town_kit():
     # sheet 2: road furniture, on a stretch of kerb and footpath
     kerbs = []
     for k in range(6):
-        o = bpy.data.objects.new(f'kerb.{k}', furn['kerb-footpath'][0][0].data)
+        o = bpy.data.objects.new(f'kerb.{k}', furn['kerb-sump' if k == 2 else 'kerb-footpath'][0][0].data)
         o.location = (-10 + 4 * k, 0, 0)
         o.rotation_euler = (0, 0, -math.pi / 2)
         bpy.context.scene.collection.objects.link(o)
@@ -267,7 +289,8 @@ def town_parts():
 
 def town_close():
     """Three houses at full detail, close, as a rider at the kerb sees them."""
-    golden(13, 240)
+    golden(10, 200)
+    crisp()
     L.setup_render()
     floor(400, L.material('ground', None, rough=0.95, tile=3.0, bump=0.5, macro=True))
     made = []
@@ -295,6 +318,22 @@ def town_scene():
     render('town-scene')
 
 
+def town_map():
+    """A real town from the corridor's map data (--map <folder> --area <name>
+    [--centre x,y] [--radius m]), seen from the air at golden hour."""
+    golden(9, 230)
+    L.setup_render()
+    import scenes
+    cen = L.arg('centre')
+    M = scenes.MapTown(L.arg('map'), L.arg('area', 'arrowtown'),
+                       tuple(float(v) for v in cen.split(',')) if cen else None, float(L.arg('radius', '170')))
+    M.build(M.CAM)
+    K.glow_leaves()
+    L.haze()
+    camera(M.CAM, M.LOOK, 32)
+    render(f'town-map-{L.arg("area", "arrowtown")}')
+
+
 # ---------------------------------------------------------------- jungle
 
 PLANTS = ['palm-coconut', 'palm-nikau', 'tree-fern', 'banana', 'buttress-tree', 'vines',
@@ -304,6 +343,7 @@ PLANTS = ['palm-coconut', 'palm-nikau', 'tree-fern', 'banana', 'buttress-tree', 
 def jungle_kit():
     import jungle as J
     golden(12, 235)
+    crisp()
     L.setup_render()
     floor_mat = K.mat('forest-floor', 'forest-floor', None, tile=2.5, rough=0.95, normal=1.0)
     plants = {}
@@ -359,7 +399,7 @@ def main():
     for d in ('glb', 'cards'):
         os.makedirs(os.path.join(L.OUT, d), exist_ok=True)
     {'town': town_kit, 'jungle': jungle_kit, 'town-close': town_close, 'town-scene': town_scene,
-     'jungle-scene': jungle_scene}[L.WHAT]()
+     'jungle-scene': jungle_scene, 'town-map': town_map}[L.WHAT]()
 
 
 main()

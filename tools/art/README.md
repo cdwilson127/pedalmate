@@ -33,20 +33,47 @@ towns can be built from map data rather than modelled by hand.
 - `textures/kits.json`: the kits' textures (wall boards, corrugated iron,
   roof tiles, slate, brick, stone, concrete, timber, hedge; palm, fern,
   banana, rainforest and vine leaves; palm, tree-fern and rainforest bark;
-  forest floor). Run `make_textures.py --config kits.json`. A material's
-  `strength` sets how strongly its normal map is worked out.
-- `blender/kits.py --what town|jungle|town-scene|jungle-scene` (add
-  `--quick` for a small, fast test): builds a kit, exports every piece at
-  three levels of detail plus a far card to `<out>/glb/<piece>-lod0|lod1|lod2|card.glb`,
-  writes `<out>/<kit>-kit.json` (triangles for each) and renders the kit's
-  sheets; the `-scene` ones render a stretch of road at golden hour.
-  The far card is two crossed quads with a front and a side picture of the
-  full model (`<out>/cards/`). The kerb and the power lines run along the
-  road, so they have no card.
+  forest floor), made for the GPU renderer: 2048 px, and 4096 px for the
+  hero materials (`"hero": true`: weatherboard, corrugated iron, brick,
+  stone, rainforest bark, palm frond, banana leaf), which the image model
+  makes at 2048 and **Real-ESRGAN x2plus** (BSD-3-Clause) doubles. Run
+  `make_textures.py --config kits.json`. Each gives `-albedo` (sRGB),
+  `-normal` (+Y, OpenGL), `-height`, `-rough` and `-orm` (red occlusion,
+  green roughness, blue metal). A material's `strength` sets how strongly
+  its normal map is worked out, `rough` the middle of its roughness and
+  `metal` its metal (corrugated iron).
+- `blender/kits.py --what town|town-close|jungle|town-scene|jungle-scene`
+  (add `--quick` for a small, fast test): builds a kit, exports every piece
+  to `<out>/glb/<piece>.glb`, writes `<out>/<kit>-kit.json` (triangles for
+  each level) and renders the kit's sheets; `town-close` renders three
+  houses at full detail from the kerb, the `-scene` ones a stretch of road
+  at golden hour. The town kit also exports its parts (`town-parts.json`):
+  each style's window and door unit and 2.4 m runs of each garden boundary,
+  for a renderer that fits them to footprints itself.
+- The format the GPU renderer reads, one `.glb` per piece:
+  - nodes `<piece>-lod0`, `-lod1`, `-lod2` and `-card` (the far card: two
+    crossed quads with a front and a side picture of the full model, and a
+    normal map rendered from it, in `<out>/cards/`; the kerb, the power
+    lines and the parts have none); metres, y up as glTF has it;
+  - glTF metallic-roughness: albedo, normal and one packed ORM image used
+    for both occlusion and metallic-roughness; paint colours as
+    `baseColorFactor`; UV scale baked into the UVs (no texture transform,
+    no required extensions); cut-outs as `MASK` at 0.5;
+  - leaves add `KHR_materials_diffuse_transmission` and wind data in
+    `COLOR_0`: red how far the part sways (0 at the base, 1 at the tips),
+    green a phase per frond or strand so they don't move together, blue
+    leaf flutter (0 at the stem).
+  - `python check_glb.py <out>/glb` lists each file's nodes, triangles,
+    materials and wind ranges, and fails on what a strict loader refuses.
 - `blender/town.py`: `house(footprint, levels, style, seed, lod, front)`
   takes a map footprint (a polygon in metres), a level count and a style
   (`nz` weatherboard and corrugated iron, `brick`, `stone`) and returns the
   house, its garden fence or hedge, and where the gate and letterbox go.
+  `house_from_map(ring, height, front, style, seed)` takes the corridor's
+  map data as it comes: a height rather than levels (under 6.5 m one level,
+  under 9.5 m two, else three) and the seed from the outline's centre, so a
+  house is the same every ride. `unit(style, kind, lod)` is one window or
+  door on its own.
   - The house is built square to the footprint's main direction (its
     smallest bounding rectangle). Outlines with near-square corners are
     snapped square and split into rectangles, largest first: the largest
@@ -60,20 +87,24 @@ towns can be built from map data rather than modelled by hand.
     stone wall). The front door goes on the longest wall facing the road;
     NZ houses on a long enough front get a bullnose veranda.
   - Everything that must match between levels of detail is picked once
-    from the seed. Level 0 cuts real openings with reveals, sills and
-    frames; level 1 puts the windows on the wall; level 2 is the walls and
-    roof as plain faces with dark panes for windows.
+    from the seed. Level 0 cuts real openings with reveals, sills, framed
+    joinery, glazing bars, facings, curtains and panelled doors, and adds
+    corner boards, ridge caps, downpipes, a TV aerial on some and turned
+    veranda posts; level 1 puts the windows on the wall; level 2 is the
+    walls and roof as plain faces with dark panes for windows.
   - Road furniture: letterbox, kerb and footpath (4 m piece), power pole
     (with a transformer on some) and the lines between poles, NZ 50 sign,
     street lamp.
 - `blender/jungle.py`: coconut palm, nikau palm, tree fern, banana,
   buttress-root canopy tree (with lianas and bird's-nest ferns), hanging
   vines, and three undergrowth clumps (taro, fern, shrub).
+  Each frond, leaf and strand is its own part for the wind data.
 - `blender/scenes.py`: the two scenes. Each piece picks its level by
   distance (by default level 0 nearer than 60 m, level 1 to 160 m, level 2
   to 420 m, then the card); far land and cards cast no shadow.
-- `blender/kit_common.py`: the shared mesh and material helpers, far
-  cards, export and triangle counts.
+- `blender/kit_common.py`: the shared mesh and material helpers (wind
+  data, the glTF material layout), far cards, export (`export_piece`, then
+  `fix_glb` for leaf transmission) and triangle counts.
 
 `page.py ... --kits <out>` adds the kits' scenes, sheets, triangle tables
 and textures to the look-dev page.
@@ -110,9 +141,15 @@ ssh simrig-render "powershell -NoProfile -ExecutionPolicy Bypass -File C:\llm\la
    (about 2 s a texture on the 9070 XT).
 3. Render, e.g.
    `blender -b --factory-startup -P tools\art\blender\lookdev.py -- --tex C:\pedalmate-art\textures --out C:\pedalmate-art\renders --what scene --style real --time sunset --engine cycles`.
-4. Kits: `make_textures.py C:\pedalmate-art\textures --config kits.json`,
-   then for each of `town`, `jungle`, `town-scene`, `jungle-scene`:
-   `blender -b --factory-startup -P tools\art\blender\kits.py -- --tex C:\pedalmate-art\textures --out C:\pedalmate-art\kits --what town`.
+4. Kits: download Real-ESRGAN x2plus (the `upscale` entry in
+   `textures/kits.json`: address and SHA-256) into
+   `ComfyUI\models\upscale_models\` and check its SHA-256, then
+   `make_textures.py C:\pedalmate-art\textures --config kits.json` (about
+   60 s a 2048 px texture and two minutes a 4096 px one on the 9070 XT),
+   then for each of `town`, `town-close`, `jungle`, `town-scene`,
+   `jungle-scene`:
+   `blender -b --factory-startup -P tools\art\blender\kits.py -- --tex C:\pedalmate-art\textures --out C:\pedalmate-art\kits --what town`,
+   and `python -I tools\art\check_glb.py C:\pedalmate-art\kits\glb`.
 5. Page: `python page.py C:\pedalmate-art\renders C:\pedalmate-art\textures <out> --kits C:\pedalmate-art\kits`.
 
 Processes started over SSH end with the session, so start long jobs
@@ -126,4 +163,5 @@ detached (`Invoke-CimMethod Win32_Process Create`).
   CHORD (research only). TRELLIS.2 (image to 3D) needs an NVIDIA card, so
   this round models everything in Blender; try TRELLIS.2 on the 5080 later
   and check its image-encoder licence before shipping anything from it.
+- Real-ESRGAN x2plus (the hero textures' upscale): BSD-3-Clause.
 - Tree, wall and grass shapes are made by the script: no outside assets.
