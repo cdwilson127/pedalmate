@@ -648,6 +648,15 @@ impl GpuWorld {
         self.gl.lock().map(|g| g.land_uploads).unwrap_or(0)
     }
 
+    /// What arrived on the graphics card since the last call, in plain
+    /// words (for `--bench`).
+    pub fn take_events(&self) -> Vec<String> {
+        self.gl
+            .lock()
+            .map(|mut g| std::mem::take(&mut g.events))
+            .unwrap_or_default()
+    }
+
     /// Milliseconds the computer spent on the last frame: preparing it, and
     /// issuing its drawing commands (for `--bench`).
     pub fn cpu_ms(&self) -> (f32, f32) {
@@ -1665,6 +1674,11 @@ struct GlState {
     paint_ms: f32,
     /// How many times the land has been uploaded (for `--bench`).
     land_uploads: u32,
+    /// What arrived on the graphics card since the benchmark last asked:
+    /// uploads and new buffers, to name the cause of a slow frame.
+    events: Vec<String>,
+    /// Whether the cards of distant trees have been drawn yet.
+    cards_drawn: bool,
     /// The land as drawn, for where shadows fall on it.
     land: Option<Arc<TerrainData>>,
     /// GPU timestamps around egui's drawing and the 3D view (for `--bench`).
@@ -2430,6 +2444,7 @@ impl GlState {
         if self.grass_for == Some(quality) {
             return Ok(());
         }
+        self.events.push("the grass".into());
         unsafe {
             for b in self.grass.drain(..).chain(self.grass_ring.drain(..)) {
                 gl.delete_vertex_array(b.vao);
@@ -2897,6 +2912,11 @@ impl GlState {
             }
             gl.bind_texture(glow::TEXTURE_2D, None);
             self.card_upload.push(tex);
+            self.events.push(format!(
+                "tree picture {} of {}",
+                self.card_upload.len(),
+                3 * atlases.len()
+            ));
             if self.card_upload.len() < 3 * atlases.len() {
                 return;
             }
@@ -2919,6 +2939,10 @@ impl GlState {
         let Some(tex) = self.card_tex.clone() else {
             return;
         };
+        if !self.cards_drawn {
+            self.cards_drawn = true;
+            self.events.push("distant trees first drawn".into());
+        }
         unsafe {
             let p = self.programs.get_mut(program).unwrap();
             p.v3(gl, "u_face", face);
@@ -3446,6 +3470,7 @@ impl GlState {
                     return;
                 }
             }
+            self.events.push(format!("the {w}x{h} drawing buffers"));
             if let Some(t) = self.targets.take() {
                 Self::delete_targets(gl, t);
             }
@@ -3479,6 +3504,7 @@ impl GlState {
         if self.shadow_maps.as_ref().is_some_and(|s| s.res == res) {
             return Ok(());
         }
+        self.events.push("the shadow maps".into());
         unsafe {
             if let Some(s) = self.shadow_maps.take() {
                 for k in 0..2 {
@@ -4152,10 +4178,12 @@ impl GlState {
                     // Without it the bike is still drawn.
                     self.skin_tried = true;
                     self.skin = Self::upload_skin(gl, skin).ok();
+                    self.events.push("the rider's body".into());
                 }
             }
             if let Some(t) = &f.terrain {
                 self.land_uploads += 1;
+                self.events.push("the land".into());
                 self.land = Some(t.clone());
                 if let Err(e) = self.upload_terrain(gl, t) {
                     self.error = Some(e);
@@ -4165,12 +4193,14 @@ impl GlState {
             if let Some(far) = &f.far {
                 self.far_data = Some(far.clone());
                 self.far_origin = (f64::NAN, f64::NAN);
+                self.events.push("the distant land and mountains".into());
                 if let Err(e) = self.upload_mountains(gl, &far.mountains) {
                     self.error = Some(e);
                     return;
                 }
             }
             if self.far_data.is_some() && self.far_origin != f.origin {
+                self.events.push("the distant land moved".into());
                 if let Err(e) = self.upload_far(gl, f.origin) {
                     self.error = Some(e);
                     return;

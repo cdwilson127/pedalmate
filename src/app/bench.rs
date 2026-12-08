@@ -19,12 +19,20 @@ impl App {
         ctx.request_repaint();
         let now = Instant::now();
         let elapsed = now.duration_since(b.start).as_secs_f64();
+        // What reached the graphics card in the frame just shown.
+        let events = self.gpu.take_events();
         if elapsed < Bench::WARM_UP {
             // Once the land is there, a frame much slower than the rest is a
             // stutter worth reporting, though not measured with the rest.
             if self.gpu.land_ready() {
                 let ms = now.duration_since(b.last).as_secs_f32() * 1000.0;
-                b.warm.push((elapsed as f32, ms));
+                b.warm.push(WarmFrame {
+                    t: elapsed as f32,
+                    ms,
+                    cpu: b.last_cpu,
+                    gpu: gpu_ms.map_or(0.0, |g| g.iter().sum()),
+                    events,
+                });
             }
             b.last = now;
             return;
@@ -101,10 +109,22 @@ pub(super) struct Bench {
     /// The computer's latest timings (as in `cpu`).
     last_cpu: [f32; 4],
     measuring: bool,
-    /// Frames of the warm-up once the land was built: when, and how long.
-    warm: Vec<(f32, f32)>,
+    /// Frames of the warm-up once the land was built.
+    warm: Vec<WarmFrame>,
     /// Where along the route the ride started (`--km`).
     pub(super) from_km: f64,
+}
+
+/// One frame of the warm-up, and what reached the graphics card in it.
+struct WarmFrame {
+    /// Seconds since the benchmark began.
+    t: f32,
+    /// Milliseconds since the frame before.
+    ms: f32,
+    /// As in [`BenchRow`].
+    cpu: [f32; 4],
+    gpu: f32,
+    events: Vec<String>,
 }
 
 /// One measured frame.
@@ -295,20 +315,51 @@ impl Bench {
     /// Frames of the warm-up (once the land was built, before measuring)
     /// over 50 ms: a stutter while things made in the background arrive.
     fn warm_up_stutters(&self) -> String {
-        let slow: Vec<&(f32, f32)> = self.warm.iter().filter(|w| w.1 > 50.0).collect();
-        let Some(worst) = slow.iter().max_by(|a, b| a.1.total_cmp(&b.1)) else {
+        let slow: Vec<usize> = (0..self.warm.len())
+            .filter(|&i| self.warm[i].ms > 50.0)
+            .collect();
+        let Some(&worst) = slow
+            .iter()
+            .max_by(|&&a, &&b| self.warm[a].ms.total_cmp(&self.warm[b].ms))
+        else {
             return format!(
                 "Warm-up (first {:.0} s, not measured above): no frame over 50 ms\n",
                 Bench::WARM_UP
             );
         };
-        format!(
+        let mut out = format!(
             "Warm-up (first {:.0} s, not measured above): {} frames over 50 ms, the slowest {:.0} ms at {:.1} s\n",
             Bench::WARM_UP,
             slow.len(),
-            worst.1,
-            worst.0,
-        )
+            self.warm[worst].ms,
+            self.warm[worst].t,
+        );
+        // The slowest few, in order, each with the frame before it: what
+        // the computer and graphics card spent, and what arrived.
+        let mut worst: Vec<usize> = slow.clone();
+        worst.sort_by(|&a, &b| self.warm[b].ms.total_cmp(&self.warm[a].ms));
+        worst.truncate(6);
+        worst.sort();
+        let line = |w: &WarmFrame| {
+            let what = if w.events.is_empty() {
+                "nothing new".to_string()
+            } else {
+                summarise(&w.events)
+            };
+            format!(
+                "    {:5.2} s {:5.0} ms: app {:.0}, preparing {:.0}, drawing commands {:.0}, showing {:.0}; card {:.0} ms; arrived: {what}\n",
+                w.t, w.ms, w.cpu[0], w.cpu[1], w.cpu[2], w.cpu[3], w.gpu,
+            )
+        };
+        let mut shown = None;
+        for i in worst {
+            if i > 0 && shown != Some(i - 1) {
+                out += &format!("  before{}", line(&self.warm[i - 1]));
+            }
+            out += &format!("  SLOW  {}", line(&self.warm[i]));
+            shown = Some(i);
+        }
+        out
     }
 
     /// What the frames that missed the screen's pace had around them.
@@ -384,6 +435,23 @@ impl Bench {
         }
         out
     }
+}
+
+/// Events in a few words, runs of tree pictures counted as one.
+fn summarise(events: &[String]) -> String {
+    let trees = events
+        .iter()
+        .filter(|e| e.starts_with("tree picture "))
+        .count();
+    let mut out: Vec<String> = events
+        .iter()
+        .filter(|e| !e.starts_with("tree picture ") || trees == 1)
+        .cloned()
+        .collect();
+    if trees > 1 {
+        out.push(format!("{trees} tree pictures"));
+    }
+    out.join(", ")
 }
 
 #[cfg(test)]
