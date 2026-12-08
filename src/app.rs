@@ -398,7 +398,7 @@ impl App {
         let sound = Sound::new(paths.data.join("sounds"), store.settings.volume);
         let dev = devices::spawn(cc.egui_ctx.clone());
         let s = &store.settings;
-        dev.send(Cmd::SetMass(s.rider_kg + s.bike_kg));
+        dev.send(Cmd::SetMass(s.trainer_mass()));
         if !s.auto_connect.is_empty() {
             dev.send(Cmd::AutoConnect(s.auto_connect.clone()));
         }
@@ -1215,7 +1215,13 @@ impl App {
             trainer_speed: s.trainer_speed,
             drafting: s.drafting,
             flat_workouts: s.flat_workouts,
-        };
+        }
+        // Your bike and wheels: a little lighter or slipperier (the pacer
+        // rides them too). Trainer speed does not use them.
+        .with_gear(crate::catalogue::gear(
+            self.worn.frame_id(),
+            self.worn.wheels_id(),
+        ));
         self.ride.gear = self.gears_on().then(|| crate::gears::clamp(s.gear));
         let route = &self.routes[self.route_idx];
         let before = self.ride.workout_time() as f32;

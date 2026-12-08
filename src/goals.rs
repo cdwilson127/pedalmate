@@ -251,6 +251,8 @@ mod tests {
             reactions_sent: 0,
             workout_done: false,
             route_done: false,
+            frame: None,
+            wheels: None,
         }
     }
 

@@ -202,7 +202,10 @@ the Release workflow run and look again a few minutes later.
   frames and wheels, their pinned ids, and what unlocks each (a level or an
   award). Unlocks are worked out from `Progress` every time (`Reach`,
   `allowed`, `newly_open`), never stored; `Look::from_seed` is a random look
-  for crowds. `Settings::worn_choices` and `worn_to` are what is worn today:
+  for crowds. Frames and wheels also carry `kg` and `drag` (`Gear`, `gear()`);
+  today's four are neutral, +0 kg and x1, and the pinned tests keep them so. `Physics::with_gear`
+  applies them to you, the pacer and virtual riders; `effect` and `describe` work the
+  Garage's lines out with `virtual_speed` itself `Settings::worn_choices` and `worn_to` are what is worn today:
   a locked saved choice stays saved and comes back when unlocked, and
   `App::refresh_worn` keeps `App::worn` for the ride, the preview and the wire
 - `src/app/garage.rs`: Settings → Profile → Garage: tiles for the jersey

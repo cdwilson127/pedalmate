@@ -220,6 +220,8 @@ impl App {
         let zones = self.store.settings.hr_zones();
         let mut summary = self.ride.summary(ftp, &zones, file.display().to_string());
         summary.route_id = Some(self.routes[self.route_idx].id.clone());
+        summary.frame = Some(self.worn.frame_id());
+        summary.wheels = Some(self.worn.wheels_id());
         self.ride_extras().apply(&mut summary);
         self.tick_off_plan(
             summary.workout_id.as_deref(),

@@ -317,6 +317,32 @@ fn tiles(
     changed
 }
 
+/// What a frame or a wheel set does, in words, by the same physics the ride
+/// uses (`catalogue::describe`): "Aero: rides as today's bikes do".
+fn effect_line(kind: Kind, item: &Item) -> String {
+    let g = match kind {
+        Kind::Frame => catalogue::gear(item.id, 0),
+        _ => catalogue::gear(catalogue::CLASSIC, item.id),
+    };
+    format!("{}: {}", item.name, catalogue::describe(g))
+}
+
+/// The same for the frame and wheels being worn together.
+fn setup_line(s: &Settings, reach: &Reach) -> String {
+    let (_, frame, wheels) = s.worn_choices(reach);
+    format!(
+        "Your setup: {}",
+        catalogue::describe(catalogue::gear(frame, wheels))
+    )
+}
+
+/// A line for each frame or wheel set, under its tiles.
+fn effect_lines(ui: &mut egui::Ui, kind: Kind) {
+    for item in kind.items() {
+        ui.label(RichText::new(effect_line(kind, item)).color(theme::TEXT_FAINT));
+    }
+}
+
 /// The Garage's rows. True when something was chosen. `hover` is set to
 /// the tile under the pointer (for the preview), or left alone if none.
 pub(super) fn garage(
@@ -344,9 +370,13 @@ pub(super) fn garage(
     ui.add_space(6.0);
     ui.label(RichText::new("Frame").color(theme::TEXT_DIM));
     changed |= tiles(ui, icons, s, reach, Kind::Frame, hover);
+    effect_lines(ui, Kind::Frame);
     ui.add_space(6.0);
     ui.label(RichText::new("Wheels").color(theme::TEXT_DIM));
     changed |= tiles(ui, icons, s, reach, Kind::Wheels, hover);
+    effect_lines(ui, Kind::Wheels);
+    ui.add_space(4.0);
+    ui.label(RichText::new(setup_line(s, reach)).color(theme::TEXT_DIM));
     changed
 }
 
@@ -375,6 +405,40 @@ mod tests {
                 assert!(lo < 0.1 && hi > 0.9, "{}: {lo}..{hi}", item.name);
             }
         }
+    }
+
+    /// The Garage's words are the physics' numbers, not their own.
+    #[test]
+    fn the_lines_say_what_the_physics_does() {
+        use catalogue::{gear, CLASSIC, CLIMBING};
+        let frame = |id: u8| effect_line(Kind::Frame, Kind::Frame.get(id).unwrap());
+        let wheels = |id: u8| effect_line(Kind::Wheels, Kind::Wheels.get(id).unwrap());
+        assert_eq!(frame(1), "Aero: rides as today's bikes do");
+        assert_eq!(wheels(2), "Deep carbon: rides as today's bikes do");
+        assert_eq!(
+            frame(CLIMBING),
+            format!("Climbing: {}", catalogue::describe(gear(CLIMBING, 0)))
+        );
+        assert!(frame(CLIMBING).contains("faster up a 7% climb"));
+        assert!(frame(CLIMBING).contains("more effort at 35 km/h"));
+        assert_eq!(
+            wheels(3),
+            format!("Climbing wheels: {}", catalogue::describe(gear(CLASSIC, 3)))
+        );
+        // The whole setup, worn: a rider with the awards and the climbing
+        // pair; and one without them, whose choice stands in as today's.
+        let mut s = Settings::default();
+        s.set_frame(CLIMBING);
+        s.wheels = Some(3);
+        let all = Reach::new(1, &["climb_ride_1000", "climb_8848"]);
+        assert_eq!(
+            setup_line(&s, &all),
+            format!("Your setup: {}", catalogue::describe(gear(CLIMBING, 3)))
+        );
+        assert_eq!(
+            setup_line(&s, &Reach::new(1, &[])),
+            "Your setup: rides as today's bikes do"
+        );
     }
 
     #[test]

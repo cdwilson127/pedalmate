@@ -7,11 +7,15 @@
 //! rider's level and awards every time (`Reach`), so it cannot get out of
 //! step with them. Names are invented, and so are the designs.
 //!
-//! How a frame or a wheel set rides is not here: every choice rides as the
-//! classic or aero bike always has.
+//! How a frame or a wheel set rides is here too: a mass change in kg and a
+//! drag factor (`Gear`). Today's four (classic and aero frames, shallow alloy
+//! and deep wheels) are neutral: +0 kg, drag x1.000, so they ride as they
+//! always have. Only the climbing frame and the two newer wheel sets differ,
+//! by about 1 to 1.5 per cent in all (see `effect`).
 
 use crate::awards;
 use crate::earn::Progress;
+use crate::ride::{virtual_speed, Physics};
 use crate::xp;
 
 /// What opens an item.
@@ -37,16 +41,37 @@ impl Unlock {
     }
 }
 
-/// One thing to wear or ride.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// One thing to wear or ride. `kg` and `drag` are how a frame or a wheel set
+/// rides: its mass change in kg and the factor it puts on the rider's `cda`
+/// (a jersey design has neither).
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Item {
     pub id: u8,
     pub name: &'static str,
     pub unlock: Unlock,
+    pub kg: f32,
+    pub drag: f32,
 }
 
 const fn item(id: u8, name: &'static str, unlock: Unlock) -> Item {
-    Item { id, name, unlock }
+    Item {
+        id,
+        name,
+        unlock,
+        kg: 0.0,
+        drag: 1.0,
+    }
+}
+
+/// `item` that rides differently from today's bikes.
+const fn rides(id: u8, name: &'static str, unlock: Unlock, kg: f32, drag: f32) -> Item {
+    Item {
+        id,
+        name,
+        unlock,
+        kg,
+        drag,
+    }
 }
 
 use Unlock::{Award, Level};
@@ -67,21 +92,25 @@ pub const DESIGNS: [Item; 10] = [
     item(9, "Halves", Award("others_50")),
 ];
 
-/// The frames: today's two for everyone, and a light climbing frame.
+/// The frames: today's two for everyone (neutral, as always), and a light
+/// climbing frame: 0.7 kg lighter, 0.9 per cent more drag.
 pub const FRAMES: [Item; 3] = [
     item(0, "Classic", Level(1)),
     item(1, "Aero", Level(1)),
-    item(2, "Climbing", Award("climb_ride_1000")),
+    rides(2, "Climbing", Award("climb_ride_1000"), -0.7, 1.009),
 ];
 
 /// The wheels: today's two for everyone (the classic bike's shallow alloy
 /// and the aero bike's deep ones), a 30 mm carbon pair and light
-/// low-profile climbing wheels. Any wheels fit any frame.
+/// low-profile climbing wheels. Any wheels fit any frame. The carbon pair
+/// sits about halfway between today's and the climbing wheels: 0.3 kg
+/// lighter and 0.4 per cent more drag, against the climbing wheels' 0.6 kg
+/// and 0.7 per cent.
 pub const WHEELS: [Item; 4] = [
     item(0, "Shallow alloy", Level(1)),
-    item(1, "30 mm carbon", Level(12)),
+    rides(1, "30 mm carbon", Level(12), -0.3, 1.004),
     item(2, "Deep carbon", Level(1)),
-    item(3, "Climbing wheels", Award("climb_8848")),
+    rides(3, "Climbing wheels", Award("climb_8848"), -0.6, 1.007),
 ];
 
 /// The frame ids by name, as the kit block and the drawing code have them.
@@ -119,6 +148,128 @@ pub fn default_wheels(frame: u8) -> u8 {
     match frame {
         CLASSIC | CLIMBING => 0,
         _ => 2,
+    }
+}
+
+/// What a frame and wheels do to the physics together: kg added to the
+/// bike's mass, and the factor on the rider's `cda`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Gear {
+    pub kg: f32,
+    pub drag: f32,
+}
+
+impl Gear {
+    /// Today's bikes: no change.
+    pub const NEUTRAL: Gear = Gear { kg: 0.0, drag: 1.0 };
+}
+
+/// The gear of a frame and a set of wheels. An id this app does not have
+/// rides as today's bikes do.
+pub fn gear(frame: u8, wheels: u8) -> Gear {
+    let of = |k: Kind, id: u8| k.get(id).map_or((0.0, 1.0), |i| (i.kg, i.drag));
+    let (fk, fd) = of(Kind::Frame, frame);
+    let (wk, wd) = of(Kind::Wheels, wheels);
+    Gear {
+        kg: fk + wk,
+        drag: fd * wd,
+    }
+}
+
+/// The flat road speed and the climb the effects are worked out at, and the
+/// rider they are worked out for.
+const FLAT_KMH: f64 = 35.0;
+const CLIMB_PERCENT: f64 = 7.0;
+const CLIMB_WATTS: f32 = 300.0;
+
+/// A rider of 75 kg on a 9 kg bike, `cda` 0.32, `crr` 0.004: the defaults.
+fn reference(g: Gear) -> Physics {
+    Physics {
+        mass: 75.0 + 9.0,
+        cda: 0.32,
+        crr: 0.004,
+        trainer_speed: false,
+        drafting: false,
+        flat_workouts: false,
+    }
+    .with_gear(g)
+}
+
+/// What gear does against today's bikes, by the physics of `virtual_speed`
+/// itself: how much faster up a 7 % climb at 300 W, and how much more
+/// power 35 km/h on the flat takes. Both in per cent: plus is faster, or
+/// more power.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Effect {
+    pub climb_pct: f64,
+    pub flat_pct: f64,
+}
+
+/// The speed `virtual_speed` settles at (m/s).
+fn steady_speed(power: f32, grade: f64, phys: &Physics) -> f64 {
+    let (mut lo, mut hi) = (1.5, 30.0);
+    for _ in 0..60 {
+        let v = (lo + hi) / 2.0;
+        if virtual_speed(v, power, grade, phys, 1.0) > v {
+            lo = v;
+        } else {
+            hi = v;
+        }
+    }
+    (lo + hi) / 2.0
+}
+
+/// The power (W) that holds `speed` m/s on a flat road.
+fn steady_power(speed: f64, phys: &Physics) -> f64 {
+    let (mut lo, mut hi) = (0.0f32, 2000.0f32);
+    for _ in 0..60 {
+        let p = (lo + hi) / 2.0;
+        if virtual_speed(speed, p, 0.0, phys, 1.0) > speed {
+            hi = p;
+        } else {
+            lo = p;
+        }
+    }
+    ((lo + hi) / 2.0) as f64
+}
+
+pub fn effect(g: Gear) -> Effect {
+    let (base, with) = (reference(Gear::NEUTRAL), reference(g));
+    let flat = FLAT_KMH / 3.6;
+    Effect {
+        climb_pct: (steady_speed(CLIMB_WATTS, CLIMB_PERCENT, &with)
+            / steady_speed(CLIMB_WATTS, CLIMB_PERCENT, &base)
+            - 1.0)
+            * 100.0,
+        flat_pct: (steady_power(flat, &with) / steady_power(flat, &base) - 1.0) * 100.0,
+    }
+}
+
+/// `effect` in words, to the nearest half per cent: "about 1% faster up a
+/// 7% climb, about 1% more effort at 35 km/h".
+pub fn describe(g: Gear) -> String {
+    let e = effect(g);
+    let half = |x: f64| (x * 2.0).round() / 2.0;
+    let (climb, flat) = (half(e.climb_pct), half(e.flat_pct));
+    let mut parts = Vec::new();
+    if climb != 0.0 {
+        let how = if climb > 0.0 { "faster" } else { "slower" };
+        parts.push(format!(
+            "about {}% {how} up a {CLIMB_PERCENT}% climb",
+            climb.abs()
+        ));
+    }
+    if flat != 0.0 {
+        let how = if flat > 0.0 { "more" } else { "less" };
+        parts.push(format!(
+            "about {}% {how} effort at {FLAT_KMH} km/h",
+            flat.abs()
+        ));
+    }
+    if parts.is_empty() {
+        "rides as today's bikes do".to_string()
+    } else {
+        parts.join(", ")
     }
 }
 
@@ -247,6 +398,180 @@ mod tests {
             assert_eq!(ids(k.items()), (0..n).collect::<Vec<_>>(), "{k:?}");
         }
         assert_eq!((CLASSIC, AERO, CLIMBING), (0, 1, 2));
+    }
+
+    /// The numbers are what riders feel: change one on purpose, with the
+    /// targets below.
+    #[test]
+    fn the_gear_numbers_are_pinned() {
+        let line = |items: &[Item]| {
+            items
+                .iter()
+                .map(|i| format!("{}={}kg x{}", i.name, i.kg, i.drag))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        assert_eq!(
+            line(&FRAMES),
+            "Classic=0kg x1, Aero=0kg x1, Climbing=-0.7kg x1.009"
+        );
+        assert_eq!(
+            line(&WHEELS),
+            "Shallow alloy=0kg x1, 30 mm carbon=-0.3kg x1.004, Deep carbon=0kg x1, \
+             Climbing wheels=-0.6kg x1.007"
+        );
+        // Jersey designs have no weight or drag.
+        assert!(DESIGNS.iter().all(|d| d.kg == 0.0 && d.drag == 1.0));
+    }
+
+    fn base() -> Physics {
+        Physics {
+            mass: 75.0 + 9.0,
+            cda: 0.32,
+            crr: 0.004,
+            trainer_speed: false,
+            drafting: false,
+            flat_workouts: false,
+        }
+    }
+
+    /// Anyone on today's gear rides exactly as before, to the last digit.
+    #[test]
+    fn todays_four_pairings_ride_exactly_as_before() {
+        for (frame, wheels) in [(CLASSIC, 0), (CLASSIC, 2), (AERO, 0), (AERO, 2)] {
+            let g = gear(frame, wheels);
+            assert_eq!(g.kg.to_bits(), 0.0f32.to_bits());
+            assert_eq!(g.drag.to_bits(), 1.0f32.to_bits());
+            for (rider, bike, cda) in [(75.0f32, 9.0f32, 0.32f32), (63.4, 7.3, 0.287)] {
+                let before = Physics {
+                    mass: rider + bike,
+                    cda,
+                    ..base()
+                };
+                let now = before.with_gear(g);
+                assert_eq!(now.mass.to_bits(), before.mass.to_bits());
+                assert_eq!(now.cda.to_bits(), before.cda.to_bits());
+                for (v, w, grade) in [(5.0, 250.0, 3.0), (9.7, 210.0, 0.0), (12.0, 0.0, -4.0)] {
+                    assert_eq!(
+                        virtual_speed(v, w, grade, &now, 0.1).to_bits(),
+                        virtual_speed(v, w, grade, &before, 0.1).to_bits()
+                    );
+                }
+            }
+        }
+    }
+
+    /// Steady speed on a hill and power on the flat by their own force
+    /// balance, written out again here and not by `virtual_speed`.
+    fn by_hand(g: Gear) -> (f64, f64) {
+        let m = 84.0 + g.kg as f64;
+        let cda = 0.32 * g.drag as f64;
+        let force = |v: f64, grade: f64| {
+            let th = (grade / 100.0).atan();
+            m * 9.81 * (th.sin() + 0.004 * th.cos()) + 0.5 * 1.204 * cda * v * v
+        };
+        let (mut lo, mut hi) = (1.5, 30.0);
+        for _ in 0..80 {
+            let v = (lo + hi) / 2.0;
+            if 300.0 * 0.97 / v > force(v, 7.0) {
+                lo = v;
+            } else {
+                hi = v;
+            }
+        }
+        let v = 35.0 / 3.6;
+        (lo, force(v, 0.0) * v / 0.97)
+    }
+
+    #[test]
+    fn the_climbing_setup_meets_the_targets() {
+        let (v0, p0) = by_hand(Gear::NEUTRAL);
+        let both = gear(CLIMBING, 3);
+        let (v, p) = by_hand(both);
+        let (climb, flat) = ((v / v0 - 1.0) * 100.0, (p / p0 - 1.0) * 100.0);
+        // About 1 to 1.5 per cent, each way, within half a point.
+        assert!((0.75..=1.75).contains(&climb), "climb {climb:.2}%");
+        assert!((0.75..=1.75).contains(&flat), "flat {flat:.2}%");
+        // `effect` is the same sum done with `virtual_speed`.
+        let e = effect(both);
+        assert!((e.climb_pct - climb).abs() < 0.02, "{e:?}");
+        assert!((e.flat_pct - flat).abs() < 0.02, "{e:?}");
+    }
+
+    #[test]
+    fn the_carbon_pair_sits_about_halfway_and_no_swap_is_big() {
+        let climbing = effect(gear(CLASSIC, 3));
+        let carbon = effect(gear(CLASSIC, 1));
+        for (mid, full) in [
+            (carbon.climb_pct, climbing.climb_pct),
+            (carbon.flat_pct, climbing.flat_pct),
+        ] {
+            assert!(mid > 0.3 * full && mid < 0.7 * full, "{mid} of {full}");
+        }
+        for frame in 0..FRAMES.len() as u8 {
+            for wheels in 0..WHEELS.len() as u8 {
+                for g in [gear(frame, 0), gear(CLASSIC, wheels)] {
+                    let e = effect(g);
+                    assert!(e.climb_pct.abs() <= 1.5 && e.flat_pct.abs() <= 1.5, "{e:?}");
+                }
+            }
+        }
+    }
+
+    /// Light is not free: whatever climbs best costs on the flat.
+    #[test]
+    fn no_setup_is_best_on_both_the_flat_and_the_climb() {
+        let all: Vec<(u8, u8, Effect)> = (0..FRAMES.len() as u8)
+            .flat_map(|f| (0..WHEELS.len() as u8).map(move |w| (f, w)))
+            .map(|(f, w)| (f, w, effect(gear(f, w))))
+            .collect();
+        let best_climb = all.iter().map(|x| x.2.climb_pct).fold(f64::MIN, f64::max);
+        let best_flat = all.iter().map(|x| x.2.flat_pct).fold(f64::MAX, f64::min);
+        assert!(best_climb > 1.0 && best_flat.abs() < 1e-9);
+        for (f, w, e) in &all {
+            assert!(
+                !(e.climb_pct > best_climb - 1e-6 && e.flat_pct < best_flat + 1e-6),
+                "frame {f} wheels {w} is best on both"
+            );
+        }
+    }
+
+    #[test]
+    fn the_garage_says_what_the_physics_does() {
+        assert_eq!(describe(Gear::NEUTRAL), "rides as today's bikes do");
+        for (frame, wheels) in [(CLASSIC, 0), (AERO, 2)] {
+            assert_eq!(describe(gear(frame, wheels)), describe(Gear::NEUTRAL));
+        }
+        assert_eq!(
+            describe(gear(CLIMBING, 3)),
+            "about 1% faster up a 7% climb, about 1% more effort at 35 km/h"
+        );
+        assert_eq!(
+            describe(gear(CLASSIC, 1)),
+            "about 0.5% faster up a 7% climb, about 0.5% more effort at 35 km/h"
+        );
+        // Every line is the effect, to the half per cent, in the right words.
+        for f in &FRAMES {
+            for w in &WHEELS {
+                let g = gear(f.id, w.id);
+                let (e, text) = (effect(g), describe(g));
+                let half = |x: f64| (x * 2.0).round() / 2.0;
+                assert_eq!(
+                    text.contains("faster"),
+                    half(e.climb_pct) > 0.0,
+                    "{text}: {e:?}"
+                );
+                assert_eq!(text.contains("more effort"), half(e.flat_pct) > 0.0);
+                assert!(!text.contains("slower") && !text.contains("less effort"));
+                let shown = format!("{}%", half(e.climb_pct));
+                assert_eq!(text.contains(&shown), half(e.climb_pct) != 0.0, "{text}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_unknown_id_rides_as_today() {
+        assert_eq!(gear(99, 99), Gear::NEUTRAL);
     }
 
     #[test]
