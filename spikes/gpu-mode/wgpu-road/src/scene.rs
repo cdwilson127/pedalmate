@@ -434,39 +434,60 @@ pub struct Thing {
 pub fn place_trees(land: &Land, extent: f32) -> Vec<Thing> {
     let mut rng = Rng::new(7);
     let mut out = Vec::new();
-    let cell = 5.0;
+    let cell = 6.0;
     let n = (extent * 2.0 / cell) as i32;
+    let try_at = |x: f32, z: f32, scale: f32, rng: &mut Rng, out: &mut Vec<Thing>| {
+        let m = land.mask(x, z);
+        if (m[0] as f32 / 255.0 * 64.0) < 9.5 {
+            return;
+        }
+        let h = land.height(x, z);
+        // Slope and tree line.
+        let hx = land.height(x + 2.0, z) - land.height(x - 2.0, z);
+        let hz = land.height(x, z + 2.0) - land.height(x, z - 2.0);
+        if (hx * hx + hz * hz).sqrt() / 4.0 > 0.9 || h > 1100.0 {
+            return;
+        }
+        out.push(Thing {
+            pos: [x, h - 0.15, z],
+            scale,
+            yaw: rng.next() * std::f32::consts::TAU,
+            kind: (rng.next() * 2.999) as u32,
+            seed: rng.next(),
+            _pad: 0.0,
+        });
+    };
     for zi in 0..n {
         for xi in 0..n {
-            let x = -extent + (xi as f32 + rng.next()) * cell;
-            let z = -extent + (zi as f32 + rng.next()) * cell;
-            let m = land.mask(x, z);
-            let road_d = m[0] as f32 / 255.0 * 64.0;
-            if road_d < 9.5 {
-                continue;
-            }
+            let cx = -extent + xi as f32 * cell;
+            let cz = -extent + zi as f32 * cell;
+            let m = land.mask(cx, cz);
             let forest = m[1] as f32 / 255.0;
-            // Clumps along the meadows, dense woods where the mask says.
-            let clump = smoothstep(0.35, 0.7, fbm(Vec2::new(x, z) * 0.02 + Vec2::splat(3.0), 3));
-            let p = 0.015 + 0.6 * forest + 0.25 * clump;
-            if rng.next() > p {
-                continue;
+            // Clumps along the meadows, dense woods where the mask says,
+            // thinner and thicker patches inside the woods.
+            let clump = smoothstep(
+                0.35,
+                0.7,
+                fbm(Vec2::new(cx, cz) * 0.02 + Vec2::splat(3.0), 3),
+            );
+            let thick = 0.6 + 0.8 * fbm(Vec2::new(cx, cz) * 0.045 + Vec2::splat(11.0), 2);
+            let p = (0.02 + 0.75 * forest * thick + 0.3 * clump).min(1.6);
+            // Up to two trees a cell, anywhere in it: no rows.
+            let count = (p + rng.next() * 0.999) as i32;
+            for _ in 0..count {
+                let x = cx + rng.next() * cell;
+                let z = cz + rng.next() * cell;
+                // Mostly middling, a few old giants.
+                let scale = 0.62 + 0.95 * rng.next().powf(1.6);
+                try_at(x, z, scale, &mut rng, &mut out);
             }
-            let h = land.height(x, z);
-            // Slope and tree line.
-            let hx = land.height(x + 2.0, z) - land.height(x - 2.0, z);
-            let hz = land.height(x, z + 2.0) - land.height(x, z - 2.0);
-            if (hx * hx + hz * hz).sqrt() / 4.0 > 0.9 || h > 1100.0 {
-                continue;
+            // Saplings and young trees under the canopy.
+            if forest > 0.3 && rng.next() < 0.45 * forest {
+                let x = cx + rng.next() * cell;
+                let z = cz + rng.next() * cell;
+                let scale = 0.2 + 0.28 * rng.next();
+                try_at(x, z, scale, &mut rng, &mut out);
             }
-            out.push(Thing {
-                pos: [x, h - 0.15, z],
-                scale: 0.75 + 0.6 * rng.next(),
-                yaw: rng.next() * std::f32::consts::TAU,
-                kind: (rng.next() * 2.999) as u32,
-                seed: rng.next(),
-                _pad: 0.0,
-            });
         }
     }
     out

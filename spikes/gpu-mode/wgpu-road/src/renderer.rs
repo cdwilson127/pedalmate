@@ -9,6 +9,8 @@ use wgpu::util::DeviceExt;
 pub const VIEWS: usize = 5;
 pub const LIST_CAP: u32 = 131_072;
 pub const GRASS_CAP: u32 = 4_000_000;
+/// Most far trees grown on the GPU in one frame.
+pub const FAR_CAP: u32 = 262_144;
 const CHUNK: f32 = 64.0;
 const NEAR_CHUNKS: i32 = 32;
 
@@ -40,6 +42,8 @@ pub struct Settings {
     pub tree_lod: [f32; 4],
     pub vol_reach: f32,
     pub ao_radius: f32,
+    /// Clouds are marched at 1/cloud_div of the width and height.
+    pub cloud_div: u32,
     pub features: u32,
 }
 
@@ -57,6 +61,7 @@ impl Settings {
                 tree_lod: [20.0, 120.0, 1500.0, 250.0],
                 vol_reach: 0.0,
                 ao_radius: 1.0,
+                cloud_div: 2,
                 features: F_SHADOWS | F_TAA | F_GRASS | F_TREES | F_BLOOM,
             },
             "medium" => Settings {
@@ -70,7 +75,24 @@ impl Settings {
                 tree_lod: [30.0, 180.0, 2500.0, 400.0],
                 vol_reach: 160.0,
                 ao_radius: 1.2,
+                cloud_div: 2,
                 features: F_ALL & !F_SSR & !F_MOTION_BLUR,
+            },
+            // Above Ultra, for the fastest cards: clouds marched at full
+            // size, trees and shadows further out, grass to 300 m.
+            "epic" => Settings {
+                name: "epic",
+                scale: 1.0,
+                shadow_res: 4096,
+                shadow_dist: 1000.0,
+                grass_reach: 300.0,
+                grass_full: 90.0,
+                grass_density: 1.0,
+                tree_lod: [90.0, 700.0, 6000.0, 900.0],
+                vol_reach: 500.0,
+                ao_radius: 1.8,
+                cloud_div: 1,
+                features: F_ALL,
             },
             "ultra" => Settings {
                 name: "ultra",
@@ -83,6 +105,7 @@ impl Settings {
                 tree_lod: [60.0, 450.0, 4500.0, 700.0],
                 vol_reach: 380.0,
                 ao_radius: 1.6,
+                cloud_div: 2,
                 features: F_ALL,
             },
             _ => Settings {
@@ -96,6 +119,7 @@ impl Settings {
                 tree_lod: [45.0, 250.0, 3500.0, 550.0],
                 vol_reach: 300.0,
                 ao_radius: 1.4,
+                cloud_div: 2,
                 features: F_ALL,
             },
         }
@@ -117,7 +141,7 @@ pub struct Look {
 impl Default for Look {
     fn default() -> Self {
         Look {
-            sun_elev: 14.0,
+            sun_elev: 9.0,
             sun_az: 14.0,
             wetness: 0.0,
             clouds: 0.45,
@@ -172,6 +196,7 @@ struct CullU {
     counts: [u32; 4],
     grass: [f32; 4],
     grass_origin: [f32; 4],
+    far: [f32; 4],
 }
 
 #[repr(C)]
@@ -185,7 +210,7 @@ struct MeshInfo {
 }
 
 /// GPU time per part of the frame, in milliseconds.
-pub const PARTS: [&str; 11] = [
+pub const PARTS: [&str; 12] = [
     "sky",
     "cull+grass",
     "shadows",
@@ -197,6 +222,7 @@ pub const PARTS: [&str; 11] = [
     "taa",
     "bloom+exposure",
     "final",
+    "clouds",
 ];
 
 struct Grid {
@@ -224,6 +250,11 @@ struct SizeDependent {
     vol: wgpu::TextureView,
     comp: wgpu::TextureView,
     taa: [wgpu::TextureView; 2],
+    cloud_tex: wgpu::Texture,
+    cloud: wgpu::TextureView,
+    cloud_hist_tex: wgpu::Texture,
+    cloud_hist: wgpu::TextureView,
+    cloud_size: (u32, u32),
     down: Vec<wgpu::TextureView>,
     upv: Vec<wgpu::TextureView>,
 }
@@ -268,6 +299,11 @@ pub struct Renderer {
     albedo_arr: wgpu::TextureView,
     nrm_arr: wgpu::TextureView,
     noise: wgpu::TextureView,
+    cloud_shape: wgpu::TextureView,
+    cloud_detail: wgpu::TextureView,
+    cloud_shadow: wgpu::TextureView,
+    terrain_shadow: wgpu::TextureView,
+    samp3: wgpu::Sampler,
     samp: wgpu::Sampler,
     samp_clamp: wgpu::Sampler,
     cmp_samp: wgpu::Sampler,
@@ -291,6 +327,7 @@ pub struct Renderer {
     c_cull: wgpu::ComputePipeline,
     c_final_args: wgpu::ComputePipeline,
     c_grass: wgpu::ComputePipeline,
+    c_far: wgpu::ComputePipeline,
     c_light: wgpu::ComputePipeline,
     c_vol: wgpu::ComputePipeline,
     c_comp: wgpu::ComputePipeline,
@@ -299,6 +336,15 @@ pub struct Renderer {
     c_down: wgpu::ComputePipeline,
     c_up: wgpu::ComputePipeline,
     c_expo: wgpu::ComputePipeline,
+    c_cloud_shape: wgpu::ComputePipeline,
+    c_cloud_detail: wgpu::ComputePipeline,
+    c_cloud_shadow: wgpu::ComputePipeline,
+    c_cloud_march: wgpu::ComputePipeline,
+    c_terrain_shadow: wgpu::ComputePipeline,
+    /// The sun the terrain shadow map was made for.
+    terrain_sun: [f32; 3],
+    cloud_bgs: Vec<wgpu::BindGroup>,
+    clouds_ready: bool,
     sky_bgs: Vec<wgpu::BindGroup>,
     cull_bgs: Vec<wgpu::BindGroup>,
     sized: Option<SizeDependent>,
@@ -664,9 +710,15 @@ impl Renderer {
             contents: bytemuck::cast_slice(&infos),
             usage: wgpu::BufferUsages::STORAGE,
         });
+        // Room after the placed things for the far trees the cull pass grows.
+        let mut all_things = things.to_vec();
+        all_things.resize(
+            things.len() + FAR_CAP as usize,
+            bytemuck::Zeroable::zeroed(),
+        );
         let things_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("things"),
-            contents: bytemuck::cast_slice(things),
+            contents: bytemuck::cast_slice(&all_things),
             usage: wgpu::BufferUsages::STORAGE,
         });
         let mut gv = Vec::new();
@@ -796,6 +848,14 @@ impl Renderer {
             min_filter: wgpu::FilterMode::Linear,
             ..Default::default()
         });
+        let samp3 = device.create_sampler(&wgpu::SamplerDescriptor {
+            address_mode_u: wgpu::AddressMode::Repeat,
+            address_mode_v: wgpu::AddressMode::Repeat,
+            address_mode_w: wgpu::AddressMode::Repeat,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
         let cmp_samp = device.create_sampler(&wgpu::SamplerDescriptor {
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
@@ -837,7 +897,8 @@ impl Renderer {
         let entries = (VIEWS * MESH_COUNT + 1) as u64;
         let args_buf = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("indirect args"),
-            size: entries * 20,
+            // One more entry: its first word counts the far trees.
+            size: (entries + 1) * 20,
             usage: wgpu::BufferUsages::STORAGE
                 | wgpu::BufferUsages::INDIRECT
                 | wgpu::BufferUsages::COPY_SRC,
@@ -906,6 +967,35 @@ impl Renderer {
                 view_formats: &[],
             })
             .create_view(&Default::default());
+        let tex3 = |label: &str, n: u32| {
+            device
+                .create_texture(&wgpu::TextureDescriptor {
+                    label: Some(label),
+                    size: wgpu::Extent3d {
+                        width: n,
+                        height: n,
+                        depth_or_array_layers: n,
+                    },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D3,
+                    format: wgpu::TextureFormat::Rgba8Unorm,
+                    usage: st,
+                    view_formats: &[],
+                })
+                .create_view(&Default::default())
+        };
+        let cloud_shape = tex3("cloud shape", 128);
+        let cloud_detail = tex3("cloud detail", 64);
+        let cloud_shadow = tex2d(device, "cloud shadow", 512, 512, f16, st);
+        let terrain_shadow = tex2d(
+            device,
+            "terrain shadow",
+            scene::FAR_RES as u32,
+            scene::FAR_RES as u32,
+            f16,
+            st,
+        );
 
         // ---------------------------------------------------- scene pipelines
         let tex_entry = |b: u32, dim: wgpu::TextureViewDimension| wgpu::BindGroupLayoutEntry {
@@ -1138,6 +1228,7 @@ impl Renderer {
         let c_cull = compute(device, &cull_m, "cull_things");
         let c_final_args = compute(device, &cull_m, "finalize_args");
         let c_grass = compute(device, &cull_m, "grass");
+        let c_far = compute(device, &cull_m, "far_trees");
         let c_light = compute(device, &def_m, "lighting");
         let c_vol = compute(device, &def_m, "volumetric");
         let c_comp = compute(device, &def_m, "composite");
@@ -1146,6 +1237,12 @@ impl Renderer {
         let c_down = compute(device, &post_m, "down");
         let c_up = compute(device, &post_m, "up");
         let c_expo = compute(device, &post_m, "exposure");
+        let cld_m = shader(device, "clouds", include_str!("shaders/clouds.wgsl"));
+        let c_cloud_shape = compute(device, &cld_m, "bake_shape");
+        let c_cloud_detail = compute(device, &cld_m, "bake_detail");
+        let c_cloud_shadow = compute(device, &cld_m, "cloud_shadow_map");
+        let c_cloud_march = compute(device, &cld_m, "march_clouds");
+        let c_terrain_shadow = compute(device, &cld_m, "terrain_shadow_map");
         let p_final = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("final"),
             layout: None,
@@ -1214,6 +1311,32 @@ impl Renderer {
                 ],
             ),
         ];
+        let cloud_bgs = vec![
+            bg(device, &c_cloud_shape, &[(11, tv(&cloud_shape))]),
+            bg(device, &c_cloud_detail, &[(12, tv(&cloud_detail))]),
+            bg(
+                device,
+                &c_cloud_shadow,
+                &[
+                    (0, frame_buf.as_entire_binding()),
+                    (1, wgpu::BindingResource::Sampler(&samp3)),
+                    (3, tv(&cloud_shape)),
+                    (4, tv(&cloud_detail)),
+                    (5, tv(&noise)),
+                    (13, tv(&cloud_shadow)),
+                ],
+            ),
+            bg(
+                device,
+                &c_terrain_shadow,
+                &[
+                    (0, frame_buf.as_entire_binding()),
+                    (2, wgpu::BindingResource::Sampler(&samp_clamp)),
+                    (14, tv(&far_h)),
+                    (15, tv(&terrain_shadow)),
+                ],
+            ),
+        ];
         let cull_bgs = vec![
             bg(
                 device,
@@ -1255,6 +1378,22 @@ impl Renderer {
                     (7, tv(&near_h)),
                     (8, tv(&near_mask)),
                     (9, wgpu::BindingResource::Sampler(&samp_clamp)),
+                ],
+            ),
+            bg(
+                device,
+                &c_far,
+                &[
+                    (0, frame_buf.as_entire_binding()),
+                    (1, cull_buf.as_entire_binding()),
+                    (2, mesh_info_buf.as_entire_binding()),
+                    (3, things_buf.as_entire_binding()),
+                    (4, args_buf.as_entire_binding()),
+                    (5, visible_buf.as_entire_binding()),
+                    (7, tv(&near_h)),
+                    (8, tv(&near_mask)),
+                    (9, wgpu::BindingResource::Sampler(&samp_clamp)),
+                    (10, tv(&far_h)),
                 ],
             ),
         ];
@@ -1350,10 +1489,24 @@ impl Renderer {
             c_sky,
             c_ap,
             c_amb,
+            c_cloud_shape,
+            c_cloud_detail,
+            c_cloud_shadow,
+            c_terrain_shadow,
+            terrain_sun: [0.0; 3],
+            c_cloud_march,
+            cloud_bgs,
+            clouds_ready: false,
+            cloud_shape,
+            cloud_detail,
+            cloud_shadow,
+            terrain_shadow,
+            samp3,
             c_reset,
             c_cull,
             c_final_args,
             c_grass,
+            c_far,
             c_light,
             c_vol,
             c_comp,
@@ -1402,6 +1555,29 @@ impl Renderer {
                 upv.push(tex2d(device, "bloom up", dw, dh, f16, st));
             }
         }
+        let div = self.settings.cloud_div.max(1);
+        let (cw, ch) = (w.div_ceil(div), h.div_ceil(div));
+        let cloud_tex = |label: &str, usage: wgpu::TextureUsages| {
+            device.create_texture(&wgpu::TextureDescriptor {
+                label: Some(label),
+                size: wgpu::Extent3d {
+                    width: cw,
+                    height: ch,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: f16,
+                usage,
+                view_formats: &[],
+            })
+        };
+        let cloud_t = cloud_tex("clouds", st | wgpu::TextureUsages::COPY_SRC);
+        let cloud_h = cloud_tex(
+            "cloud history",
+            wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        );
         let s = SizeDependent {
             w,
             h,
@@ -1432,6 +1608,11 @@ impl Renderer {
                 tex2d(device, "taa a", w, h, f16, st),
                 tex2d(device, "taa b", w, h, f16, st),
             ],
+            cloud: cloud_t.create_view(&Default::default()),
+            cloud_hist: cloud_h.create_view(&Default::default()),
+            cloud_tex: cloud_t,
+            cloud_hist_tex: cloud_h,
+            cloud_size: (cw, ch),
             down,
             upv,
         };
@@ -1456,7 +1637,6 @@ impl Renderer {
                 &self.c_light,
                 &[
                     (0, fb.clone()),
-                    (1, sa(&self.samp)),
                     (2, sa(&self.samp_clamp)),
                     (3, sa(&self.cmp_samp)),
                     (4, tv(&s.albedo)),
@@ -1468,8 +1648,10 @@ impl Renderer {
                     (11, tv(&self.sky)),
                     (12, tv(&self.ap)),
                     (13, self.atmo_buf.as_entire_binding()),
-                    (14, tv(&self.noise)),
                     (15, tv(&s.lit)),
+                    (20, tv(&s.cloud)),
+                    (21, tv(&self.cloud_shadow)),
+                    (22, tv(&self.terrain_shadow)),
                 ],
             ),
             // 2: volumetric
@@ -1478,13 +1660,14 @@ impl Renderer {
                 &self.c_vol,
                 &[
                     (0, fb.clone()),
-                    (1, sa(&self.samp)),
+                    (2, sa(&self.samp_clamp)),
                     (3, sa(&self.cmp_samp)),
                     (7, tv(&s.depth)),
                     (9, tv(&self.shadow_view)),
                     (13, self.atmo_buf.as_entire_binding()),
-                    (14, tv(&self.noise)),
                     (16, tv(&s.vol)),
+                    (21, tv(&self.cloud_shadow)),
+                    (22, tv(&self.terrain_shadow)),
                 ],
             ),
             // 3: composite
@@ -1607,6 +1790,23 @@ impl Renderer {
                 ],
             }));
         }
+        // 21: clouds, marched over last frame's
+        bgs.push(bg(
+            device,
+            &self.c_cloud_march,
+            &[
+                (0, fb.clone()),
+                (1, sa(&self.samp3)),
+                (2, sa(&self.samp_clamp)),
+                (3, tv(&self.cloud_shape)),
+                (4, tv(&self.cloud_detail)),
+                (5, tv(&self.noise)),
+                (6, tv(&self.trans)),
+                (8, self.atmo_buf.as_entire_binding()),
+                (9, tv(&s.cloud_hist)),
+                (10, tv(&s.cloud)),
+            ],
+        ));
         self.sized = Some(s);
         self.sized_bgs = bgs;
         self.frame = 0;
@@ -1773,12 +1973,18 @@ impl Renderer {
         let tiles = (2.0 * set.grass_reach / ts).ceil() + 2.0;
         let origin =
             (Vec2::new(cam.eye.x, cam.eye.z) / ts).floor() * ts - Vec2::splat(tiles * 0.5 * ts);
+        // Far trees: a world-fixed grid of 40 m tiles round the camera.
+        let far_tile = 40.0f32;
+        let far_tiles = (2.0 * set.tree_lod[2] / far_tile).ceil() + 2.0;
+        let far_origin = (Vec2::new(cam.eye.x, cam.eye.z) / far_tile).floor() * far_tile
+            - Vec2::splat((far_tiles * 0.5).floor() * far_tile);
         let cu = CullU {
             planes,
             lod: set.tree_lod,
             counts: [self.thing_count, LIST_CAP, MESH_COUNT as u32, VIEWS as u32],
             grass: [ts, set.grass_reach, set.grass_full, set.grass_density],
             grass_origin: [origin.x, origin.y, tiles, GRASS_CAP as f32],
+            far: [far_origin.x, far_origin.y, far_tiles, FAR_CAP as f32],
         };
         queue.write_buffer(&self.cull_buf, 0, bytemuck::bytes_of(&cu));
 
@@ -1885,6 +2091,46 @@ impl Renderer {
             p.set_bind_group(0, &self.sky_bgs[4], &[]);
             p.dispatch_workgroups(1, 1, 1);
         }
+        // ---- clouds
+        {
+            let mut p = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("clouds"),
+                timestamp_writes: tsw(11),
+            });
+            if !self.clouds_ready {
+                p.set_pipeline(&self.c_cloud_shape);
+                p.set_bind_group(0, &self.cloud_bgs[0], &[]);
+                p.dispatch_workgroups(32, 32, 32);
+                p.set_pipeline(&self.c_cloud_detail);
+                p.set_bind_group(0, &self.cloud_bgs[1], &[]);
+                p.dispatch_workgroups(16, 16, 16);
+                self.clouds_ready = true;
+            }
+            let sun = [sun.x, sun.y, sun.z];
+            if sun != self.terrain_sun {
+                p.set_pipeline(&self.c_terrain_shadow);
+                p.set_bind_group(0, &self.cloud_bgs[3], &[]);
+                let g = (scene::FAR_RES as u32).div_ceil(8);
+                p.dispatch_workgroups(g, g, 1);
+                self.terrain_sun = sun;
+            }
+            p.set_pipeline(&self.c_cloud_shadow);
+            p.set_bind_group(0, &self.cloud_bgs[2], &[]);
+            p.dispatch_workgroups(64, 64, 1);
+            p.set_pipeline(&self.c_cloud_march);
+            p.set_bind_group(0, &bgs[21], &[]);
+            let (cx, cy) = groups(s.cloud_size.0, s.cloud_size.1);
+            p.dispatch_workgroups(cx, cy, 1);
+        }
+        enc.copy_texture_to_texture(
+            s.cloud_tex.as_image_copy(),
+            s.cloud_hist_tex.as_image_copy(),
+            wgpu::Extent3d {
+                width: s.cloud_size.0,
+                height: s.cloud_size.1,
+                depth_or_array_layers: 1,
+            },
+        );
         // ---- cull and grass
         let entries = (VIEWS * MESH_COUNT + 1) as u32;
         {
@@ -1894,10 +2140,13 @@ impl Renderer {
             });
             p.set_pipeline(&self.c_reset);
             p.set_bind_group(0, &self.cull_bgs[0], &[]);
-            p.dispatch_workgroups(entries.div_ceil(64), 1, 1);
+            p.dispatch_workgroups((entries + 1).div_ceil(64), 1, 1);
             p.set_pipeline(&self.c_cull);
             p.set_bind_group(0, &self.cull_bgs[1], &[]);
             p.dispatch_workgroups(self.thing_count.div_ceil(64), 1, 1);
+            p.set_pipeline(&self.c_far);
+            p.set_bind_group(0, &self.cull_bgs[4], &[]);
+            p.dispatch_workgroups(far_tiles as u32, far_tiles as u32, 1);
             p.set_pipeline(&self.c_grass);
             p.set_bind_group(0, &self.cull_bgs[3], &[]);
             p.dispatch_workgroups(tiles as u32, tiles as u32, 1);

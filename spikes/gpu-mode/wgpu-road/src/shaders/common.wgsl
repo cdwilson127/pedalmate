@@ -39,6 +39,11 @@ const F_FLARE: u32 = 1024u;
 
 const PI: f32 = 3.14159265;
 
+// The cloud layer (m above the land's zero) and the span of its sunlight map.
+const C_BASE: f32 = 1500.0;
+const C_TOP: f32 = 3900.0;
+const SHADOW_SPAN: f32 = 32000.0;
+
 // Per-vertex material word (see assets.rs).
 const M_ALPHA: u32 = 256u;
 const M_FOLIAGE: u32 = 512u;
@@ -104,6 +109,46 @@ fn fbm2(p: vec2f, oct: i32) -> f32 {
         a *= 0.5;
     }
     return s;
+}
+
+// The CPU side's value noise and fbm (scene.rs) bit for bit, so masks
+// worked out here match the ones baked into the near textures.
+fn hash2_cpu(p: vec2f) -> f32 {
+    var h = (bitcast<u32>(i32(p.x)) * 0x8da6b343u) ^ (bitcast<u32>(i32(p.y)) * 0xd8163841u);
+    h ^= (h >> 13u);
+    h *= 0x85ebca6bu;
+    h ^= (h >> 16u);
+    return f32(h & 0xffffffu) / 16777215.0;
+}
+
+fn vnoise_cpu(p: vec2f) -> f32 {
+    let i = floor(p);
+    let f = p - i;
+    let u = f * f * (3.0 - 2.0 * f);
+    let a = hash2_cpu(i);
+    let b = hash2_cpu(i + vec2f(1.0, 0.0));
+    let c = hash2_cpu(i + vec2f(0.0, 1.0));
+    let d = hash2_cpu(i + vec2f(1.0, 1.0));
+    let x1 = a + (b - a) * u.x;
+    let x2 = c + (d - c) * u.x;
+    return (x1 + (x2 - x1) * u.y) * 2.0 - 1.0;
+}
+
+fn fbm_cpu(p: vec2f, oct: u32) -> f32 {
+    var s = 0.0;
+    var a = 0.5;
+    var q = p;
+    for (var k = 0u; k < oct; k++) {
+        s += a * vnoise_cpu(q);
+        q = vec2f(q.x * 1.6 - q.y * 1.2, q.x * 1.2 + q.y * 1.6) + 17.3;
+        a *= 0.5;
+    }
+    return s;
+}
+
+// Where the woods are (scene.rs, the near mask's green).
+fn forest_at(p: vec2f) -> f32 {
+    return smoothstep(0.05, 0.25, fbm_cpu(p * 0.0032 + 9.0, 4u));
 }
 
 // Interleaved gradient noise, moved each frame for TAA to average.

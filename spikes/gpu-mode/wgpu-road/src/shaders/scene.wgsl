@@ -129,7 +129,10 @@ fn land_fs(i: LandOut) -> GOut {
     let inside = all(abs(xz) < vec2f(nh));
     let m = textureSampleLevel(near_mask, samp_clamp, (xz + nh) / (2.0 * nh), 0.0);
     let road_d = select(64.0, m.r * 64.0, inside);
-    let forest = m.g;
+    var forest = m.g;
+    if (!inside) {
+        forest = forest_at(xz);
+    }
     let dry = select(0.35 + 0.3 * vnoise(xz * 0.004), m.b, inside);
     let dist = length(i.world - F.cam_pos.xyz);
     // Normal per pixel from the height maps: the far grid's vertices are
@@ -148,13 +151,43 @@ fn land_fs(i: LandOut) -> GOut {
     var ground = mix(g1.rgb, g2.rgb, 0.45);
     ground *= mix(vec3f(1.0), vec3f(1.35, 1.1, 0.55), dry * 0.75);
     ground *= 0.75 + 0.5 * macro_a;
-    ground = mix(ground, ground * vec3f(0.55, 0.45, 0.35), forest * 0.55);
+    // Leaf litter under the woods.
+    ground = mix(ground, ground * vec3f(0.5, 0.38, 0.26), forest * 0.85);
     ground = mix(ground, vec3f(0.12, 0.15, 0.05), smoothstep(250.0, 1600.0, dist) * 0.45);
+    // Far off, woods read as their canopy: dark between the cards, and on
+    // past the trees' reach.
+    let canopy = forest * (1.0 - smoothstep(1050.0, 1150.0, i.world.y)) * (1.0 - smoothstep(0.35, 0.5, 1.0 - gn.y));
+    ground = mix(ground, vec3f(0.045, 0.07, 0.03), canopy * smoothstep(500.0, 2000.0, dist) * 0.85);
+
+    // Alpine grass above the trees, thinner and straw coloured.
+    ground *= mix(vec3f(1.0), vec3f(1.12, 1.0, 0.72), smoothstep(950.0, 1150.0, i.world.y));
 
     let slope = 1.0 - gn.y;
     let rock_w = smoothstep(0.30, 0.52, slope + (macro_a - 0.5) * 0.2 + smoothstep(900.0, 1500.0, i.world.y) * 0.4);
-    let rock = triplanar(1, i.world, gn, 0.22).rgb * mix(0.9, 1.25, macro_b) * vec3f(1.12, 0.97, 0.82);
-    let snow_w = smoothstep(1250.0, 1450.0, i.world.y + macro_a * 120.0) * (1.0 - smoothstep(0.55, 0.8, slope));
+    // Rock at three sizes, so cliffs far off keep the ledges and gullies a
+    // 16 m height map can't hold: 4.5 m tiles near, 70 m and 400 m far.
+    let mid_r = smoothstep(120.0, 500.0, dist);
+    let big_r = smoothstep(1200.0, 4500.0, dist);
+    let rn0 = triplanar_n(1, i.world, gn, 0.22);
+    let rn1 = triplanar_n(1, i.world, gn, 0.22 / 16.0);
+    let rn2 = triplanar_n(1, i.world, gn, 0.22 / 90.0);
+    let nr = normalize(gn + (rn0.xyz - gn) * (1.0 - mid_r) + (rn1.xyz - gn) * 1.7 * mid_r * (1.0 - 0.5 * big_r) + (rn2.xyz - gn) * 2.2 * big_r);
+    let ra0 = triplanar(1, i.world, gn, 0.22).rgb;
+    let ra1 = triplanar(1, i.world, gn, 0.22 / 16.0).rgb;
+    let ra2 = triplanar(1, i.world, gn, 0.22 / 90.0).rgb;
+    let ra = mix(mix(ra0, ra1, mid_r * 0.7), ra2, big_r * 0.6);
+    // Strata: bands of harder and softer stone, warped along the hill.
+    let warp = fbm2(xz * 0.0013, 3) * 110.0;
+    let st1 = sin((i.world.y + warp) * 0.11) * 0.5 + 0.5;
+    let st2 = sin((i.world.y + warp * 0.6) * 0.37 + 1.7) * 0.5 + 0.5;
+    let band = mix(0.74, 1.12, st1) * mix(0.9, 1.06, st2);
+    let rock_tint = mix(vec3f(1.0, 0.97, 0.92), vec3f(1.1, 0.93, 0.78), smoothstep(0.55, 0.9, st2) * 0.7);
+    // Gullies the detail normal leans away from sit darker.
+    let cavity = smoothstep(0.55, 0.97, dot(nr, gn));
+    let rock = ra * mix(0.9, 1.2, macro_b) * band * rock_tint * mix(0.62, 1.0, cavity);
+    // Snow above about 1150 m, lying on the ledges, off the steep faces.
+    let snow_slope = 1.0 - nr.y;
+    let snow_w = smoothstep(1120.0, 1240.0, i.world.y + macro_a * 160.0 + (st1 - 0.5) * 50.0) * (1.0 - smoothstep(0.42, 0.7, snow_slope));
 
     // Gravel just off the seal.
     let gravel_w = 1.0 - smoothstep(3.6 + 0.9, 3.6 + 1.6, road_d + (vnoise(xz * 1.7) - 0.5) * 0.7);
@@ -162,13 +195,13 @@ fn land_fs(i: LandOut) -> GOut {
 
     var albedo = mix(ground, rock, rock_w);
     albedo = mix(albedo, gravel, gravel_w);
-    albedo = mix(albedo, vec3f(0.85, 0.87, 0.9), snow_w);
+    albedo = mix(albedo, vec3f(0.86, 0.88, 0.92), snow_w);
 
     let nt = textureSample(nrm_tex, samp, xz / 2.6, 0);
     var n = tnormal(nt, vec3f(1.0, 0.0, 0.0), vec3f(0.0, 0.0, 1.0), gn, 0.6);
-    let rn = triplanar_n(1, i.world, gn, 0.22);
-    n = normalize(mix(n, rn.xyz, rock_w));
-    let rough = mix(mix(0.9, rn.w, rock_w), 0.75, gravel_w);
+    n = normalize(mix(n, nr, rock_w));
+    n = normalize(mix(n, normalize(mix(gn, nr, 0.35)), snow_w));
+    let rough = mix(mix(mix(0.9, mix(rn0.w, 0.85, mid_r), rock_w), 0.75, gravel_w), 0.6, snow_w);
 
     var o: GOut;
     o.albedo = vec4f(albedo, 1.0);
@@ -301,7 +334,22 @@ struct MeshOut {
     @location(4) cur: vec4f,
     @location(5) prev: vec4f,
     @location(6) centre: vec3f,
+    @location(7) @interpolate(flat) seed: f32,
 };
+
+// Each tree its own height and a slight lean, the same in every pass.
+fn shape_local(p: vec3f, th: Thing, mat: u32) -> vec3f {
+    var q = p;
+    if (th.kind < 3u) {
+        q.y *= 0.86 + 0.34 * fract(th.seed * 7.13);
+        if ((mat & 255u) < 5u) {
+            let lean = (vec2f(fract(th.seed * 3.71), fract(th.seed * 5.37)) - 0.5) * 0.09;
+            q.x += q.y * lean.x;
+            q.z += q.y * lean.y;
+        }
+    }
+    return q * th.scale;
+}
 
 fn yaw_rot(p: vec3f, c: f32, s: f32) -> vec3f {
     return vec3f(p.x * c + p.z * s, p.y, -p.x * s + p.z * c);
@@ -341,7 +389,7 @@ fn mesh_vs(v: MeshIn, @builtin(instance_index) ii: u32) -> MeshOut {
     let yaw = thing_yaw(th, v.mat);
     let c = cos(yaw);
     let s = sin(yaw);
-    let local = v.pos * th.scale;
+    let local = shape_local(v.pos, th, v.mat);
     let t = F.cam_pos.w;
     let dt = F.cam_fwd.w;
     let wn = yaw_rot(v.normal, c, s);
@@ -357,6 +405,7 @@ fn mesh_vs(v: MeshIn, @builtin(instance_index) ii: u32) -> MeshOut {
     o.cur = F.view_proj_nj * vec4f(world, 1.0);
     o.prev = F.prev_view_proj_nj * vec4f(prev, 1.0);
     o.centre = th.pos + vec3f(0.0, 6.5 * th.scale, 0.0);
+    o.seed = th.seed;
     return o;
 }
 
@@ -400,7 +449,10 @@ fn mesh_fs(i: MeshOut, @builtin(front_facing) ff: bool) -> GOut {
         rough = 0.6;
         trans = 0.85;
         ao = mix(0.45, 1.0, clamp(dot(sph, vec3f(0.0, 1.0, 0.0)) * 0.5 + 0.6, 0.0, 1.0));
-        albedo *= vec3f(0.85, 0.95, 0.75);
+        // No two crowns quite the same green.
+        let hue = fract(i.seed * 13.7);
+        let val = 0.78 + 0.4 * fract(i.seed * 29.1);
+        albedo *= mix(vec3f(0.72, 0.92, 0.66), vec3f(1.0, 1.0, 0.62), hue) * val;
     } else {
         let det = dux.x * duy.y - dux.y * duy.x;
         var t = (dpx * duy.y - dpy * dux.y) * sign(det);
@@ -408,7 +460,7 @@ fn mesh_fs(i: MeshOut, @builtin(front_facing) ff: bool) -> GOut {
         let b = cross(gn, t);
         n = tnormal(ntex, t, b, gn, 1.0);
         // The bark material's own tint (baseColorFactor in the glb).
-        albedo *= vec3f(0.5, 0.46, 0.42);
+        albedo *= vec3f(0.36, 0.31, 0.27) * (0.8 + 0.4 * fract(i.seed * 17.3));
         ao = mix(0.5, 1.0, smoothstep(0.0, 3.0, i.world.y - land_height(i.world.xz)));
     }
     var o: GOut;
@@ -434,7 +486,7 @@ fn mesh_shadow_vs(v: MeshIn, @builtin(instance_index) ii: u32) -> MeshShadowOut 
     let yaw = thing_yaw(th, v.mat);
     let c = cos(yaw);
     let s = sin(yaw);
-    let local = v.pos * th.scale;
+    let local = shape_local(v.pos, th, v.mat);
     let wn = yaw_rot(v.normal, c, s);
     let world = yaw_rot(local, c, s) + th.pos + tree_wind(local, wn, v.mat, th, F.cam_pos.w);
     var o: MeshShadowOut;

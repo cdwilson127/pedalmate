@@ -11,7 +11,6 @@ struct Atmo {
 };
 
 @group(0) @binding(0) var<uniform> F: Frame;
-@group(0) @binding(1) var samp: sampler;
 @group(0) @binding(2) var samp_clamp: sampler;
 @group(0) @binding(3) var cmp_samp: sampler_comparison;
 @group(0) @binding(4) var albedo_t: texture_2d<f32>;
@@ -24,15 +23,16 @@ struct Atmo {
 @group(0) @binding(11) var sky_tex: texture_2d<f32>;
 @group(0) @binding(12) var ap_tex: texture_3d<f32>;
 @group(0) @binding(13) var<storage, read> atmo: Atmo;
-@group(0) @binding(14) var noise_tex: texture_2d<f32>;
 @group(0) @binding(15) var lit_out: texture_storage_2d<rgba16float, write>;
 @group(0) @binding(16) var vol_out: texture_storage_2d<rgba16float, write>;
 @group(0) @binding(17) var lit_in: texture_2d<f32>;
 @group(0) @binding(18) var vol_in: texture_2d<f32>;
 @group(0) @binding(19) var comp_out: texture_storage_2d<rgba16float, write>;
+@group(0) @binding(20) var cloud_t: texture_2d<f32>;
+@group(0) @binding(21) var cshadow_t: texture_2d<f32>;
+@group(0) @binding(22) var tshadow_t: texture_2d<f32>;
 
 const AP_FAR: f32 = 32.0;
-const CLOUD_H: f32 = 2600.0;
 
 fn sh_eval(n: vec3f) -> vec3f {
     let s = atmo.sh;
@@ -59,51 +59,44 @@ fn env_spec(r: vec3f, rough: f32) -> vec3f {
 
 // ------------------------------------------------------------ clouds
 
-fn cloud_density(p: vec2f) -> f32 {
-    let t = F.cam_pos.w;
-    let q = (p + F.wind.xy * t * 9.0) * 0.000085;
-    let n = textureSampleLevel(noise_tex, samp, q, 0.0).r * 0.52
-        + textureSampleLevel(noise_tex, samp, q * 2.71 + vec2f(0.31, 0.17), 0.0).g * 0.27
-        + textureSampleLevel(noise_tex, samp, q * 6.33 + vec2f(0.77, 0.41), 0.0).b * 0.14
-        + textureSampleLevel(noise_tex, samp, q * 13.9 + vec2f(0.13, 0.92), 0.0).a * 0.07;
-    let cov = F.params.y;
-    return clamp((n - (1.0 - cov * 0.62) + 0.08) * 3.2, 0.0, 1.0);
-}
-
-fn clouds(dir: vec3f) -> vec4f {
-    if (!has(F_CLOUDS) || dir.y < 0.012) {
+// Marched in clouds.wgsl at a fraction of the screen: light from the clouds
+// (premultiplied) and how much of the sky behind still shows.
+fn clouds(uv: vec2f) -> vec4f {
+    if (!has(F_CLOUDS)) {
         return vec4f(0.0, 0.0, 0.0, 1.0);
     }
-    let t = (CLOUD_H - F.cam_pos.y) / dir.y;
-    let p = F.cam_pos.xyz + dir * t;
-    let dens = cloud_density(p.xz);
-    let sun = F.sun_dir.xyz;
-    let s2 = normalize(sun.xz + vec2f(1e-5, 0.0));
-    let d2 = cloud_density(p.xz + s2 * 420.0);
-    let d3 = cloud_density(p.xz + s2 * 1100.0);
-    let thick = dens * 700.0;
-    let T = exp(-thick * 0.011);
-    let self_shadow = exp(-(d2 * 2.4 + d3 * 1.3));
-    let c = dot(dir, sun);
-    let ph = mix(phase_hg(c, 0.7), phase_hg(c, -0.1), 0.4);
-    let powder = 1.0 - exp(-thick * 0.03);
-    let sun_at = atmo.sun.rgb * 1.3;
-    let amb = atmo.zenith.rgb * 0.9 + atmo.horizon.rgb * 0.35;
-    var L = sun_at * ph * self_shadow * powder * 2.2 + amb * mix(1.0, 0.55, dens);
-    let fade = exp(-t / 52000.0);
-    let haze = sky_radiance(dir);
-    let a = mix(1.0, T, fade);
-    L = mix(haze, L, fade);
-    return vec4f(L * (1.0 - a), a);
+    return textureSampleLevel(cloud_t, samp_clamp, uv, 0.0);
 }
 
+// Sunlight left after the cloud layer, from the map clouds.wgsl makes.
 fn cloud_shadow(world: vec3f) -> f32 {
     let sun = F.sun_dir.xyz;
-    if (!has(F_CLOUDS) || sun.y < 0.02) {
+    if (!has(F_CLOUDS) || sun.y < 0.03) {
         return 1.0;
     }
-    let p = world + sun * (CLOUD_H - world.y) / sun.y;
-    return mix(1.0, 0.3, cloud_density(p.xz));
+    let mid = (C_BASE + C_TOP) * 0.5;
+    let centre = F.cam_pos.xz + sun.xz / sun.y * (mid - F.cam_pos.y);
+    let q = world.xz + sun.xz / sun.y * (mid - world.y);
+    let uv = (q - centre) / SHADOW_SPAN + 0.5;
+    if (any(uv < vec2f(0.0)) || any(uv > vec2f(1.0))) {
+        return 1.0;
+    }
+    return textureSampleLevel(cshadow_t, samp_clamp, uv, 0.0).r;
+}
+
+// Hills between a point and the sun, from the map clouds.wgsl makes over
+// the far height map. Inside the cascades only big hills count (the
+// cascades draw the near ones finer); beyond them, every hill.
+fn terrain_shadow(world: vec3f, vd: f32) -> f32 {
+    let fh = F.region.z;
+    if (!has(F_SHADOWS) || any(abs(world.xz) > vec2f(fh))) {
+        return 1.0;
+    }
+    let s = textureSampleLevel(tshadow_t, samp_clamp, (world.xz + fh) / (2.0 * fh), 0.0);
+    let near = 1.0 - smoothstep(F.cascade_splits.w * 0.7, F.cascade_splits.w, vd);
+    let bias = mix(2.5, 14.0, near);
+    let soft = s.g * 0.01 + 3.0;
+    return smoothstep(-soft, soft, world.y - s.r + bias);
 }
 
 // ------------------------------------------------------------ shadows
@@ -225,7 +218,7 @@ fn lighting(@builtin(global_invocation_id) id: vec3u) {
             let limb = 0.55 + 0.45 * sqrt(clamp((cs - disc) / (1.0 - disc), 0.0, 1.0));
             c += sun_e * 2600.0 * edge * limb;
         }
-        let cl = clouds(dir);
+        let cl = clouds(uv);
         c = c * cl.a + cl.rgb;
         textureStore(lit_out, px, vec4f(min(c, vec3f(30000.0)), 1.0));
         return;
@@ -240,7 +233,7 @@ fn lighting(@builtin(global_invocation_id) id: vec3u) {
     let ar = rough * rough;
     let v = normalize(F.cam_pos.xyz - world);
     let vd = dot(world - F.cam_pos.xyz, F.cam_fwd.xyz);
-    let sh = shadow_pcf(world, n, vd, vec2f(id.xy)) * cloud_shadow(world);
+    let sh = min(shadow_pcf(world, n, vd, vec2f(id.xy)), terrain_shadow(world, vd)) * cloud_shadow(world);
     var ao = mt.r;
     if (has(F_AO)) {
         ao *= textureSampleLevel(ao_t, samp_clamp, uv + 0.5 * F.screen.zw, 0.0).r;
@@ -320,7 +313,7 @@ fn volumetric(@builtin(global_invocation_id) id: vec3u) {
         let p = cam + dir * tm;
         var dens = F.fog.x * exp(-max(p.y - F.fog.z, 0.0) * F.fog.y);
         dens *= 0.55 + 0.9 * vnoise(p.xz * 0.035 + F.wind.xy * tt * 0.6);
-        let vis = shadow_tap(p, tm * fwd_dot) * cloud_shadow(p);
+        let vis = min(shadow_tap(p, tm * fwd_dot), terrain_shadow(p, tm * fwd_dot)) * cloud_shadow(p);
         let lin = sun_e * ph * vis + amb;
         let ext = dens * 1.05;
         let ts = exp(-ext * dt);
