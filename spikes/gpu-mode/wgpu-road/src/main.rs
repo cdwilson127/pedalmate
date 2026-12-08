@@ -6,11 +6,21 @@
 //! wgpu-road --shot out.png --at 400 [--size WxH] [--wet 0.8]
 //!                                   offscreen, one settled picture
 //!
+//! Every effect is a switch, as the app's Graphics settings would have them:
+//! --off <bits> turns effects off (the F_ values in renderer.rs), --rt 1
+//! turns on the three ray-traced ones (light, shadows, reflections) on a
+//! card with ray queries, and in the window each key turns one on or off:
+//! 1 shadows, 2 AO, 3 light shafts and mist, 4 reflections, 5 TAA,
+//! 6 clouds, 7 grass, 8 trees, 9 bloom, 0 motion blur, - lens flare,
+//! F1 traced light, F2 traced shadows, F3 traced reflections.
+//! The window title lists what is off.
+//!
 //! Art: --art <dir> (default C:/dev/_scratch/gpu-spike-assets): the PNG
 //! textures and glb/ models from tools/art.
 
 mod assets;
 mod renderer;
+mod rt;
 mod scene;
 mod treegen;
 
@@ -32,6 +42,8 @@ struct Args {
     lane: f32,
     backend: Option<String>,
     features_off: u32,
+    /// Ray-traced sky and bounce light (`--rt 1`), where the card has ray queries.
+    rt: bool,
     frames: u32,
     up: f32,
     yaw: f32,
@@ -51,6 +63,7 @@ fn parse() -> Args {
         lane: 1.6,
         backend: None,
         features_off: 0,
+        rt: false,
         frames: 240,
         up: 0.0,
         yaw: 0.0,
@@ -82,6 +95,7 @@ fn parse() -> Args {
             "--lane" => a.lane = next(i).parse().unwrap(),
             "--backend" => a.backend = Some(next(i)),
             "--off" => a.features_off = next(i).parse().unwrap(),
+            "--rt" => a.rt = next(i) == "1",
             "--frames" => a.frames = next(i).parse().unwrap(),
             "--up" => a.up = next(i).parse().unwrap(),
             "--yaw" => a.yaw = next(i).parse().unwrap(),
@@ -148,8 +162,17 @@ fn make_device(
     let want = wgpu::Features::TIMESTAMP_QUERY
         | wgpu::Features::FLOAT32_FILTERABLE
         | wgpu::Features::DEPTH_CLIP_CONTROL
-        | wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES;
+        | wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES
+        | wgpu::Features::EXPERIMENTAL_RAY_QUERY;
     let features = adapter.features() & want;
+    eprintln!(
+        "ray queries: {}",
+        if features.contains(wgpu::Features::EXPERIMENTAL_RAY_QUERY) {
+            "yes"
+        } else {
+            "no"
+        }
+    );
     let timestamps = features.contains(wgpu::Features::TIMESTAMP_QUERY);
     let mut limits = wgpu::Limits::default().using_resolution(adapter.limits());
     let al = adapter.limits();
@@ -160,17 +183,25 @@ fn make_device(
     limits.max_sampled_textures_per_shader_stage = al.max_sampled_textures_per_shader_stage.min(32);
     limits.max_texture_array_layers = al.max_texture_array_layers;
     limits.max_compute_invocations_per_workgroup = 256;
+    if features.contains(wgpu::Features::EXPERIMENTAL_RAY_QUERY) {
+        limits.max_blas_primitive_count = al.max_blas_primitive_count;
+        limits.max_blas_geometry_count = al.max_blas_geometry_count;
+        limits.max_tlas_instance_count = al.max_tlas_instance_count;
+        limits.max_acceleration_structures_per_shader_stage =
+            al.max_acceleration_structures_per_shader_stage;
+    }
     let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
         label: Some("spike"),
         required_features: features,
         required_limits: limits,
-        experimental_features: wgpu::ExperimentalFeatures::disabled(),
+        // Ray queries are still marked experimental in wgpu.
+        experimental_features: unsafe { wgpu::ExperimentalFeatures::enabled() },
         memory_hints: wgpu::MemoryHints::Performance,
         trace: wgpu::Trace::Off,
     }))
     .expect("device");
     device.on_uncaptured_error(Arc::new(|e| {
-        eprintln!("wgpu error: {e}");
+        eprintln!("wgpu error: {e:?}");
         std::process::exit(2);
     }));
     (adapter, device, queue, timestamps)
@@ -202,8 +233,54 @@ fn camera(world: &World, s: f32, lane: f32, up: f32) -> Camera {
 thread_local!(static YAW: std::cell::Cell<f32> = const { std::cell::Cell::new(0.0) });
 thread_local!(static PITCH: std::cell::Cell<f32> = const { std::cell::Cell::new(0.0) });
 
+/// What is on and off, for the window title.
+fn switches(f: u32) -> String {
+    use renderer::*;
+    let names = [
+        (F_SHADOWS, "shadows"),
+        (F_AO, "AO"),
+        (F_VOLUMETRIC, "shafts"),
+        (F_SSR, "reflections"),
+        (F_TAA, "TAA"),
+        (F_CLOUDS, "clouds"),
+        (F_GRASS, "grass"),
+        (F_TREES, "trees"),
+        (F_BLOOM, "bloom"),
+        (F_MOTION_BLUR, "blur"),
+        (F_FLARE, "flare"),
+    ];
+    let off: Vec<&str> = names
+        .iter()
+        .filter(|(b, _)| f & b == 0)
+        .map(|(_, n)| *n)
+        .collect();
+    let rt: Vec<&str> = [
+        (F_RT_LIGHT, "light"),
+        (F_RT_SHADOWS, "shadows"),
+        (F_RT_REFLECT, "reflections"),
+    ]
+    .iter()
+    .filter(|(b, _)| f & b != 0)
+    .map(|(_, n)| *n)
+    .collect();
+    let rt = if rt.is_empty() {
+        "off".to_string()
+    } else {
+        rt.join("+")
+    };
+    let off = if off.is_empty() {
+        "none".to_string()
+    } else {
+        off.join(", ")
+    };
+    format!("traced: {rt}  off: {off}")
+}
+
 fn settings_for(a: &Args) -> Settings {
     let mut s = Settings::preset(&a.preset);
+    if a.rt {
+        s.features |= renderer::F_RT;
+    }
     s.features &= !a.features_off;
     s
 }
@@ -554,6 +631,9 @@ mod window {
                         KeyCode::Digit9 => renderer::F_BLOOM,
                         KeyCode::Digit0 => renderer::F_MOTION_BLUR,
                         KeyCode::Minus => renderer::F_FLARE,
+                        KeyCode::F1 => renderer::F_RT_LIGHT,
+                        KeyCode::F2 => renderer::F_RT_SHADOWS,
+                        KeyCode::F3 => renderer::F_RT_REFLECT,
                         _ => 0,
                     };
                     g.r.settings.features ^= bit;
@@ -614,8 +694,10 @@ mod window {
                         let fps = self.frames as f32 / self.title_at.elapsed().as_secs_f32();
                         let gpu = g.r.last_times.map(|t| t.iter().sum::<f64>()).unwrap_or(0.0);
                         g.window.set_title(&format!(
-                            "wgpu road  {fps:.0} fps  GPU {gpu:.2} ms  {} m  [{}] features {:011b}",
-                            self.s as i32, g.r.settings.name, g.r.settings.features
+                            "wgpu road  {fps:.0} fps  GPU {gpu:.2} ms  {} m  [{}]  {}",
+                            self.s as i32,
+                            g.r.settings.name,
+                            switches(g.r.settings.features)
                         ));
                         if let Some(t) = g.r.last_times {
                             print_times(&t);

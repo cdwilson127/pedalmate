@@ -36,6 +36,9 @@ const F_TREES: u32 = 128u;
 const F_BLOOM: u32 = 256u;
 const F_MOTION_BLUR: u32 = 512u;
 const F_FLARE: u32 = 1024u;
+const F_RT_LIGHT: u32 = 2048u;
+const F_RT_SHADOWS: u32 = 4096u;
+const F_RT_REFLECT: u32 = 8192u;
 
 const PI: f32 = 3.14159265;
 
@@ -52,6 +55,20 @@ const M_BAKED: u32 = 2048u;
 // Faces the camera; normal and shade come from the normal layer.
 const M_CARD: u32 = 4096u;
 const M_TRIPLANAR: u32 = 1024u;
+
+// Low mist lying in the hollows below the road, in banks that drift with
+// the wind. The spike puts its top 6 m below the eye.
+const MIST_K: f32 = 32.0;
+const MIST_H: f32 = 4.0;
+
+fn mist_top() -> f32 {
+    return F.fog.z + 19.0;
+}
+
+fn mist_bank(xz: vec2f, tt: f32) -> f32 {
+    let drift = F.wind.xy * tt * 1.2;
+    return 0.12 + 0.88 * smoothstep(0.32, 0.56, fbm2((xz + drift) * 0.005, 3));
+}
 
 fn has(f: u32) -> bool {
     return (F.flags.x & f) != 0u;

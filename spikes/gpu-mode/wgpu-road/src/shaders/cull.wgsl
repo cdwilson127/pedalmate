@@ -155,6 +155,10 @@ fn cull_things(@builtin(global_invocation_id) id: vec3u) {
         if (th.kind >= 3u && v >= 3u) {
             continue;
         }
+        // Ray-traced shadows take the placed things near the rider.
+        if (v == 1u && has(F_RT_SHADOWS) && F.flags.y != 4u) {
+            continue;
+        }
         if (!sphere_in(v, centre, r)) {
             continue;
         }

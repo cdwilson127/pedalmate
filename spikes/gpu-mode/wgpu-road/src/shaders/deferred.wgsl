@@ -31,6 +31,11 @@ struct Atmo {
 @group(0) @binding(20) var cloud_t: texture_2d<f32>;
 @group(0) @binding(21) var cshadow_t: texture_2d<f32>;
 @group(0) @binding(22) var tshadow_t: texture_2d<f32>;
+// Ray-traced sky and bounce light (rgb) and openness (a), at half size.
+@group(0) @binding(23) var rt_t: texture_2d<f32>;
+// Ray-traced sun visibility near the rider, and the wet road's reflection.
+@group(0) @binding(24) var rtsh_t: texture_2d<f32>;
+@group(0) @binding(25) var rtrefl_t: texture_2d<f32>;
 
 const AP_FAR: f32 = 32.0;
 
@@ -160,7 +165,11 @@ fn shadow_tap(world: vec3f, vd: f32) -> f32 {
     if (!has(F_SHADOWS)) {
         return 1.0;
     }
-    let c = cascade_of(vd);
+    var c = cascade_of(vd);
+    if (has(F_RT_SHADOWS)) {
+        // The first cascade has no trees in this mode; the second covers it.
+        c = max(c, 1);
+    }
     if (c >= 4) {
         return 1.0;
     }
@@ -233,10 +242,25 @@ fn lighting(@builtin(global_invocation_id) id: vec3u) {
     let ar = rough * rough;
     let v = normalize(F.cam_pos.xyz - world);
     let vd = dot(world - F.cam_pos.xyz, F.cam_fwd.xyz);
-    let sh = min(shadow_pcf(world, n, vd, vec2f(id.xy)), terrain_shadow(world, vd)) * cloud_shadow(world);
+    var sh = min(shadow_pcf(world, n, vd, vec2f(id.xy)), terrain_shadow(world, vd));
+    if (has(F_RT_SHADOWS) && vd <= F.cascade_splits.x) {
+        sh = min(sh, textureLoad(rtsh_t, px, 0).r);
+    }
+    sh *= cloud_shadow(world);
     var ao = mt.r;
-    if (has(F_AO)) {
-        ao *= textureSampleLevel(ao_t, samp_clamp, uv + 0.5 * F.screen.zw, 0.0).r;
+    var sky_light = sh_eval(n);
+    if (has(F_RT_LIGHT)) {
+        // Traced: the sky each pixel really sees, and the light the trees,
+        // walls and land around it send back. The baked crown shading
+        // already counts some of the same leaves, so only half of it stays.
+        let g = textureSampleLevel(rt_t, samp_clamp, uv, 0.0);
+        sky_light = g.rgb * sqrt(mt.r);
+        ao *= g.a;
+    } else {
+        if (has(F_AO)) {
+            ao *= textureSampleLevel(ao_t, samp_clamp, uv + 0.5 * F.screen.zw, 0.0).r;
+        }
+        sky_light *= ao;
     }
     let f0 = vec3f(0.04 * mt.b * 2.0);
     let ndl = max(dot(n, sun), 0.0);
@@ -256,31 +280,29 @@ fn lighting(@builtin(global_invocation_id) id: vec3u) {
         c += tint * mt.a * sun_e * sh * (0.18 * through + 1.9 * back) / PI;
     }
 
-    let amb = sh_eval(n) * albedo * ao;
+    let amb = sky_light * albedo;
     let r = reflect(-v, n);
     let spec_occ = clamp(pow(ndv + ao, exp2(-16.0 * rough - 1.0)) - 1.0 + ao, 0.0, 1.0);
     c += amb + env_spec(r, rough) * f_env(f0, ndv, rough) * spec_occ;
 
     let ap = aerial(uv, length(world - F.cam_pos.xyz));
     c = c * ap.a + ap.rgb;
+    // RT_DEBUG views (spike only): 1 traced shadow, 2 traced sky and bounce
+    // light, 4 cascade shadow with the placed things, 5 traced scene check.
+    if (F.flags.y == 1u) {
+        c = vec3f(textureLoad(rtsh_t, px, 0).r * 3.0);
+    } else if (F.flags.y == 2u) {
+        c = textureSampleLevel(rt_t, samp_clamp, uv, 0.0).rgb;
+    } else if (F.flags.y == 4u) {
+        c = vec3f(shadow_pcf(world, n, vd, vec2f(id.xy)) * 3.0);
+    } else if (F.flags.y == 5u) {
+        let v = textureLoad(rtsh_t, px, 0).r;
+        c = select(select(select(vec3f(0.0), vec3f(3.0, 0.0, 0.0), v > 0.1), vec3f(0.0, 0.0, 3.0), v > 0.5), vec3f(0.0, 3.0, 0.0), v > 0.9);
+    }
     textureStore(lit_out, px, vec4f(c, 1.0));
 }
 
 // ------------------------------------------------------------ volumetric light
-
-// Low mist lying in the hollows below the road, in banks that drift with
-// the wind. The spike puts its top 6 m below the eye.
-const MIST_K: f32 = 32.0;
-const MIST_H: f32 = 4.0;
-
-fn mist_top() -> f32 {
-    return F.fog.z + 19.0;
-}
-
-fn mist_bank(xz: vec2f, tt: f32) -> f32 {
-    let drift = F.wind.xy * tt * 1.2;
-    return 0.12 + 0.88 * smoothstep(0.32, 0.56, fbm2((xz + drift) * 0.005, 3));
-}
 
 fn mist(p: vec3f, tt: f32) -> f32 {
     let h = p.y - mist_top();
@@ -446,6 +468,24 @@ fn ssr(px: vec2i, uv: vec2f, d: f32, mt: vec4f) -> vec3f {
     return fe * smooth_ * conf * (min(col, vec3f(2000.0)) - env_spec(r, rough));
 }
 
+fn rt_reflection(px: vec2i, uv: vec2f, d: f32, mt: vec4f) -> vec3f {
+    let world = world_from_depth(uv, d);
+    let nr = textureLoad(normal_t, px, 0);
+    let n = normalize(nr.xyz);
+    let rough = clamp(nr.w, 0.03, 1.0);
+    let v = normalize(F.cam_pos.xyz - world);
+    let r = reflect(-v, n);
+    let smooth_ = 1.0 - smoothstep(0.12, 0.42, rough);
+    let refl = textureLoad(rtrefl_t, px, 0);
+    if (r.y < -0.05 || smooth_ <= 0.0 || refl.a <= 0.0) {
+        return vec3f(0.0);
+    }
+    let f0 = vec3f(0.04 * mt.b * 2.0);
+    let fe = f_env(f0, max(dot(n, v), 1e-3), rough);
+    let ap = aerial(uv, length(world - F.cam_pos.xyz) * 2.0);
+    return fe * smooth_ * ((refl.rgb * ap.a + ap.rgb) - env_spec(r, rough));
+}
+
 @compute @workgroup_size(8, 8)
 fn composite(@builtin(global_invocation_id) id: vec3u) {
     if (any(vec2f(id.xy) >= F.screen.xy)) {
@@ -458,7 +498,11 @@ fn composite(@builtin(global_invocation_id) id: vec3u) {
     if (has(F_SSR) && d > 0.0) {
         let mt = textureLoad(mat_t, px, 0);
         if (mt.g > 0.02) {
-            c += ssr(px, uv, d, mt);
+            if (has(F_RT_REFLECT)) {
+                c += rt_reflection(px, uv, d, mt);
+            } else {
+                c += ssr(px, uv, d, mt);
+            }
         }
     }
     if (has(F_VOLUMETRIC)) {

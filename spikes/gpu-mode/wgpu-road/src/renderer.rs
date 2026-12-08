@@ -31,6 +31,15 @@ pub const F_BLOOM: u32 = 256;
 pub const F_MOTION_BLUR: u32 = 512;
 pub const F_FLARE: u32 = 1024;
 pub const F_ALL: u32 = 2047;
+/// Ray-traced light, three switches of its own; not in any preset (`--rt 1`
+/// turns on all three). Each needs a card with ray queries.
+/// Sky and bounce light from traced rays, in place of the SH sky and GTAO.
+pub const F_RT_LIGHT: u32 = 2048;
+/// Soft sun shadows traced near the rider, in place of the first cascade.
+pub const F_RT_SHADOWS: u32 = 4096;
+/// Traced reflections on the wet road, in place of screen-space ones.
+pub const F_RT_REFLECT: u32 = 8192;
+pub const F_RT: u32 = F_RT_LIGHT | F_RT_SHADOWS | F_RT_REFLECT;
 
 /// The quality knobs. Each preset is one of these; Light mode would be the
 /// bottom rung.
@@ -214,7 +223,7 @@ struct MeshInfo {
 }
 
 /// GPU time per part of the frame, in milliseconds.
-pub const PARTS: [&str; 12] = [
+pub const PARTS: [&str; 13] = [
     "sky",
     "cull+grass",
     "shadows",
@@ -227,6 +236,7 @@ pub const PARTS: [&str; 12] = [
     "bloom+exposure",
     "final",
     "clouds",
+    "rt",
 ];
 
 struct Grid {
@@ -366,6 +376,10 @@ pub struct Renderer {
     prev_vp: Mat4,
     pub time: f32,
     pub stats_blades: u32,
+    /// Ray tracing, where the card has ray queries.
+    rt: Option<crate::rt::Rt>,
+    /// Stands in for the ray-traced light where there is none.
+    rt_none: wgpu::TextureView,
 }
 
 fn tex2d(
@@ -1442,6 +1456,37 @@ impl Renderer {
                 .collect();
             (q, res, reads)
         };
+        let mut settings = settings;
+        let rt = device
+            .features()
+            .contains(wgpu::Features::EXPERIMENTAL_RAY_QUERY)
+            .then(|| {
+                let common = include_str!("shaders/common.wgsl");
+                let src = include_str!("shaders/rt.wgsl");
+                let m = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                    label: Some("rt"),
+                    source: wgpu::ShaderSource::Wgsl(
+                        format!(
+                            "enable wgpu_ray_query;
+{common}
+{src}"
+                        )
+                        .into(),
+                    ),
+                });
+                crate::rt::Rt::new(device, queue, &meshes, things, land, &m)
+            });
+        if rt.is_none() {
+            settings.features &= !F_RT;
+        }
+        let rt_none = tex2d(
+            device,
+            "rt none",
+            1,
+            1,
+            wgpu::TextureFormat::Rgba16Float,
+            wgpu::TextureUsages::TEXTURE_BINDING,
+        );
         eprintln!(
             "renderer ready in {:.2} s ({} things, {} mesh triangles)",
             t0.elapsed().as_secs_f32(),
@@ -1536,6 +1581,8 @@ impl Renderer {
             cull_bgs,
             sized: None,
             sized_bgs: Vec::new(),
+            rt,
+            rt_none,
             luts_ready: false,
             queries,
             query_resolve,
@@ -1633,6 +1680,26 @@ impl Renderer {
             down,
             upv,
         };
+        if let Some(rt) = &mut self.rt {
+            rt.resize(
+                device,
+                w,
+                h,
+                &self.frame_buf,
+                &self.albedo_arr,
+                &self.samp,
+                &self.samp_clamp,
+                &s.depth,
+                &s.normal,
+                &s.motion,
+                &s.mat,
+                &self.sky,
+                &self.atmo_buf,
+            );
+        }
+        let rt_out = self.rt.as_ref().map_or(&self.rt_none, |r| r.output());
+        let rt_sh = self.rt.as_ref().map_or(&self.rt_none, |r| r.shadow());
+        let rt_refl = self.rt.as_ref().map_or(&self.rt_none, |r| r.reflection());
         let tv = wgpu::BindingResource::TextureView;
         let sa = wgpu::BindingResource::Sampler;
         let fb = self.frame_buf.as_entire_binding();
@@ -1669,6 +1736,8 @@ impl Renderer {
                     (20, tv(&s.cloud)),
                     (21, tv(&self.cloud_shadow)),
                     (22, tv(&self.terrain_shadow)),
+                    (23, tv(rt_out)),
+                    (24, tv(rt_sh)),
                 ],
             ),
             // 2: volumetric
@@ -1698,10 +1767,12 @@ impl Renderer {
                     (6, tv(&s.mat)),
                     (7, tv(&s.depth)),
                     (11, tv(&self.sky)),
+                    (12, tv(&self.ap)),
                     (13, self.atmo_buf.as_entire_binding()),
                     (17, tv(&s.lit)),
                     (18, tv(&s.vol)),
                     (19, tv(&s.comp)),
+                    (25, tv(rt_refl)),
                 ],
             ),
         ];
@@ -1848,6 +1919,10 @@ impl Renderer {
         dt: f32,
     ) -> wgpu::SubmissionIndex {
         self.time += dt;
+        if self.rt.is_none() {
+            // No ray queries on this card: the traced switches stay off.
+            self.settings.features &= !F_RT;
+        }
         let (w, h) = {
             let s = self.sized.as_ref().expect("resize first");
             (s.w, s.h)
@@ -1896,7 +1971,14 @@ impl Renderer {
         let right = fwd.cross(Vec3::Y).normalize();
         let up = right.cross(fwd);
         for c in 0..4 {
-            let (a, b) = (prev_split, splits[c]);
+            // With ray-traced shadows near the rider, the second cascade
+            // also covers the first's slice: the light shafts read it there.
+            let a = if c == 1 && set.features & F_RT_SHADOWS != 0 {
+                near
+            } else {
+                prev_split
+            };
+            let b = splits[c];
             let mut corners = Vec::new();
             for d in [a, b] {
                 for (sx, sy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
@@ -1955,7 +2037,15 @@ impl Renderer {
             fog: [0.0011 * lk.fog, 0.008, cam.eye.y - 25.0, 0.72],
             params: [lk.wetness, lk.clouds, self.frame as f32, set.vol_reach],
             params2: [near, set.grass_density, set.grass_reach, set.ao_radius],
-            flags: [set.features, 0, 0, 0],
+            flags: [
+                set.features,
+                std::env::var("RT_DEBUG")
+                    .ok()
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(0),
+                0,
+                0,
+            ],
             region: [
                 scene::NEAR_SIZE * 0.5,
                 1.0,
@@ -2288,15 +2378,31 @@ impl Renderer {
             }
         }
         let (gx, gy) = groups(w, h);
+        // ---- ray-traced sky and bounce light
+        if self.settings.features & F_RT != 0
+            && let Some(rt) = &self.rt
+        {
+            let f = self.settings.features;
+            rt.dispatch(
+                &mut enc,
+                tsw(12),
+                f & F_RT_LIGHT != 0,
+                f & F_RT_SHADOWS != 0,
+                f & F_RT_REFLECT != 0 && self.look.wetness > 0.0,
+            );
+        }
         // ---- AO
         {
             let mut p = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
                 label: Some("ao"),
                 timestamp_writes: tsw(4),
             });
-            p.set_pipeline(&self.c_gtao);
-            p.set_bind_group(0, &bgs[0], &[]);
-            p.dispatch_workgroups(gx, gy, 1);
+            // Traced light finds the occlusion itself; GTAO is not read then.
+            if self.settings.features & F_RT_LIGHT == 0 {
+                p.set_pipeline(&self.c_gtao);
+                p.set_bind_group(0, &bgs[0], &[]);
+                p.dispatch_workgroups(gx, gy, 1);
+            }
         }
         // ---- lighting
         {
