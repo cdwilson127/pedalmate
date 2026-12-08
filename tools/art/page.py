@@ -186,7 +186,7 @@ def map_section():
         return ''
     return ('<div class="text"><h3>A real town, from map data</h3><p>The corridor reads OpenStreetMap for the '
             'route and hands over each building: its outline, height or levels where mapped, the way to its road, '
-            'and its map id. Here every house within about 170 m of Arrowtown's busiest streets is made from '
+            'and its map id. Here every house within about 260 m of Arrowtown’s busiest streets is made from '
             'those alone, in the NZ style. Sheds and garages under 30 m² are left out, and with no property lines '
             'in the map data there are no gardens yet.</p></div>' + img)
 
@@ -204,7 +204,7 @@ if KITS:
                                 ('town-close-brick-t', 'Brick T-plan: aluminium joinery, hipped tile roof with ridge tiles'),
                                 ('town-close-stone-house', 'European stone, two levels: casements with glazing bars, stone lintels and sills')]),
         'PARTS_COUNTS': kit_table('town-parts'),
-        'TOWN_KERB': kit_img('town-close-kerb', 'The kerb at full detail: dished channel, rounded kerb nose, berm and footpath, a sump with its grate and kerb inlet, a letterbox and the street light's base'),
+        'TOWN_KERB': kit_img('town-close-kerb', 'The kerb at full detail: dished channel, rounded kerb nose, berm and footpath, a sump with its grate and kerb inlet, a letterbox and the base of a street light, the 50 sign and a power pole'),
         'TOWN_MAP': map_section(),
         'JUNGLE_SHEETS': kit_img('jungle-plants', 'The jungle kit: buttress-root canopy tree, coconut palm, nikau, tree fern, banana, vines and three undergrowth clumps')
         + kit_img('jungle-lods', 'Levels of detail: coconut palm, tree fern and broadleaf clump at lod 0, 1, 2 and the far card'),
