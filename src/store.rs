@@ -512,6 +512,24 @@ mod tests {
     use super::*;
     use crate::route::Scenery;
 
+    /// A locked frame or wheels never reach the physics: the saved choice
+    /// stands in as today's bike.
+    #[test]
+    fn a_locked_choice_rides_as_neutral() {
+        use crate::catalogue::{gear, Gear, Reach, CLIMBING};
+        let mut s = Settings::default();
+        s.set_frame(CLIMBING);
+        s.wheels = Some(3);
+        let w = s.worn_to(&Reach::new(1, &[]));
+        assert_eq!(gear(w.frame_id(), w.wheels_id()), Gear::NEUTRAL);
+        let w = s.worn_to(&Reach::new(1, &["climb_ride_1000", "climb_8848"]));
+        assert_ne!(gear(w.frame_id(), w.wheels_id()), Gear::NEUTRAL);
+        // The 30 mm carbon wheels open at level 12.
+        s.wheels = Some(1);
+        let w = s.worn_to(&Reach::new(11, &["climb_ride_1000"]));
+        assert_eq!(gear(w.frame_id(), w.wheels_id()), gear(CLIMBING, 0));
+    }
+
     #[test]
     fn the_trainer_is_told_rider_and_bike_only() {
         let mut s = Settings::default();

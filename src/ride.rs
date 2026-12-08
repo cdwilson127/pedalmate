@@ -141,6 +141,18 @@ impl Physics {
             ..self
         }
     }
+
+    /// `with_gear` where our own physics works out the speed: not in
+    /// trainer-speed mode (the trainer's speed, and the drafting that reads
+    /// `mass` and `cda`, stay as they were), but with virtual shifting on,
+    /// which sets that mode aside and works the road speed out from the gear.
+    pub fn geared(self, g: crate::catalogue::Gear, shifting: bool) -> Physics {
+        if self.trainer_speed && !shifting {
+            self
+        } else {
+            self.with_gear(g)
+        }
+    }
 }
 
 /// The share of air drag saved riding `gap` metres behind another rider:
@@ -1780,6 +1792,37 @@ mod tests {
 
     /// The pacer rides your bike: with your frame and wheels in `Physics`,
     /// it climbs a little faster on light gear, at the same watts.
+    #[test]
+    fn gear_applies_where_our_physics_sets_the_speed() {
+        use crate::catalogue::{gear, CLIMBING};
+        let g = gear(CLIMBING, 3);
+        let virt = Physics {
+            trainer_speed: false,
+            ..phys()
+        };
+        let trainer = Physics {
+            trainer_speed: true,
+            ..phys()
+        };
+        let same = |a: Physics, b: Physics| {
+            a.mass.to_bits() == b.mass.to_bits() && a.cda.to_bits() == b.cda.to_bits()
+        };
+        // Trainer speed: untouched (drafting reads mass and cda too).
+        assert!(same(trainer.geared(g, false), trainer));
+        assert_eq!(
+            draft_grade(0.3, 9.0, &trainer.geared(g, false)),
+            draft_grade(0.3, 9.0, &trainer)
+        );
+        // Virtual speed, and virtual shifting over trainer speed: geared.
+        for p in [
+            virt.geared(g, false),
+            virt.geared(g, true),
+            trainer.geared(g, true),
+        ] {
+            assert!(same(p, virt.with_gear(g)) && !same(p, virt));
+        }
+    }
+
     #[test]
     fn the_pacer_rides_your_setup() {
         use crate::catalogue::{gear, CLASSIC, CLIMBING};

@@ -245,24 +245,25 @@ pub fn effect(g: Gear) -> Effect {
     }
 }
 
-/// `effect` in words, to the nearest half per cent: "about 1% faster up a
-/// 7% climb, about 1% more effort at 35 km/h".
+/// `effect` in words, to a tenth of a per cent: "about 1.2% faster up a 7%
+/// climb, about 1.1% more effort at 35 km/h". An effect under a twentieth of
+/// a per cent is left out, and none at all reads "rides as today's bikes do".
 pub fn describe(g: Gear) -> String {
     let e = effect(g);
-    let half = |x: f64| (x * 2.0).round() / 2.0;
-    let (climb, flat) = (half(e.climb_pct), half(e.flat_pct));
+    let tenth = |x: f64| (x * 10.0).round() / 10.0;
+    let (climb, flat) = (tenth(e.climb_pct), tenth(e.flat_pct));
     let mut parts = Vec::new();
     if climb != 0.0 {
         let how = if climb > 0.0 { "faster" } else { "slower" };
         parts.push(format!(
-            "about {}% {how} up a {CLIMB_PERCENT}% climb",
+            "about {:.1}% {how} up a {CLIMB_PERCENT}% climb",
             climb.abs()
         ));
     }
     if flat != 0.0 {
         let how = if flat > 0.0 { "more" } else { "less" };
         parts.push(format!(
-            "about {}% {how} effort at {FLAT_KMH} km/h",
+            "about {:.1}% {how} effort at {FLAT_KMH} km/h",
             flat.abs()
         ));
     }
@@ -544,27 +545,37 @@ mod tests {
         }
         assert_eq!(
             describe(gear(CLIMBING, 3)),
-            "about 1% faster up a 7% climb, about 1% more effort at 35 km/h"
+            "about 1.2% faster up a 7% climb, about 1.1% more effort at 35 km/h"
         );
         assert_eq!(
             describe(gear(CLASSIC, 1)),
-            "about 0.5% faster up a 7% climb, about 0.5% more effort at 35 km/h"
+            "about 0.3% faster up a 7% climb, about 0.3% more effort at 35 km/h"
         );
-        // Every line is the effect, to the half per cent, in the right words.
+        assert_eq!(
+            describe(gear(CLIMBING, 0)),
+            "about 0.7% faster up a 7% climb, about 0.6% more effort at 35 km/h"
+        );
+        assert_eq!(
+            describe(gear(CLASSIC, 3)),
+            "about 0.6% faster up a 7% climb, about 0.5% more effort at 35 km/h"
+        );
+        // Every line is the effect, to a tenth of a per cent, in the right words.
         for f in &FRAMES {
             for w in &WHEELS {
                 let g = gear(f.id, w.id);
                 let (e, text) = (effect(g), describe(g));
-                let half = |x: f64| (x * 2.0).round() / 2.0;
+                let tenth = |x: f64| (x * 10.0).round() / 10.0;
                 assert_eq!(
                     text.contains("faster"),
-                    half(e.climb_pct) > 0.0,
+                    tenth(e.climb_pct) > 0.0,
                     "{text}: {e:?}"
                 );
-                assert_eq!(text.contains("more effort"), half(e.flat_pct) > 0.0);
+                assert_eq!(text.contains("more effort"), tenth(e.flat_pct) > 0.0);
                 assert!(!text.contains("slower") && !text.contains("less effort"));
-                let shown = format!("{}%", half(e.climb_pct));
-                assert_eq!(text.contains(&shown), half(e.climb_pct) != 0.0, "{text}");
+                let shown = format!("about {:.1}% faster", e.climb_pct);
+                assert_eq!(text.contains(&shown), tenth(e.climb_pct) != 0.0, "{text}");
+                let shown = format!("about {:.1}% more effort", e.flat_pct);
+                assert_eq!(text.contains(&shown), tenth(e.flat_pct) != 0.0, "{text}");
             }
         }
     }

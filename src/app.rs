@@ -1217,11 +1217,12 @@ impl App {
             flat_workouts: s.flat_workouts,
         }
         // Your bike and wheels: a little lighter or slipperier (the pacer
-        // rides them too). Trainer speed does not use them.
-        .with_gear(crate::catalogue::gear(
-            self.worn.frame_id(),
-            self.worn.wheels_id(),
-        ));
+        // rides them too). Trainer speed does not use them, unless virtual
+        // shifting has set it aside.
+        .geared(
+            crate::catalogue::gear(self.worn.frame_id(), self.worn.wheels_id()),
+            self.gears_on(),
+        );
         self.ride.gear = self.gears_on().then(|| crate::gears::clamp(s.gear));
         let route = &self.routes[self.route_idx];
         let before = self.ride.workout_time() as f32;
