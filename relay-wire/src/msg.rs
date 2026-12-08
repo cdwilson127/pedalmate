@@ -12,8 +12,8 @@ use crate::{
 };
 
 /// Hello: who is connecting. At most 120 bytes (`tests/sizes.rs` holds the
-/// number), which leaves 9 under `MAX_CLIENT_MSG` (128): a new field of more
-/// than 9 bytes needs the limit raised in step.
+/// number), which leaves 8 under `MAX_CLIENT_MSG` (128): a new field of more
+/// than 8 bytes needs the limit raised in step.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Hello {
     pub version: u16,

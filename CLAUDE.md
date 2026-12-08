@@ -73,7 +73,7 @@ phone remote's).
 `--reactions` (with `--riders`) makes the simulated riders send one
 reaction a second, shown as real ones are.
 `--relay ws://127.0.0.1:9100/v1` rides with that relay for this run
-(not saved; the benchmark then reports the network thread's CPU).
+(also a workout run, which then joins it too; not saved; the benchmark then reports the network thread's CPU).
 `--bench 60 --repeat 3` makes three runs in one go and ends with the mean
 of their averages and 99th percentiles and the worst frame of all.
 `PEDALMATE_DATA=<dir>` points the app at another data folder (a

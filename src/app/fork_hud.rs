@@ -1013,7 +1013,7 @@ impl App {
         cell(
             1,
             1,
-            "XP",
+            "RIDE XP SO FAR",
             xp.as_ref()
                 .filter(|x| x.earns)
                 .map_or("—".to_string(), |x| crate::xp::fmt_xp(x.earned)),

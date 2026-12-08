@@ -21,19 +21,44 @@ pub(super) struct HomeGroup {
     name: String,
     loaded: bool,
     pub(super) code: String,
-    /// A road to join once the rider has given a name.
-    pending: Option<String>,
+    /// What to start once the rider has given a name.
+    pending: Option<NameFor>,
+    /// The name card has been scrolled into view for this ask.
+    name_card_seen: bool,
     /// The workout the Start a workout card offers.
     workout: Option<String>,
     /// The rider un-ticked "Ride it with others" on that card (it is ticked
     /// until they do, when riding with others is on).
     workout_alone: bool,
-    /// A workout to start on the road once the rider has given a name: its
-    /// id and the planned date.
-    pending_workout: Option<(Option<String>, Option<NaiveDate>)>,
     /// The rider chose a road in the picker: Ride now offers that one.
     pub(super) picked: bool,
     prints: HashMap<String, u64>,
+}
+
+/// What waits on the rider's name: a road to join, or a workout to start on
+/// one. One thing at a time, so a later ask replaces an earlier one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum NameFor {
+    Road(String),
+    Workout {
+        road: String,
+        id: Option<String>,
+        date: Option<NaiveDate>,
+    },
+}
+
+impl HomeGroup {
+    fn ask_for_name(&mut self, name: String, what: NameFor) {
+        self.name = name;
+        self.pending = Some(what);
+        self.name_card_seen = false;
+    }
+
+    /// The ask the name answers, which is then no longer pending.
+    fn take_pending(&mut self) -> Option<NameFor> {
+        self.name_card_seen = false;
+        self.pending.take()
+    }
 }
 
 /// What a typed friend's code is.
@@ -290,6 +315,7 @@ impl App {
                 if kind == Kind::Busy {
                     self.ask_join(road.id);
                 } else {
+                    self.home.take_pending();
                     self.choose_route(road.id);
                     self.home.picked = false;
                     self.load_ride(None, None);
@@ -302,19 +328,22 @@ impl App {
                     self.store.settings.rider_name = name;
                     self.group_edit.loaded = false;
                     self.mark_dirty();
-                    match (self.home.pending.take(), self.home.pending_workout.take()) {
-                        (Some(_), Some((id, date))) => self.start_workout_joined(id, date),
-                        (Some(id), None) => self.start_joined(id),
-                        _ => {}
+                    match self.home.take_pending() {
+                        Some(NameFor::Workout { road, id, date }) => {
+                            self.choose_route(road);
+                            self.start_workout_joined(id, date);
+                        }
+                        Some(NameFor::Road(id)) => self.start_joined(id),
+                        None => {}
                     }
                 }
             }
             Some(Act::CancelName) => {
-                self.home.pending = None;
-                self.home.pending_workout = None;
+                self.home.take_pending();
             }
             Some(Act::Workout(id, date, true)) => self.ask_workout_join(id, date),
             Some(Act::Workout(id, date, false)) => {
+                self.home.take_pending();
                 self.load_ride(id, date);
                 self.go_ride();
             }
@@ -328,8 +357,7 @@ impl App {
         if relay_wire::check_name(&name).is_ok() {
             self.start_joined(id);
         } else {
-            self.home.name = name;
-            self.home.pending = Some(id);
+            self.home.ask_for_name(name, NameFor::Road(id));
         }
     }
 
@@ -364,9 +392,9 @@ impl App {
         if relay_wire::check_name(&name).is_ok() {
             self.start_workout_joined(id, date);
         } else {
-            self.home.name = name;
-            self.home.pending = Some(self.routes[self.route_idx].id.clone());
-            self.home.pending_workout = Some((id, date));
+            let road = self.routes[self.route_idx].id.clone();
+            self.home
+                .ask_for_name(name, NameFor::Workout { road, id, date });
         }
     }
 
@@ -642,14 +670,28 @@ impl App {
                     );
                     return;
                 }
-                if let Some(id) = self.home.pending.clone() {
+                if let Some(what) = self.home.pending.clone() {
+                    let (id, workout) = match what {
+                        NameFor::Road(id) => (id, false),
+                        NameFor::Workout { road, .. } => (road, true),
+                    };
                     let road = self
                         .routes
                         .iter()
                         .find(|r| r.id == id || r.base_id() == id)
                         .map(|r| self.store.settings.units.route_name(&r.name))
                         .unwrap_or_default();
-                    ui.label(RichText::new(format!("Joining {road}")).font(theme::semibold(18.0)));
+                    let title = if workout {
+                        format!("Start your workout on {road}")
+                    } else {
+                        format!("Joining {road}")
+                    };
+                    let title = ui.label(RichText::new(title).font(theme::semibold(18.0)));
+                    if !self.home.name_card_seen {
+                        // The card is below the cards: bring it into view once.
+                        self.home.name_card_seen = true;
+                        title.scroll_to_me(Some(egui::Align::Center));
+                    }
                     ui.label(RichText::new("Your rider name").color(theme::TEXT_DIM));
                     let r = ui.add(
                         egui::TextEdit::singleline(&mut self.home.name)
@@ -675,7 +717,11 @@ impl App {
                     ui.horizontal(|ui| {
                         let ok = check.is_ok();
                         if ui
-                            .add_enabled(ok, egui::Button::new("Join").fill(ACCENT))
+                            .add_enabled(
+                                ok,
+                                egui::Button::new(if workout { "Start" } else { "Join" })
+                                    .fill(ACCENT),
+                            )
                             .clicked()
                             || (enter && ok)
                         {
@@ -801,6 +847,34 @@ mod tests {
         ] {
             assert_eq!(code_state(typed), CodeState::Invalid, "{typed:?}");
         }
+    }
+
+    #[test]
+    fn a_later_ask_for_a_name_replaces_an_earlier_one() {
+        let mut h = HomeGroup::default();
+        h.ask_for_name(
+            "A".into(),
+            NameFor::Workout {
+                road: "valley".into(),
+                id: Some("w1".into()),
+                date: None,
+            },
+        );
+        // Ride now on a busy road asks to join that road instead.
+        h.ask_for_name("A".into(), NameFor::Road("alpe".into()));
+        assert_eq!(h.take_pending(), Some(NameFor::Road("alpe".into())));
+        // Nothing is left to start once it is taken, or cancelled.
+        assert_eq!(h.take_pending(), None);
+        h.ask_for_name(
+            "A".into(),
+            NameFor::Workout {
+                road: "valley".into(),
+                id: None,
+                date: None,
+            },
+        );
+        h.take_pending();
+        assert_eq!(h.pending, None);
     }
 
     #[test]

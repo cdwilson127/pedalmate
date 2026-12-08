@@ -1342,16 +1342,14 @@ impl LiveXp {
         }
         let mut notes = Vec::new();
         if let Some(xp) = self.finish_bonus {
-            notes.push(format!("+{xp} XP when you finish the workout"));
+            notes.push(format!("+{xp} at the finish"));
         }
         let share = (crate::xp::WITH_OTHERS_SHARE * 100.0).round();
         if self.with_others {
             notes.push(format!("Includes +{share}% with others"));
         } else if self.others_pending {
             let mins = (crate::xp::WITH_OTHERS_SECS / 60.0).round();
-            notes.push(format!(
-                "+{share}% with others after {mins} min near riders"
-            ));
+            notes.push(format!("+{share}% with others after {mins} min"));
         }
         notes
     }

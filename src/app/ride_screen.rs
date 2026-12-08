@@ -767,7 +767,11 @@ impl App {
         }
         // The same tuck behind the rider you draft, if it saves more than
         // the pacer does.
-        if let Some(pack) = self.pack.filter(|_| self.store.settings.draft_others) {
+        // A workout takes no shelter, so no tuck either.
+        if let Some(pack) = self
+            .pack
+            .filter(|_| self.store.settings.draft_others && self.ride.mode != Mode::Workout)
+        {
             let behind = self
                 .ride
                 .companion_gap()
@@ -1305,14 +1309,18 @@ impl App {
                         Color32::from_gray(160),
                     );
                     if let Some(xp) = self.live_xp() {
-                        let notes = xp.notes().join("  ·  ");
+                        // The first note only: the rest is on the HUD.
+                        let note = xp.notes().into_iter().next().unwrap_or_default();
                         painter.text(
                             right + Vec2::new(0.0, h2 * 0.3),
                             Align2::RIGHT_CENTER,
                             if xp.earns {
-                                format!("XP {}  ·  {notes}", crate::xp::fmt_xp(xp.earned))
+                                format!(
+                                    "Ride XP so far {}  ·  {note}",
+                                    crate::xp::fmt_xp(xp.earned)
+                                )
                             } else {
-                                notes
+                                note
                             },
                             small.clone(),
                             theme::ACCENT,

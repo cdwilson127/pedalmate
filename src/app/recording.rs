@@ -230,13 +230,7 @@ impl App {
             self.ride.plan_date,
             started.date_naive(),
         );
-        let prev = self
-            .store
-            .history
-            .iter()
-            .filter(|h| h.source == ride::RideSource::Ridden)
-            .map(|h| h.start.date_naive())
-            .max();
+        let prev = self.last_ridden_day();
         let before = self.earned().clone();
         self.store.history.push(summary.clone());
         self.xp_cache = None;
@@ -409,6 +403,16 @@ impl App {
         }
     }
 
+    /// The day of the latest ridden ride saved, for the welcome-back bonus.
+    fn last_ridden_day(&self) -> Option<chrono::NaiveDate> {
+        self.store
+            .history
+            .iter()
+            .filter(|h| h.source == ride::RideSource::Ridden)
+            .map(|h| h.start.date_naive())
+            .max()
+    }
+
     /// A workout's XP so far, worked out by `xp::ride_breakdown` on the ride
     /// as it stands (the finish screen's own lines, so the two agree), with
     /// what is still to come. None outside a workout, and on a ride that
@@ -426,7 +430,7 @@ impl App {
         let with_others = extras.with_others_secs >= crate::xp::WITH_OTHERS_SECS;
         Some(LiveXp {
             earns: true,
-            earned: crate::xp::ride_breakdown(&s).total(),
+            earned: crate::xp::ride_breakdown_after(&s, self.last_ridden_day()).total(),
             finish_bonus: (!extras.workout_done).then_some(crate::xp::WORKOUT_XP),
             with_others,
             others_pending: !with_others && self.group.active(),

@@ -168,8 +168,9 @@ impl App {
                     "While this is on, Home connects to the server whenever it is showing, to \
                      count who is riding. That sends your name, your kit and a number made for \
                      this installation, and no room is joined. You join a ride only when you \
-                     press Join; riding sends what is listed under \"What the server is sent\" \
-                     below. On solo rides nothing is sent.",
+                     press Join, or tick \"Ride it with others\" when you start a \
+                     workout; riding sends what is listed under \"What the server is sent\" \
+                     below. On solo rides and solo workouts nothing is sent.",
                 )
                 .color(theme::TEXT_DIM),
             );
@@ -349,7 +350,8 @@ impl App {
             ui.label(
                 RichText::new(
                     "A number made once for this installation, which only the server \
-                     sees; your name; the colours of your kit and bike; a code for the \
+                     sees; your name; the colours of your kit and bike; whether you are \
+                     riding a workout; a code for the \
                      road you are on; and, twice a second, where you are on it, your \
                      speed and power, whether you are paused and whether you are riding the \
                      road the other way. Nothing else: not \

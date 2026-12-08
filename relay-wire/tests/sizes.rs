@@ -77,11 +77,11 @@ fn the_longest_roster_entry_is_107_bytes() {
 }
 
 #[test]
-fn hello_is_at_most_122_bytes() {
+fn hello_fits_the_client_limit_with_8_to_spare() {
     let name = "ก".repeat(24);
     let longest = Client::Hello(Hello::new(u64::MAX, &name, Some(kit())));
     assert_eq!(len(&longest), 120);
-    assert!(len(&longest) <= 122);
+    assert_eq!(MAX_CLIENT_MSG - len(&longest), 8);
     assert_eq!(len(&Client::Hello(Hello::new(1, "Al", None))), 20);
 }
 

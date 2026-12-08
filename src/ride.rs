@@ -1424,6 +1424,21 @@ mod tests {
             );
             assert!(a.total() > 0, "the ride earned nothing");
             assert_eq!(a, b, "{extras:?}");
+            // And after a few days off, with the welcome-back bonus.
+            let day = saved.start.date_naive();
+            for prev in [
+                None,
+                Some(day - chrono::Days::new(1)),
+                Some(day - chrono::Days::new(9)),
+            ] {
+                let (a, b) = (
+                    crate::xp::ride_breakdown_after(&saved, prev),
+                    crate::xp::ride_breakdown_after(&so_far, prev),
+                );
+                assert_eq!(a, b, "{extras:?} {prev:?}");
+                let back = a.lines.iter().any(|l| l.label == "Welcome back");
+                assert_eq!(back, prev == Some(day - chrono::Days::new(9)), "{prev:?}");
+            }
         }
     }
 
