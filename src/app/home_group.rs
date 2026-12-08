@@ -25,6 +25,12 @@ pub(super) struct HomeGroup {
     pending: Option<String>,
     /// The workout the Start a workout card offers.
     workout: Option<String>,
+    /// The rider un-ticked "Ride it with others" on that card (it is ticked
+    /// until they do, when riding with others is on).
+    workout_alone: bool,
+    /// A workout to start on the road once the rider has given a name: its
+    /// id and the planned date.
+    pending_workout: Option<(Option<String>, Option<NaiveDate>)>,
     /// The rider chose a road in the picker: Ride now offers that one.
     pub(super) picked: bool,
     prints: HashMap<String, u64>,
@@ -110,7 +116,9 @@ enum Act {
     RideNow(Road, Kind),
     ConfirmName,
     CancelName,
-    Workout(Option<String>, Option<NaiveDate>),
+    /// A workout to start: its id, its planned date, and whether to ride it
+    /// with others on the road.
+    Workout(Option<String>, Option<NaiveDate>, bool),
 }
 
 impl App {
@@ -294,13 +302,19 @@ impl App {
                     self.store.settings.rider_name = name;
                     self.group_edit.loaded = false;
                     self.mark_dirty();
-                    if let Some(id) = self.home.pending.take() {
-                        self.start_joined(id);
+                    match (self.home.pending.take(), self.home.pending_workout.take()) {
+                        (Some(_), Some((id, date))) => self.start_workout_joined(id, date),
+                        (Some(id), None) => self.start_joined(id),
+                        _ => {}
                     }
                 }
             }
-            Some(Act::CancelName) => self.home.pending = None,
-            Some(Act::Workout(id, date)) => {
+            Some(Act::CancelName) => {
+                self.home.pending = None;
+                self.home.pending_workout = None;
+            }
+            Some(Act::Workout(id, date, true)) => self.ask_workout_join(id, date),
+            Some(Act::Workout(id, date, false)) => {
                 self.load_ride(id, date);
                 self.go_ride();
             }
@@ -319,21 +333,52 @@ impl App {
         }
     }
 
-    /// Ride the road `id` with the others on it: the one place a ride is
-    /// made one that connects.
+    /// Ride the road `id` with the others on it: with `start_workout_joined`,
+    /// the one place a ride is made one that connects.
     fn start_joined(&mut self, id: String) {
         if self.ride_active() {
             return;
         }
         self.choose_route(id);
         self.home.picked = false;
+        self.count_near_riders();
+        self.load_ride(None, None);
+        self.join_group = true;
+        self.go_ride();
+    }
+
+    /// How many are riding the chosen road now, from Home's room counts.
+    fn count_near_riders(&mut self) {
         let print = self.routes[self.route_idx].road_fingerprint();
         self.friend.near_riders = self
             .lobby
             .counts()
             .and_then(|c| c.iter().find(|r| r.fingerprint == print))
             .map_or(0, |r| r.riders);
-        self.load_ride(None, None);
+    }
+
+    /// Start a workout on the chosen road with the others on it: at once,
+    /// or after asking for a name.
+    fn ask_workout_join(&mut self, id: Option<String>, date: Option<NaiveDate>) {
+        let name = self.store.settings.rider_name.trim().to_string();
+        if relay_wire::check_name(&name).is_ok() {
+            self.start_workout_joined(id, date);
+        } else {
+            self.home.name = name;
+            self.home.pending = Some(self.routes[self.route_idx].id.clone());
+            self.home.pending_workout = Some((id, date));
+        }
+    }
+
+    /// Ride a workout on the chosen road, joined: the others there see you
+    /// and you see them. The ERG targets are the workout's, as ever.
+    fn start_workout_joined(&mut self, id: Option<String>, date: Option<NaiveDate>) {
+        if self.ride_active() {
+            return;
+        }
+        self.home.picked = false;
+        self.count_near_riders();
+        self.load_ride(id, date);
         self.join_group = true;
         self.go_ride();
     }
@@ -484,6 +529,13 @@ impl App {
             .cloned();
         let ftp = self.store.settings.ftp;
         let ride_active = self.ride_active();
+        let others_on = group::server_for(&self.store.settings).is_some();
+        let road = self
+            .store
+            .settings
+            .units
+            .route_name(&self.routes[self.route_idx].name);
+        let mut alone = self.home.workout_alone;
         Self::entry_frame(ui, w, h, "Start a workout", |ui| {
             let Some(workout) = &workout else { return };
             if planned.as_ref().is_some_and(|(_, p)| p.id == workout.id) {
@@ -516,7 +568,22 @@ impl App {
             );
             ui.label(RichText::new("First").color(theme::TEXT_FAINT));
             ui.label(RichText::new(first_step(workout, ftp)).font(theme::semibold(15.0)));
-            ui.add_space(6.0);
+            ui.add_space(4.0);
+            let mut with = !alone && others_on;
+            ui.add_enabled_ui(others_on, |ui| {
+                let tick = ui.checkbox(&mut with, "Ride it with others");
+                if others_on {
+                    tick.on_hover_text(format!("Others on {road} see you ride it"));
+                } else {
+                    tick.on_disabled_hover_text(
+                        "Riding with others is off: turn it on in Settings > Connections > Group riding",
+                    );
+                }
+            });
+            if others_on {
+                alone = !with;
+            }
+            ui.add_space(2.0);
             let date = planned
                 .as_ref()
                 .filter(|(_, p)| p.id == workout.id)
@@ -528,9 +595,10 @@ impl App {
                 )
                 .clicked()
             {
-                *act = Some(Act::Workout(Some(workout.id.clone()), date));
+                *act = Some(Act::Workout(Some(workout.id.clone()), date, with));
             }
         });
+        self.home.workout_alone = alone;
     }
 
     /// Ride with others: how many are riding, and where.

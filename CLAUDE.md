@@ -262,7 +262,8 @@ the Release workflow run and look again a few minutes later.
   (blocking tungstenite on its own thread, rustls with ring, backoff, dead
   socket and sleep detection) and `mod.rs` has `Link`, which the app drives
   once a frame: it starts the thread only for a ride the rider joined
-  (Join on Home: `App::join_group`) and when riding with others is on
+  (Join on Home, or "Ride it with others" on Home's Start a workout card:
+  `App::join_group`; `group::rides_a_road`: a route ride or a workout) and when riding with others is on
   (`group::server_for`: the typed `Settings::group_server`, else `group::DEFAULT_SERVER`; none when `Settings::group_online` is off), maps relay messages into
   the store, and says `Status` ("Connecting…", "Riding with N",
   "Reconnecting…"). `lobby.rs` is Home's look at the room counts (Hello +
@@ -287,7 +288,14 @@ the Release workflow run and look again a few minutes later.
   ghost (`Settings::drafting`) and, with `Settings::draft_others` (off by
   default), behind the nearest rider ahead going your way within 15 m
   (`Riders::pack_ahead`, fed to `Ride::pack` each frame in `tick_ride`); the
-  larger saving counts, never both.
+  larger saving counts, never both. A workout takes no shelter from the
+  pack (the trainer holds its watts).
+- A workout ridden on the shared road tells the others through the kit's
+  workout flag (`App::pump_group` passes `Ride::on_workout` to `Link::sync`):
+  the word "workout" after the name on the name tag (`world::name_tag`; your
+  own rider gets a "You" tag) and a "workout" pill in the riders list. The
+  workout HUD and ride screen show distance and live XP (`App::live_xp`,
+  worked out by `xp::ride_breakdown` on `Ride::xp_summary`).
 - `src/gfx/tiers.rs`: which riders are drawn in full, with the coarse body
   (no shadow of their own, one more `body::build` at 3 cm) or not at all
 - `relay-wire/`: protocol v1 (messages, name checks, private codes), no
@@ -297,10 +305,13 @@ the Release workflow run and look again a few minutes later.
   draws a rider whose club the list knows in its colours. The kit block
   ends with the colours, bike (0 classic, 1 aero, 2 climbing; unknown draws
   aero) and club u16, then the newer bytes: jersey design u8, second colour
-  3 bytes, wheels u8 (255 = the frame's own). An older app skips them; a
-  newer one reading an old block gets design 0 and wheels from the frame.
-  The kit block is 30 bytes, a Hello 119 (9 under `MAX_CLIENT_MSG`) and a
-  roster entry 106: `relay-wire/tests/sizes.rs` holds them
+  3 bytes, wheels u8 (255 = the frame's own), then a flags byte (bit 0:
+  riding a workout now; `Kit::workout`). An older app skips them; a
+  newer one reading an old block gets design 0, wheels from the frame and
+  no workout. The relay decodes and re-encodes kits with this crate, so a
+  relay built before a new byte drops it: redeploy it for others to see it.
+  The kit block is 31 bytes, a Hello 120 (8 under `MAX_CLIENT_MSG`) and a
+  roster entry 107: `relay-wire/tests/sizes.rs` holds them
 - `src/window.rs`: on Linux, a Wayland window or an X11 one through
   XWayland (Automatic picks XWayland under NVIDIA render offload, where a
   Wayland window's frames are shown a refresh late: on the MX250, Low ran

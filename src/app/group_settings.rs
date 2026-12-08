@@ -37,9 +37,10 @@ pub(super) fn name_problem(e: NameError) -> String {
 }
 
 impl App {
-    /// Whether this ride is one that joins a road: a route ride, begun.
+    /// Whether this ride is one that joins a road: a route ride or a
+    /// workout, begun (it joins only if the rider chose to on Home).
     fn riding_route(&self) -> bool {
-        self.ride.mode == Mode::Route && self.ride.state != ride::State::Ready
+        group::rides_a_road(self.ride.mode, self.ride.state != ride::State::Ready)
     }
 
     /// Once a frame: connect, stay connected or disconnect as the ride asks
@@ -96,6 +97,7 @@ impl App {
             &self.worn,
             &self.paths.data,
             sample,
+            self.ride.on_workout(),
             || Arc::new(move || ctx.request_repaint()),
         );
         let frame = group::Frame {

@@ -782,6 +782,8 @@ impl App {
                 mine += (pack.lateral - mine) * tuck;
             }
         }
+        // Others see a workout marker on you; so do you, on your own tag.
+        let shared_workout = self.group.active() && self.ride.on_workout();
         let mut riders = vec![Figure {
             key: crate::world::YOU,
             d: self.ride.route_pos(),
@@ -796,9 +798,10 @@ impl App {
             paint: Some(worn.frame),
             bike: Some(crate::group::bike_of(worn.bike)),
             look: crate::group::look_of(&worn),
-            tag: None,
+            tag: shared_workout.then(|| "You".to_string()),
             tag_alpha: None,
             bubble: None,
+            workout: shared_workout,
         }];
         if let Some(gap) = self.ride.companion_gap() {
             let (jersey, tag) = match &self.ride.companion {
@@ -831,6 +834,7 @@ impl App {
                 tag: Some(tag),
                 tag_alpha: None,
                 bubble: None,
+                workout: false,
             });
         }
         // The phone remote's Show/Hide riders button hides the others; your
@@ -1300,6 +1304,20 @@ impl App {
                         small.clone(),
                         Color32::from_gray(160),
                     );
+                    if let Some(xp) = self.live_xp() {
+                        let notes = xp.notes().join("  ·  ");
+                        painter.text(
+                            right + Vec2::new(0.0, h2 * 0.3),
+                            Align2::RIGHT_CENTER,
+                            if xp.earns {
+                                format!("XP {}  ·  {notes}", crate::xp::fmt_xp(xp.earned))
+                            } else {
+                                notes
+                            },
+                            small.clone(),
+                            theme::ACCENT,
+                        );
+                    }
                     let col = if seg.free {
                         Color32::GRAY
                     } else {

@@ -18,6 +18,7 @@ pub fn kit() -> Kit {
         design: 0,
         second: [0; 3],
         wheels: None,
+        workout: false,
     }
 }
 

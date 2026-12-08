@@ -68,23 +68,29 @@ pub fn server_for(settings: &Settings) -> Option<&str> {
     })
 }
 
+/// Whether a ride in `mode` that has `begun` is one that joins a road: a
+/// route ride or a workout (a slope or heart rate ride has no road to share).
+pub fn rides_a_road(mode: crate::ride::Mode, begun: bool) -> bool {
+    begun && matches!(mode, crate::ride::Mode::Route | crate::ride::Mode::Workout)
+}
+
 /// Whether to be connected now. `joined` is whether the rider chose to ride
 /// with others on this ride (Join on Home); `server` is `server_for`;
 /// `relay_arg` is the benchmark's `--relay`, which stands in for both for
-/// one run, whatever the switch says. Only a route ride joins a road (a
-/// workout has no road to share).
+/// one run, whatever the switch says. Only a route ride or a workout joins
+/// a road (`riding_road`: begun, and not a slope or heart rate ride).
 pub fn target(
     joined: bool,
     server: Option<&str>,
     relay_arg: Option<&str>,
-    riding_route: bool,
+    riding_road: bool,
 ) -> Target {
     let (on, server) = match (relay_arg, server) {
         (Some(a), _) => (true, a),
         (None, Some(s)) => (joined, s),
         (None, None) => (false, ""),
     };
-    if !on || !riding_route {
+    if !on || !riding_road {
         return Target::Off;
     }
     match net::parse_server(server) {
@@ -156,6 +162,7 @@ pub fn dress_of(kit: Option<Kit>) -> Dress {
                 bike: Some(bike_of(k.bike)),
                 look: look_of(&k),
                 club: sent.club,
+                workout: sent.workout,
             }
         }
     }
@@ -452,6 +459,7 @@ impl Link {
         settings: &Settings,
         data_dir: &Path,
         sample: Option<Sample>,
+        workout: bool,
         wake: impl FnOnce() -> Wake,
     ) {
         let Target::Ride(url) = target else {
@@ -468,7 +476,13 @@ impl Link {
             self.stop();
             let params = net::Params {
                 url: url.clone(),
-                me: me::Me::load(data_dir, settings),
+                me: me::Me {
+                    kit: Kit {
+                        workout,
+                        ..me::kit_from(settings)
+                    },
+                    ..me::Me::load(data_dir, settings)
+                },
                 place: Some(place_of(route, origin().into())),
                 ask: self.ask.clone(),
             };
@@ -488,7 +502,10 @@ impl Link {
             }
         }
         if let Some(h) = &self.handle {
-            let kit = me::kit_from(settings);
+            let kit = Kit {
+                workout,
+                ..me::kit_from(settings)
+            };
             if kit != self.kit {
                 self.kit = kit;
                 h.set_kit(kit);

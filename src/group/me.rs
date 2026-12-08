@@ -101,6 +101,7 @@ pub fn kit_from(s: &Settings) -> Kit {
         design: s.jersey_design,
         second: s.jersey_second,
         wheels: Some(s.wheels_id()),
+        workout: false,
     };
     // The club's colours and design; the bike and wheels stay the rider's.
     club_of(s.club).map_or(own, |c| Kit {

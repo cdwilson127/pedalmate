@@ -393,6 +393,30 @@ impl App {
         }
     }
 
+    /// A workout's XP so far, worked out by `xp::ride_breakdown` on the ride
+    /// as it stands (the finish screen's own lines, so the two agree), with
+    /// what is still to come. None outside a workout, and on a ride that
+    /// earns nothing (the demo trainer).
+    pub(super) fn live_xp(&self) -> Option<LiveXp> {
+        if self.ride.mode != Mode::Workout || self.ride.workout.is_none() {
+            return None;
+        }
+        if !self.ride_earns() {
+            return Some(LiveXp::default());
+        }
+        let mut s = self.ride.xp_summary(&self.store.settings.hr_zones());
+        let extras = self.ride_extras();
+        extras.apply(&mut s);
+        let with_others = extras.with_others_secs >= crate::xp::WITH_OTHERS_SECS;
+        Some(LiveXp {
+            earns: true,
+            earned: crate::xp::ride_breakdown(&s).total(),
+            finish_bonus: (!extras.workout_done).then_some(crate::xp::WORKOUT_XP),
+            with_others,
+            others_pending: !with_others && self.group.active(),
+        })
+    }
+
     /// Save the ride so far, so a crash or power cut loses at most a minute.
     pub(super) fn checkpoint(&mut self) {
         let (tcx, meta) = self.checkpoint_paths();

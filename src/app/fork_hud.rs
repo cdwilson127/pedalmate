@@ -23,6 +23,10 @@ const WORK_W: f32 = 304.0;
 const PAD: f32 = 14.0;
 /// The strip with the map and the profile: low, to leave the road.
 const STRIP: f32 = 80.0;
+/// The workout panel's rows of numbers (speed and time, distance and XP) are
+/// this far apart, and the XP notes under them need this much more room.
+const WORK_ROW_H: f32 = 54.0;
+const WORK_EXTRA_H: f32 = WORK_ROW_H + 40.0;
 /// A row of the riders list.
 const ROW_H: f32 = 24.0;
 /// The Hide / Show button on a row of the unfolded list, and the Names
@@ -108,6 +112,8 @@ struct Row {
     club: Option<(&'static str, Color32)>,
     /// What they just said (their reaction's label), for a few seconds.
     reaction: Option<&'static str>,
+    /// Riding a workout.
+    workout: bool,
 }
 
 impl Row {
@@ -148,6 +154,7 @@ fn rows_of(me: f64, back: bool, you: Row, others: Vec<Listed>) -> Vec<Row> {
                     power: Some(o.power),
                     club: club_chip(o.club),
                     reaction: o.reaction,
+                    workout: o.workout,
                 },
             )
         })
@@ -279,6 +286,7 @@ impl App {
             colour: Color32::from_rgb(r, g, b),
             club: club_chip(worn.club),
             reaction: None,
+            workout: self.group.active() && self.ride.on_workout(),
         };
         rows_of(self.ride.route_pos(), self.ride.going_back, you, others)
     }
@@ -312,7 +320,7 @@ impl App {
         }
         let mut right_h = match layout {
             Layout::Free => 158.0,
-            Layout::Workout => 212.0,
+            Layout::Workout => 212.0 + WORK_EXTRA_H,
         };
         if layout == Layout::Free && self.companion_status().is_some() {
             right_h += 50.0;
@@ -964,8 +972,8 @@ impl App {
         Self::fork_rule(painter, x0, x1, y0 + 138.0);
         let units = s.units;
         let half = (x1 - x0) / 2.0;
-        let y = y0 + 146.0;
-        let cell = |col: usize, label: &str, text: String, unit: &str, c: Color32| {
+        let cell = |col: usize, row: usize, label: &str, text: String, unit: &str, c: Color32| {
+            let y = y0 + 146.0 + row as f32 * WORK_ROW_H;
             let x = x0 + col as f32 * (half + 4.0);
             Self::fork_caption(painter, Pos2::new(x, y), Align2::LEFT_TOP, label);
             theme::value(
@@ -979,6 +987,7 @@ impl App {
         };
         cell(
             0,
+            0,
             "SPEED",
             format!("{:.1}", units.speed(self.ride.speed * 3.6)),
             units.speed_unit(),
@@ -986,11 +995,42 @@ impl App {
         );
         cell(
             1,
+            0,
             "TIME",
             fmt_dur(self.ride.elapsed as f32),
             "",
             theme::measure::TIME,
         );
+        cell(
+            0,
+            1,
+            "DISTANCE",
+            format!("{:.2}", units.distance(self.ride.distance)),
+            units.distance_unit(),
+            theme::measure::DISTANCE,
+        );
+        let xp = self.live_xp();
+        cell(
+            1,
+            1,
+            "XP",
+            xp.as_ref()
+                .filter(|x| x.earns)
+                .map_or("—".to_string(), |x| crate::xp::fmt_xp(x.earned)),
+            "",
+            theme::ACCENT,
+        );
+        // What is still to come, in small print under the numbers.
+        for (i, note) in xp.iter().flat_map(LiveXp::notes).enumerate() {
+            fit_text(
+                painter,
+                Pos2::new(x0, y0 + 146.0 + 2.0 * WORK_ROW_H + 2.0 + i as f32 * 16.0),
+                &note,
+                theme::regular(scale::LABEL),
+                theme::HUD_DIM,
+                x1 - x0,
+            );
+        }
     }
 
     /// The rows on show: the nearest few when folded, or the scrolled window
@@ -1184,7 +1224,11 @@ impl App {
             right = w.left() - 8.0;
         }
         let pill_font = theme::regular(scale::LABEL - 2.0);
-        let words = [(row.virt, "virtual", "V"), (row.oncoming, "oncoming", "O")];
+        let words = [
+            (row.virt, "virtual", "V"),
+            (row.oncoming, "oncoming", "O"),
+            (row.workout, "workout", "W"),
+        ];
         let full_w: f32 = words
             .iter()
             .filter(|w| w.0)
@@ -1290,6 +1334,7 @@ mod tests {
             virt: false,
             back: false,
             reaction: None,
+            workout: false,
         }
     }
 
@@ -1319,6 +1364,7 @@ mod tests {
             colour: theme::YOU,
             club: None,
             reaction: None,
+            workout: false,
         }
     }
 

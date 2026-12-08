@@ -1342,6 +1342,7 @@ impl GpuWorld {
                     fig.tag.clone().unwrap_or_default(),
                     fig.tag_alpha,
                     fig.bubble,
+                    fig.workout,
                 ));
             }
         }
@@ -1665,11 +1666,11 @@ impl GpuWorld {
             callback: Arc::new(cb),
         });
 
-        for (p, text, alpha, bubble) in tags {
+        for (p, text, alpha, bubble, workout) in tags {
             if let Some((x, y, w)) = project(&vp, p, rect.width(), rect.height()) {
                 let at = Pos2::new(rect.left() + x, rect.top() + y);
                 if !text.is_empty() {
-                    crate::world::name_tag(painter, at, &text, w as f64, alpha);
+                    crate::world::name_tag(painter, at, &text, w as f64, alpha, workout);
                 }
                 let tag_alpha = if text.is_empty() {
                     0.0

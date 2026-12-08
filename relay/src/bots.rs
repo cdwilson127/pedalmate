@@ -288,6 +288,7 @@ fn kit(rng: &mut Rng) -> Kit {
         design: rng.below(10) as u8,
         second: rgb(rng),
         wheels: Some(rng.below(4) as u8),
+        workout: false,
     }
 }
 

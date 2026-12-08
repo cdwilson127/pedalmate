@@ -569,6 +569,11 @@ impl Ride {
         self.elapsed + self.skipped
     }
 
+    /// Riding a workout that is not finished yet (what others are told).
+    pub fn on_workout(&self) -> bool {
+        self.mode == Mode::Workout && self.workout.is_some() && !self.workout_done()
+    }
+
     pub fn workout_done(&self) -> bool {
         self.duration()
             .is_some_and(|d| self.workout_time() as f32 >= d)
@@ -763,8 +768,14 @@ impl Ride {
             } else {
                 0.0
             };
-            // The better of the two shelters, never both.
-            let pack = self.pack.map_or(0.0, draft_saving);
+            // The better of the two shelters, never both. A workout has no
+            // shelter from other riders: the trainer holds its watts, so
+            // sitting on a wheel would only make you faster than your power
+            // says, and the others on the road would see that.
+            let pack = self
+                .pack
+                .filter(|_| self.mode != Mode::Workout)
+                .map_or(0.0, draft_saving);
             self.pack_draft = pack > companion;
             self.draft = companion.max(pack);
             if trainer.is_none() {
@@ -1038,6 +1049,22 @@ impl Ride {
         s
     }
 
+    /// The ride as the XP rules see it now: the live distance and climb,
+    /// without the sums over every sample that `summary` makes (so cheap
+    /// enough for every frame). With the ride's extras applied it gives
+    /// what `xp::ride_breakdown` says of the saved ride at this moment.
+    pub fn xp_summary(&self, zones: &crate::charts::HrZones) -> Summary {
+        let meta = SummaryMeta {
+            start: self.started.unwrap_or_else(Local::now),
+            name: String::new(),
+            workout_id: None,
+        };
+        let mut s = summarize(&[], meta, 0.0, zones, String::new());
+        s.distance_m = self.distance;
+        s.ascent_m = self.ascent;
+        s
+    }
+
     pub fn title(&self) -> String {
         match (&self.workout, self.mode) {
             (Some(w), Mode::Workout) => w.name.clone(),
@@ -1307,6 +1334,97 @@ mod tests {
             }
         }
         assert!(sent <= 10, "{sent}");
+    }
+
+    /// A workout joined on the shared road keeps its ERG targets, and gets
+    /// no shelter from the riders around it; a route ride does.
+    #[test]
+    fn a_workout_with_a_rider_ahead_keeps_its_erg_targets_and_takes_no_shelter() {
+        let r = &route::builtin()[0];
+        let wk = workout::builtin()
+            .into_iter()
+            .find(|w| w.id == "thr-2x20")
+            .unwrap();
+        let live = Live {
+            power: 200.0,
+            cadence: Some(90.0),
+            hr: None,
+            speed_kmh: None,
+        };
+        let physics = Physics {
+            trainer_speed: false,
+            ..phys()
+        };
+        let run = |mode: Mode, pack: Option<f64>| {
+            let workout = (mode == Mode::Workout).then(|| wk.clone());
+            let mut ride = Ride::new(mode, workout, None);
+            ride.start();
+            let mut sent = Vec::new();
+            for _ in 0..100 {
+                ride.pack = pack;
+                sent.extend(ride.update(0.1, live, r, physics, 250.0, 0.5, true));
+            }
+            (ride.draft, ride.pack_draft, ride.speed, sent)
+        };
+        let (alone_draft, _, alone_speed, alone_sent) = run(Mode::Workout, None);
+        let (draft, pack_draft, speed, sent) = run(Mode::Workout, Some(2.0));
+        assert_eq!(alone_draft, 0.0);
+        assert_eq!((draft, pack_draft), (0.0, false));
+        assert_eq!(speed, alone_speed, "same watts, same speed");
+        assert!(!sent.is_empty());
+        assert_eq!(sent, alone_sent, "the targets are the workout's, as ever");
+        assert!(sent.iter().all(|c| matches!(c, Control::Erg(_))));
+        // On a route ride the same rider ahead does shelter you.
+        let (draft, pack_draft, _, _) = run(Mode::Route, Some(2.0));
+        assert!(draft > 0.0 && pack_draft, "{draft}");
+    }
+
+    /// The XP a workout shows as it goes is the finish screen's: the same
+    /// lines, from the same ride.
+    #[test]
+    fn the_live_xp_is_what_the_finished_ride_earns() {
+        use crate::earn::RideExtras;
+        let r = &route::builtin()[0];
+        let wk = workout::builtin()
+            .into_iter()
+            .find(|w| w.id == "thr-2x20")
+            .unwrap();
+        let mut ride = Ride::new(Mode::Workout, Some(wk), None);
+        ride.start();
+        let live = Live {
+            power: 220.0,
+            cadence: Some(90.0),
+            hr: None,
+            speed_kmh: Some(30.0),
+        };
+        let zones = crate::charts::HrZones::from_max(190.0);
+        for _ in 0..15_000 {
+            ride.update(0.1, live, r, phys(), 250.0, 0.5, true);
+        }
+        assert!(ride.samples.len() > 1000, "{}", ride.samples.len());
+        for extras in [
+            RideExtras::default(),
+            RideExtras {
+                with_others_secs: 700.0,
+                ..RideExtras::default()
+            },
+            RideExtras {
+                with_others_secs: 700.0,
+                workout_done: true,
+                ..RideExtras::default()
+            },
+        ] {
+            let mut saved = ride.summary(250.0, &zones, String::new());
+            extras.apply(&mut saved);
+            let mut so_far = ride.xp_summary(&zones);
+            extras.apply(&mut so_far);
+            let (a, b) = (
+                crate::xp::ride_breakdown(&saved),
+                crate::xp::ride_breakdown(&so_far),
+            );
+            assert!(a.total() > 0, "the ride earned nothing");
+            assert_eq!(a, b, "{extras:?}");
+        }
     }
 
     #[test]

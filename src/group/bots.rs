@@ -241,6 +241,7 @@ fn random_dress(dice: &mut Dice) -> Dress {
         bike: Some(bike),
         look,
         club: 0,
+        workout: false,
     }
 }
 

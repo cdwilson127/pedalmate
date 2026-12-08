@@ -47,6 +47,7 @@ impl Club {
             design: self.design,
             second: self.helmet,
             wheels: None,
+            workout: false,
         }
     }
 }
@@ -246,6 +247,7 @@ pub fn worn(kit: Kit) -> Kit {
         // The club's colours and design, the rider's own bike and wheels.
         Some(c) => Kit {
             wheels: kit.wheels,
+            workout: kit.workout,
             ..c.kit(kit.bike)
         },
         None => kit,

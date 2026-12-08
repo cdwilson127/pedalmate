@@ -11,7 +11,7 @@ use crate::{
     OPERATOR_MAX, VERSION,
 };
 
-/// Hello: who is connecting. At most 119 bytes (`tests/sizes.rs` holds the
+/// Hello: who is connecting. At most 120 bytes (`tests/sizes.rs` holds the
 /// number), which leaves 9 under `MAX_CLIENT_MSG` (128): a new field of more
 /// than 9 bytes needs the limit raised in step.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -108,7 +108,7 @@ impl RosterEntry {
         }
     }
 
-    /// A roster entry: its length, then slot, name, kit. At most 106 bytes.
+    /// A roster entry: its length, then slot, name, kit. At most 107 bytes.
     /// Later fields go at the end of the entry.
     fn encode(&self, out: &mut Vec<u8>) -> Result<(), EncodeError> {
         let at = out.len();

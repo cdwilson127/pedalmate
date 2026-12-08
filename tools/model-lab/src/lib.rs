@@ -57,6 +57,10 @@ pub struct Kit {
     pub frame: [u8; 3],
     pub bike: u8,
     pub club: u16,
+    pub design: u8,
+    pub second: [u8; 3],
+    pub wheels: Option<u8>,
+    pub workout: bool,
 }
 
 use math::*;
