@@ -278,6 +278,19 @@ impl App {
             );
             row(
                 ui,
+                "Draft behind other riders",
+                "Riding close behind another rider takes some of the effort off, as it does                  behind the pacer. It counts riders ahead of you going your way, within 15 m,                  and the virtual riders too; never riders you hid or who have gone quiet.                  The saving shows on your screen and makes the trainer a little easier.",
+                |ui| {
+                    if ui
+                        .checkbox(&mut self.store.settings.draft_others, "Draft behind others")
+                        .changed()
+                    {
+                        self.mark_dirty();
+                    }
+                },
+            );
+            row(
+                ui,
                 "Keep to the",
                 "Which side of the road you ride on, and so which side riders coming                  the other way are on. Starts as your region's.",
                 |ui| {

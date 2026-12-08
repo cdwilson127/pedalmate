@@ -25,6 +25,8 @@ const MAX_SPAN_CM: u32 = 100_000_000;
 /// Reactions: a burst of 3, then one every 3 s.
 const REACT_BURST: f64 = 3.0;
 const REACT_PER_SEC: f64 = 1.0 / 3.0;
+/// How often the rider's connection is pinged to measure its round trip.
+const PING_EVERY: Duration = Duration::from_secs(5);
 /// After this many bad States a rider is dropped.
 const MAX_INVALID: u32 = 10;
 /// After this many States over the rate limit a rider is dropped.
@@ -146,6 +148,9 @@ struct Conn {
     /// When the next RoomCounts is due, and when the subscription ends.
     counts_next: Option<Instant>,
     counts_until: Instant,
+    /// When the next WebSocket ping goes out, and when the one in the air did.
+    ping_next: Instant,
+    ping_sent: Option<Instant>,
 }
 
 async fn run(mut ws: Ws, ip: IpAddr, sh: Arc<Shared>) {
@@ -185,6 +190,8 @@ async fn run(mut ws: Ws, ip: IpAddr, sh: Arc<Shared>) {
         list_at: None,
         counts_next: None,
         counts_until: now,
+        ping_next: now + Duration::from_secs(1),
+        ping_sent: None,
     };
     let clean = drive(&mut ws, &mut c, &sh).await;
     if let Some((room, slot)) = c.member.take() {
@@ -215,8 +222,21 @@ async fn drive(ws: &mut Ws, c: &mut Conn, sh: &Shared) -> bool {
                     last_in = Instant::now();
                     on_message(ws, c, sh, &b).await
                 }
-                Some(Ok(Message::Ping(_) | Message::Pong(_))) => {
+                Some(Ok(Message::Ping(_))) => {
                     last_in = Instant::now();
+                    Flow::Go
+                }
+                Some(Ok(Message::Pong(_))) => {
+                    // Answers to our own pings do not keep an idle rider
+                    // connected: only what the rider sends does.
+                    match c.ping_sent.take() {
+                        Some(sent) => {
+                            if let Some((room, slot)) = &c.member {
+                                room.on_rtt(*slot, c.id, sent.elapsed().as_secs_f32() * 1000.0);
+                            }
+                        }
+                        None => last_in = Instant::now(),
+                    }
                     Flow::Go
                 }
                 Some(Ok(Message::Close(_))) => Flow::End { clean: true },
@@ -232,6 +252,19 @@ async fn drive(ws: &mut Ws, c: &mut Conn, sh: &Shared) -> bool {
                 // The room let go of us: we fell too far behind.
                 None => Flow::End { clean: false },
             },
+            _ = tokio::time::sleep_until(c.ping_next.into()) => {
+                c.ping_next = Instant::now() + PING_EVERY;
+                if c.member.is_some() && c.ping_sent.is_none() {
+                    use futures_util::SinkExt;
+                    c.ping_sent = Some(Instant::now());
+                    match tokio::time::timeout(Duration::from_secs(5), ws.send(Message::Ping(Vec::new().into()))).await {
+                        Ok(Ok(())) => Flow::Go,
+                        _ => Flow::End { clean: false },
+                    }
+                } else {
+                    Flow::Go
+                }
+            }
             _ = sleep_until(counts_due) => {
                 send_counts(ws, c, sh).await
             }

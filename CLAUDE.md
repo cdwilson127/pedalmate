@@ -76,6 +76,13 @@ reaction a second, shown as real ones are.
 of their averages and 99th percentiles and the worst frame of all.
 `PEDALMATE_DATA=<dir>` points the app at another data folder (a
 `state.json` there selects the route, e.g. `settings.route_id`).
+Dev only, for trying two apps on one PC (`src/app/dev_tools.rs`):
+`PEDALMATE_GAP_LOG=<file>` writes your road position and the gap to each
+other rider once a second; `PEDALMATE_DEMO_SURGE=1` makes the demo trainer
+alternate 320 W and 100 W every 15 s. `relay-lag` (in `relay/`) is a proxy
+that delays every byte each way, to try a slow link: see `relay/README.md`.
+The relay pings each rider every 5 s and adds half the smoothed round trip
+(at most 500 ms) to that rider's sample ages (`relay/src/uplink.rs`).
 
 In a cloud session there is no GPU: screenshots under Xvfb (software GL)
 show what is drawn but their timings mean nothing. Ask the owner to run
@@ -216,6 +223,11 @@ the Release workflow run and look again a few minutes later.
   fans a Reaction out to the sender's 50 nearest, limited to a burst of 3
   then 1 per 3 s (`relay/src/rooms.rs`, `conn.rs`); `relay-bots --reactions
   [--react-to NAME]` makes bots speak.
+- Drafting: `ride.rs` `draft_saving` and `Ride::draft`; behind a pacer or
+  ghost (`Settings::drafting`) and, with `Settings::draft_others` (off by
+  default), behind the nearest rider ahead going your way within 15 m
+  (`Riders::pack_ahead`, fed to `Ride::pack` each frame in `tick_ride`); the
+  larger saving counts, never both.
 - `src/gfx/tiers.rs`: which riders are drawn in full, with the coarse body
   (no shadow of their own, one more `body::build` at 3 cm) or not at all
 - `relay-wire/`: protocol v1 (messages, name checks, private codes), no

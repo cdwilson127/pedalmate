@@ -228,6 +228,7 @@ impl Crowd {
                 power: r.watts * (1.0 + 0.15 * a.sin() as f32),
                 cadence: r.cadence,
                 paused: false,
+                held: false,
                 age_ms: 0.0,
             };
             (u, r.dress)

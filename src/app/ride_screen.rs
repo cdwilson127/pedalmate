@@ -738,6 +738,23 @@ impl App {
                 theirs += (mine - theirs) * tuck;
             }
         }
+        // The same tuck behind the rider you draft, if it saves more than
+        // the pacer does.
+        if let Some(pack) = self.pack.filter(|_| self.store.settings.draft_others) {
+            let behind = self
+                .ride
+                .companion_gap()
+                .filter(|_| self.store.settings.drafting)
+                .map_or(0.0, ride::draft_saving);
+            if ride::draft_saving(pack.gap) > behind {
+                let smooth = |a: f64, b: f64, x: f64| {
+                    let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
+                    t * t * (3.0 - 2.0 * t)
+                };
+                let tuck = smooth(15.0, 7.0, pack.gap) * smooth(1.8, 3.0, pack.gap);
+                mine += (pack.lateral - mine) * tuck;
+            }
+        }
         let mut riders = vec![Figure {
             key: crate::world::YOU,
             d: self.ride.route_pos(),

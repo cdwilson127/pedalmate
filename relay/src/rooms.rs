@@ -182,6 +182,8 @@ struct Rider {
     tx: Option<mpsc::Sender<Msg>>,
     held_until: Option<Instant>,
     tracker: Tracker,
+    /// The rider's smoothed round trip to us (see `uplink`).
+    rtt: crate::uplink::Rtt,
     invalid: u32,
 }
 
@@ -278,6 +280,7 @@ impl Room {
                     tx: None,
                     held_until: None,
                     tracker: Tracker::new(),
+                    rtt: Default::default(),
                     invalid: 0,
                 });
                 (g.riders.len() - 1, true)
@@ -288,6 +291,8 @@ impl Room {
             r.conn = conn;
             r.tx = Some(tx);
             r.held_until = None;
+            // A new connection is a new link: measure it afresh.
+            r.rtt.reset();
         }
         let me = g.riders[idx].slot;
         let roster = Roster {
@@ -362,6 +367,18 @@ impl Room {
             r.invalid += 1;
         }
         v
+    }
+
+    /// One round trip measured on a rider's connection, milliseconds.
+    pub fn on_rtt(&self, slot: u16, conn: u64, ms: f32) {
+        let mut g = lock(&self.inner);
+        if let Some(r) = g
+            .riders
+            .iter_mut()
+            .find(|r| r.slot == slot && r.conn == conn)
+        {
+            r.rtt.sample(ms);
+        }
     }
 
     pub fn invalid_count(&self, slot: u16, conn: u64) -> u32 {
@@ -501,14 +518,14 @@ impl Inner {
                 if age > STALE {
                     return None;
                 }
-                let age_ms = (age.as_millis() as u64 + s.up_ms as u64 * 4).min(u16::MAX as u64);
+                let age_ms = crate::uplink::sample_age_ms(age, s.up_ms, &r.rtt);
                 Some(Seen {
                     slot: r.slot,
                     entry: SnapshotEntry {
                         slot: r.slot,
                         seq: s.seq,
                         flags: s.flags,
-                        age_ms: age_ms as u16,
+                        age_ms,
                         segment: s.segment,
                         offset_cm: s.offset_cm,
                         speed_cms: s.speed_cms,
@@ -954,5 +971,35 @@ mod tests {
             calls.load(Ordering::Relaxed) >= 3,
             "the repeat was drawn and refused"
         );
+    }
+
+    #[test]
+    fn a_rider_who_rejoins_is_measured_afresh() {
+        let place = RoutePlace {
+            fingerprint: 1,
+            span_cm: 1_000_000,
+            is_loop: false,
+            route_ref: None,
+        };
+        let room = Room::new(RoomKind::OpenRoad, place, String::new());
+        let id = Ident {
+            install_id: 9,
+            name: "Ann".into(),
+            kit: None,
+        };
+        let (tx, _rx) = mpsc::channel(8);
+        let slot = room.admit(&id, 1, tx, 10).unwrap();
+        room.on_rtt(slot, 1, 900.0);
+        let up = |room: &Room| lock(&room.inner).riders[0].rtt.uplink_ms();
+        assert_eq!(up(&room), 450);
+        // The old connection dies and the rider comes back on a new one.
+        let (tx, _rx2) = mpsc::channel(8);
+        assert_eq!(room.admit(&id, 2, tx, 10), Some(slot));
+        assert_eq!(up(&room), 0);
+        // A late Pong of the old connection is not taken.
+        room.on_rtt(slot, 1, 900.0);
+        assert_eq!(up(&room), 0);
+        room.on_rtt(slot, 2, 60.0);
+        assert_eq!(up(&room), 30);
     }
 }

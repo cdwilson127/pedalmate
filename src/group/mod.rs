@@ -188,6 +188,7 @@ pub fn update_of(e: &SnapshotEntry, frame: &Frame) -> Option<Update> {
         power: e.power_w as f32,
         cadence: cadence_guess(e.power_w, speed),
         paused: e.flags & flag::PAUSED != 0,
+        held: e.flags & flag::HELD != 0,
         age_ms: e.age_ms as f32,
     })
 }

@@ -9,6 +9,7 @@ pub mod bots;
 mod conn;
 mod limits;
 mod rooms;
+mod uplink;
 
 pub use limits::{client_ip, limit_key};
 pub use rooms::{Registry, RoomKind};

@@ -252,7 +252,18 @@ impl App {
 
     /// "Pacer · 35 m ahead" style description of the companion's gap.
     pub(super) fn companion_status(&self) -> Option<(String, String, String, Color32)> {
-        let gap = self.ride.companion_gap()?;
+        // The rider ahead, when their shelter is the one in use (it saves
+        // more than the pacer or ghost does, or there is none).
+        let pack = self
+            .ride
+            .pack
+            .filter(|_| self.ride.pack_draft && self.ride.draft >= 0.02);
+        let Some(gap) = self.ride.companion_gap().filter(|_| pack.is_none()) else {
+            let gap = pack?;
+            let (value, unit) = gap_text(gap, self.store.settings.units);
+            let title = format!("AHEAD · DRAFT −{:.0}%", self.ride.draft * 100.0);
+            return Some((title, value, unit, Color32::from_rgb(110, 210, 130)));
+        };
         let (title, value, unit) = match self.ride.companion.as_ref()? {
             ride::Companion::Pacer(p) => {
                 let (v, u) = gap_text(gap, self.store.settings.units);

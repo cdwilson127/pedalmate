@@ -1474,6 +1474,7 @@ fn an_oncoming_rider_moves_down_the_road_and_never_up_it() {
         power: 200.0,
         cadence: 90.0,
         paused: false,
+        held: false,
         age_ms: 0.0,
     };
     r.apply(u, Dress::default());
