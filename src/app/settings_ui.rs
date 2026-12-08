@@ -676,13 +676,7 @@ impl App {
             changed |= row(
                 ui,
                 "Detail",
-                "Sets shadows, grass, smooth edges and trees below together. High: \
-                 the lot. Medium: softer shadows, less grass, lighter smoothing, \
-                 trees become flat pictures sooner. Low: no shadows, grass or \
-                 smoothing, for older graphics cards (and, with Resolution on \
-                 Automatic, the world drawn at a lower resolution). Change any of \
-                 the four on its own and Detail shows Custom; the glow and light \
-                 shafts follow the level last picked.",
+                "Sets the four settings below. Changing one of them makes it Custom.",
                 |ui| {
                     ui.add_enabled_ui(s.gpu_3d, |ui| {
                         ui.horizontal(|ui| {
@@ -725,33 +719,26 @@ impl App {
             row(
                 ui,
                 "Shadows",
-                "Shadows of the trees, buildings, riders and hills. Sharp draws them \
-                 from a map twice as fine as Soft. On the test laptop (MX250, High) \
-                 Sharp shadows took about 3.3 ms of each frame's 23 ms.",
+                "Soft shadows are blurrier and lighter work than Sharp.",
                 |ui| choices(ui, &mut g.shadows, &three(Graphics::SHADOWS)),
             );
             row(
                 ui,
                 "Grass",
-                "Tufts of grass in the fields near the road. Full has over twice the \
-                 tufts of Some. On the test laptop (MX250, High) Full grass took \
-                 about 4.5 ms of each frame's 23 ms.",
+                "Grass along the road. Full has over twice as much as Some.",
                 |ui| choices(ui, &mut g.grass, &three(Graphics::GRASS)),
             );
             row(
                 ui,
                 "Edge smoothing",
-                "Smooths the jagged edges of everything in the world by drawing each \
-                 pixel 2 or 4 times. Less noticeable on a sharp screen; Off is much \
-                 lighter work.",
+                "Smooths jagged edges. Matters less on a sharp screen.",
                 |ui| choices(ui, &mut g.smoothing, &Graphics::SMOOTHING),
             );
             row(
                 ui,
                 "Whole trees",
-                "How far trees are drawn in full before they become flat pictures: \
-                 Near 150 m, Middle 200 m, Far 300 m. Nearer is lighter work; the \
-                 change shows most on wooded hills.",
+                "How far trees are drawn in full before they turn into flat \
+                 pictures: 150, 200 or 300 m.",
                 |ui| choices(ui, &mut g.trees, &three(Graphics::TREES)),
             );
             if g != before {
@@ -768,9 +755,8 @@ impl App {
             changed |= row(
                 ui,
                 "Resolution",
-                "How sharply the 3D world is drawn. Lower is much lighter work for the \
-                 graphics card; the numbers and panels stay sharp. Automatic: full on High and \
-                 Medium detail, two thirds on Low.",
+                "Draws the 3D world at fewer pixels; the panels stay sharp. \
+                 Automatic: 100%, or 67% on Low.",
                 |ui| {
                     ui.add_enabled_ui(s.gpu_3d, |ui| {
                         ui.horizontal(|ui| {
@@ -796,11 +782,8 @@ impl App {
                 use crate::window::{AUTOMATIC, WAYLAND, X11};
                 let now = crate::window::CHOSEN.get().map_or("", |s| s.as_str());
                 let tip = format!(
-                    "How the window reaches the screen, from the next start. Automatic opens it \
-                     through XWayland on a laptop whose NVIDIA card draws for a screen on its \
-                     other graphics chip, where a Wayland window's frames are shown a refresh \
-                     late (often holding it to 30 frames a second), and as a Wayland window \
-                     elsewhere.\n\nNow: {now}."
+                    "Takes effect on the next start. Automatic uses X11 on laptops with \
+                     NVIDIA offload, where Wayland can hold the frame rate to 30.\n\nNow: {now}."
                 );
                 changed |= row(ui, "Window", &tip, |ui| {
                     ui.horizontal(|ui| {
@@ -820,8 +803,7 @@ impl App {
             changed |= row(
                 ui,
                 "Frame rate",
-                "30 fps is smooth enough for riding and halves the work for older graphics \
-                 cards and laptop batteries.",
+                "30 fps is smooth enough for riding and halves the work.",
                 |ui| {
                     ui.horizontal(|ui| {
                         let mut c = false;
