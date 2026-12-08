@@ -130,6 +130,31 @@ pub struct Physics {
     pub flat_workouts: bool,
 }
 
+impl Physics {
+    /// The same physics on this frame and these wheels: their mass added,
+    /// and their drag factor on `cda`. Today's gear changes nothing, to the
+    /// last digit.
+    pub fn with_gear(self, g: crate::catalogue::Gear) -> Physics {
+        Physics {
+            mass: self.mass + g.kg,
+            cda: self.cda * g.drag,
+            ..self
+        }
+    }
+
+    /// `with_gear` where our own physics works out the speed: not in
+    /// trainer-speed mode (the trainer's speed, and the drafting that reads
+    /// `mass` and `cda`, stay as they were), but with virtual shifting on,
+    /// which sets that mode aside and works the road speed out from the gear.
+    pub fn geared(self, g: crate::catalogue::Gear, shifting: bool) -> Physics {
+        if self.trainer_speed && !shifting {
+            self
+        } else {
+            self.with_gear(g)
+        }
+    }
+}
+
 /// The share of air drag saved riding `gap` metres behind another rider:
 /// about a third at half a metre, a quarter at 2 m, a tenth at 5 m,
 /// nothing beyond 15 m. Riding just ahead of someone saves a little too.
@@ -220,6 +245,13 @@ pub struct Summary {
     /// The whole route was ridden: a full lap, or start to finish.
     #[serde(default)]
     pub route_done: bool,
+    /// The frame (a `catalogue` id) the ride was ridden on; none for rides
+    /// saved before this was kept.
+    #[serde(default)]
+    pub frame: Option<u8>,
+    /// The wheels (a `catalogue` id), likewise.
+    #[serde(default)]
+    pub wheels: Option<u8>,
 }
 
 /// Rides start just past the start/finish arch.
@@ -391,6 +423,8 @@ pub fn summarize(
         reactions_sent: 0,
         workout_done: false,
         route_done: false,
+        frame: None,
+        wheels: None,
     }
 }
 
@@ -1754,6 +1788,101 @@ mod tests {
         // A 4 % slope: about 4 m up for each 100 m ridden.
         let (slope, slope_samples) = ride_up(Mode::Slope);
         assert!(slope > 5.0 && (slope - slope_samples).abs() < 3.0);
+    }
+
+    /// Your frame and wheels count only where our physics sets the speed:
+    /// not in trainer-speed mode, unless virtual shifting sets it aside.
+    #[test]
+    fn gear_applies_where_our_physics_sets_the_speed() {
+        use crate::catalogue::{gear, CLIMBING};
+        let g = gear(CLIMBING, 3);
+        let virt = Physics {
+            trainer_speed: false,
+            ..phys()
+        };
+        let trainer = Physics {
+            trainer_speed: true,
+            ..phys()
+        };
+        let same = |a: Physics, b: Physics| {
+            a.mass.to_bits() == b.mass.to_bits() && a.cda.to_bits() == b.cda.to_bits()
+        };
+        // Trainer speed: untouched (drafting reads mass and cda too).
+        assert!(same(trainer.geared(g, false), trainer));
+        assert_eq!(
+            draft_grade(0.3, 9.0, &trainer.geared(g, false)),
+            draft_grade(0.3, 9.0, &trainer)
+        );
+        // Virtual speed, and virtual shifting over trainer speed: geared.
+        for p in [
+            virt.geared(g, false),
+            virt.geared(g, true),
+            trainer.geared(g, true),
+        ] {
+            assert!(same(p, virt.with_gear(g)) && !same(p, virt));
+        }
+    }
+
+    /// The pacer rides your bike: with your frame and wheels in `Physics`,
+    /// it climbs a little faster on light gear, at the same watts.
+    #[test]
+    fn the_pacer_rides_your_setup() {
+        use crate::catalogue::{gear, CLASSIC, CLIMBING};
+        let r = &route::builtin()[2];
+        assert!(r.grade(2500.0) > 4.0, "the test needs a climb");
+        let live = Live {
+            power: 250.0,
+            cadence: Some(90.0),
+            hr: None,
+            speed_kmh: None,
+        };
+        let pacer_after = |g| {
+            let virt = Physics {
+                trainer_speed: false,
+                drafting: false,
+                ..phys()
+            }
+            .with_gear(g);
+            let mut ride = Ride::new(Mode::Route, None, None);
+            ride.start();
+            ride.distance = 2000.0;
+            ride.companion = Some(Companion::Pacer(Pacer {
+                watts: 250.0,
+                distance: 2000.0,
+                speed: 4.0,
+            }));
+            for _ in 0..600 {
+                ride.update(0.1, live, r, virt, 250.0, 1.0, false);
+            }
+            match ride.companion {
+                Some(Companion::Pacer(p)) => (p.speed, p.distance),
+                _ => unreachable!(),
+            }
+        };
+        let (today, today_d) = pacer_after(gear(CLASSIC, 0));
+        let (light, light_d) = pacer_after(gear(CLIMBING, 3));
+        assert!(light > today && light_d > today_d, "{light} vs {today}");
+        // Small: a percent or two, not a different bike.
+        assert!(light < today * 1.03, "{light} vs {today}");
+    }
+
+    /// Rides saved before frames and wheels were kept have neither.
+    #[test]
+    fn an_old_summary_loads_and_a_new_one_keeps_its_gear() {
+        let mut json = serde_json::json!({
+            "start": "2026-11-19T11:07:00+00:00", "name": "ride", "workout_id": null,
+            "secs": 3600.0, "distance_m": 30000.0, "ascent_m": 200.0, "avg_power": 200.0,
+            "np": 210.0, "tss": 60.0, "kj": 700.0, "avg_hr": null, "avg_cadence": null,
+            "file": ""
+        });
+        let old: Summary = serde_json::from_value(json.clone()).unwrap();
+        assert_eq!((old.frame, old.wheels), (None, None));
+        json["frame"] = 2.into();
+        json["wheels"] = 3.into();
+        let new: Summary = serde_json::from_value(json).unwrap();
+        assert_eq!((new.frame, new.wheels), (Some(2), Some(3)));
+        let back: Summary = serde_json::from_str(&serde_json::to_string(&new).unwrap()).unwrap();
+        assert_eq!((back.frame, back.wheels), (Some(2), Some(3)));
     }
 
     #[test]

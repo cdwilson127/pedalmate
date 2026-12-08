@@ -139,6 +139,12 @@ pub struct Settings {
 }
 
 impl Settings {
+    /// The mass the trainer is told: rider and bike only. The frame and
+    /// wheels change the virtual speed (`Physics::with_gear`), not this.
+    pub fn trainer_mass(&self) -> f32 {
+        self.rider_kg + self.bike_kg
+    }
+
     /// The frame ridden: the one chosen, else the aero or the classic.
     pub fn frame_id(&self) -> u8 {
         self.frame.unwrap_or(if self.aero_bike {
@@ -505,6 +511,34 @@ impl Store {
 mod tests {
     use super::*;
     use crate::route::Scenery;
+
+    /// A locked frame or wheels never reach the physics: the saved choice
+    /// stands in as today's bike.
+    #[test]
+    fn a_locked_choice_rides_as_neutral() {
+        use crate::catalogue::{gear, Gear, Reach, CLIMBING};
+        let mut s = Settings::default();
+        s.set_frame(CLIMBING);
+        s.wheels = Some(3);
+        let w = s.worn_to(&Reach::new(1, &[]));
+        assert_eq!(gear(w.frame_id(), w.wheels_id()), Gear::NEUTRAL);
+        let w = s.worn_to(&Reach::new(1, &["climb_ride_1000", "climb_8848"]));
+        assert_ne!(gear(w.frame_id(), w.wheels_id()), Gear::NEUTRAL);
+        // The 30 mm carbon wheels open at level 12.
+        s.wheels = Some(1);
+        let w = s.worn_to(&Reach::new(11, &["climb_ride_1000"]));
+        assert_eq!(gear(w.frame_id(), w.wheels_id()), gear(CLIMBING, 0));
+    }
+
+    #[test]
+    fn the_trainer_is_told_rider_and_bike_only() {
+        let mut s = Settings::default();
+        let before = s.trainer_mass();
+        assert_eq!(before, s.rider_kg + s.bike_kg);
+        s.set_frame(crate::catalogue::CLIMBING);
+        s.wheels = Some(3);
+        assert_eq!(s.trainer_mass().to_bits(), before.to_bits());
+    }
 
     /// Climb times set in a workout are forgotten; a free ride's stay.
     #[test]

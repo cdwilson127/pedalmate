@@ -305,7 +305,7 @@ impl App {
             Some(a) => {
                 self.store.settings.onboarded = true;
                 let s = &self.store.settings;
-                self.dev.send(Cmd::SetMass(s.rider_kg + s.bike_kg));
+                self.dev.send(Cmd::SetMass(s.trainer_mass()));
                 self.mark_dirty();
                 match a {
                     "devices" => {

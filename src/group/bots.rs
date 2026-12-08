@@ -128,6 +128,28 @@ struct Bot {
     next_surge: f64,
 }
 
+impl Bot {
+    /// How they ride: their weight on a 9 kg bike, with the frame and wheels
+    /// they were dressed in, `saving` of the air drag gone behind a wheel.
+    fn physics(&self, saving: f64) -> Physics {
+        let frame = super::bike_id(self.dress.bike);
+        let wheels = self
+            .dress
+            .look
+            .wheels
+            .unwrap_or_else(|| crate::catalogue::default_wheels(frame));
+        Physics {
+            mass: self.kg + BIKE_KG,
+            cda: 0.32 * (1.0 - saving) as f32,
+            crr: 0.004,
+            trainer_speed: false,
+            drafting: false,
+            flat_workouts: false,
+        }
+        .with_gear(crate::catalogue::gear(frame, wheels))
+    }
+}
+
 /// Keeping the road at `target` riders.
 struct Fill {
     target: usize,
@@ -558,14 +580,7 @@ impl Bots {
                     }
                 } else {
                     let saving = draft_saving(lead.0);
-                    let phys = Physics {
-                        mass: b.kg + BIKE_KG,
-                        cda: 0.32 * (1.0 - saving) as f32,
-                        crr: 0.004,
-                        trainer_speed: false,
-                        drafting: false,
-                        flat_workouts: false,
-                    };
+                    let phys = b.physics(saving);
                     b.speed = virtual_speed(b.speed, b.watts, g, &phys, h);
                     if leaving {
                         // Sitting up they drop back: never as fast as you,
@@ -1207,6 +1222,38 @@ mod tests {
         assert_eq!(frames.len(), 3, "{frames:?}");
         assert_eq!(designs.len(), crate::catalogue::DESIGNS.len());
         assert_eq!(wheels.len(), crate::catalogue::WHEELS.len());
+    }
+
+    /// What a virtual rider wears is what they ride: the frame and wheels
+    /// they are drawn on change their mass and drag, and today's gear none.
+    #[test]
+    fn a_virtual_riders_setup_reaches_their_physics() {
+        use crate::catalogue::{default_wheels, gear, CLIMBING};
+        let (mut light, mut neutral) = (0, 0);
+        for seed in 0..30 {
+            let mut b = Bots::filling(seed, 10, true);
+            b.place(me(1000.0), none());
+            for x in &b.bots {
+                let frame = crate::group::bike_id(x.dress.bike);
+                let wheels = x.dress.look.wheels.unwrap_or(default_wheels(frame));
+                let g = gear(frame, wheels);
+                let p = x.physics(0.25);
+                assert_eq!(p.mass, x.kg + BIKE_KG + g.kg);
+                assert_eq!(p.cda, 0.32 * 0.75 * g.drag);
+                if frame == CLIMBING || wheels == 1 || wheels == 3 {
+                    assert!(p.mass < x.kg + BIKE_KG && p.cda > 0.32 * 0.75);
+                    light += 1;
+                } else {
+                    assert_eq!(p.mass.to_bits(), (x.kg + BIKE_KG).to_bits());
+                    assert_eq!(p.cda.to_bits(), (0.32 * 0.75f32).to_bits());
+                    neutral += 1;
+                }
+            }
+        }
+        assert!(
+            light > 20 && neutral > 20,
+            "{light} light, {neutral} neutral"
+        );
     }
 
     #[test]

@@ -553,7 +553,7 @@ impl App {
             });
         });
         if mass_changed {
-            self.dev.send(Cmd::SetMass(s.rider_kg + s.bike_kg));
+            self.dev.send(Cmd::SetMass(s.trainer_mass()));
         }
         if changed || mass_changed {
             self.mark_dirty();
