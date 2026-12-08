@@ -33,8 +33,9 @@ cargo fmt --all --check
 ```
 
 The repo is a Cargo workspace: the app is the root package, and `relay-wire/`
-(the protocol riders' apps speak: no dependencies, std only) is a member.
-`--workspace` runs both; plain `cargo build` builds the app alone.
+(the protocol riders' apps speak: no dependencies, std only) and `audio/`
+(the ride sound, no graphics) are members. `--workspace` runs them all;
+plain `cargo build` builds the app alone.
 
 CI (`.github/workflows/ci.yml`) runs on every push to any branch, on Linux,
 Windows and macOS. Changes to `*.md` and `docs/` don't run it.
@@ -280,4 +281,14 @@ the Release workflow run and look again a few minutes later.
   total XP, cached in `App::xp_cache` and cleared where rides or the goal
   change). On screen: `src/app/awards_ui.rs` (badges, Progress → Awards,
   the goal and challenge cards, the live award toast).
+- `audio/` (crate `pedalmate-audio`, not yet wired into the app): the ride
+  sound. The app hands it a `Frame` each frame (speed, cadence, power,
+  surface, gear, the places' shares, nearby sources, riders and cars) and
+  it makes the bike, wind, breathing, places, people and weather on the
+  sound's own thread (`link.rs`; `device.rs` plays it, behind the `device`
+  feature, which brings cpal). The few recordings are in `audio/assets/`,
+  each one's source and licence in its `MANIFEST.md`.
+  `cargo run --release -p pedalmate-audio --example ride_demo -- <dir>`
+  renders a two-minute demo ride and each part alone to WAV, with the CPU
+  time it took
 - `packaging/`: installers and the release notes' Download section

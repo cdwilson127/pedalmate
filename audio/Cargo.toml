@@ -1,0 +1,25 @@
+[package]
+name = "pedalmate-audio"
+version = "0.1.0"
+edition = "2021"
+description = "PedalMate's ride sound: your bike, the wind, the places you ride through, other riders and the weather, made as you ride. No graphics."
+license = "MIT"
+repository = "https://github.com/cdwilson127/pedalmate"
+publish = false
+
+# Most of the sound is made as it plays. The few recordings (animals, a
+# café, a rainforest: see assets/MANIFEST.md) are built in as Ogg Vorbis and
+# decoded once at the start by lewton, which is pure Rust.
+# Playing it on the computer's speakers (`device`) brings cpal, which on
+# Linux needs the ALSA headers to build (alsa-lib-devel / libasound2-dev),
+# so it is a feature the app turns on, not a default.
+[dependencies]
+lewton = "0.10"
+cpal = { version = "0.16", optional = true }
+
+[features]
+device = ["dep:cpal"]
+
+[[example]]
+name = "live"
+required-features = ["device"]
