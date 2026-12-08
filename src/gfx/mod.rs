@@ -1205,6 +1205,8 @@ impl GpuWorld {
             .map(|f| crate::group::bots::is_virtual_key(f.key))
             .collect();
         let tiers = tiers::assign(&near, &virt, quality.crowd(scene.cap));
+        // The close-up shadow and `own_bike` rely on rider 0 (you) being full.
+        debug_assert!(tiers.is_empty() || tiers[0] == Tier::Full);
         let count = |t| tiers.iter().filter(|&&x| x == t).count().min(255) as u8;
         self.drawn = (count(Tier::Full), count(Tier::Coarse));
         for (i, fig) in scene.riders.iter().enumerate() {
