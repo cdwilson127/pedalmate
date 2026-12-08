@@ -233,6 +233,8 @@ pub struct App {
     award_check_at: Instant,
     /// What the ride just finished earned, while its window is open.
     finish_xp: Option<widgets::FinishXp>,
+    /// What the finished workout's heart rate found, while its window is open.
+    finish_hr: Option<crate::hr::Findings>,
     calib: Option<CalibUi>,
     details: Option<RideDetails>,
     sound: Sound,
@@ -455,6 +457,7 @@ impl App {
             award_toast_at: None,
             award_check_at: Instant::now(),
             finish_xp: None,
+            finish_hr: None,
             calib: None,
             details: None,
             sound,
@@ -697,6 +700,12 @@ impl App {
             app.ride.start();
             app.tab = Tab::Ride;
             return app;
+        }
+        // Dev only: the heart rate card on a made-up workout (see `dev_tools`).
+        if let Some((summary, found)) = dev_tools::finish_card_demo(&app.store.settings) {
+            app.store.settings.onboarded = true;
+            app.finish_hr = Some(found);
+            app.modal = Some(Modal::Saved(Box::new(summary)));
         }
         // Offer today's planned workout on the ride screen.
         if let Some(p) = app

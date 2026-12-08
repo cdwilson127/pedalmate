@@ -253,9 +253,25 @@ impl App {
         if self.store.settings.strava_upload {
             self.strava_upload(&summary);
         }
+        self.finish_hr = self.heart_rate_findings();
         self.save_now();
         self.modal = Some(Modal::Saved(Box::new(summary)));
         self.reset_ride();
+    }
+
+    /// What the heart rate of the ride just finished found, for a workout only.
+    fn heart_rate_findings(&self) -> Option<crate::hr::Findings> {
+        let w = self.ride.workout.as_ref()?;
+        if self.ride.mode != ride::Mode::Workout {
+            return None;
+        }
+        crate::hr::analyse(&crate::hr::Ride {
+            samples: &self.ride.samples,
+            segs: &self.ride.segs,
+            ftp: self.store.settings.ftp,
+            max_hr: self.store.settings.max_hr,
+            is_test: matches!(w.id.as_str(), "ftp-20" | "ramp-test"),
+        })
     }
 
     /// What the saved rides have earned, worked out again only after rides,

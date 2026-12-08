@@ -427,9 +427,13 @@ impl App {
                                         },
                                     );
                                 }
-                                if let Some(m) =
-                                    s.max_hr.filter(|m| *m > self.store.settings.max_hr)
-                                {
+                                if let Some(f) = self.finish_hr.clone() {
+                                    self.heart_rate_card(ui, &f, s.kj);
+                                } else if let Some(m) = s.max_hr.filter(|m| {
+                                    // A workout without findings has no card: the
+                                    // raw max here would not be filtered.
+                                    s.workout_id.is_none() && *m > self.store.settings.max_hr
+                                }) {
                                     news_card(
                                         ui,
                                         &format!("A new highest heart rate: {m:.0} bpm"),
@@ -616,8 +620,156 @@ impl App {
         if close {
             self.modal = None;
             self.finish_xp = None;
+            self.finish_hr = None;
         }
     }
+
+    /// The finish window's heart rate card: what one workout's heart rate
+    /// found, each with its own button. Nothing changes until one is pressed.
+    fn heart_rate_card(&mut self, ui: &mut egui::Ui, f: &crate::hr::Findings, kj: f32) {
+        let set = &self.store.settings;
+        let can_press = f.max_hr.is_some_and(|m| set.max_hr < m)
+            || f.threshold.is_some_and(|t| {
+                !(set.hr_basis == crate::store::HrBasis::Threshold && (set.lthr - t).abs() < 0.5)
+            });
+        let title = if can_press {
+            "Use your heart rate from this workout?"
+        } else {
+            "What your heart rate showed"
+        };
+        inset_card(ui, title, |ui| {
+            ui.label(
+                RichText::new(
+                    "Worked out from this one workout, so treat it as a good guess. \
+                     Nothing changes unless you press its button.",
+                )
+                .color(theme::TEXT_DIM),
+            );
+            ui.add_space(6.0);
+            if let Some(m) = f.max_hr {
+                let now = self.store.settings.max_hr;
+                if now >= m {
+                    heart_line(
+                        ui,
+                        &format!("Your max is set to {now:.0} bpm"),
+                        &format!("This workout held {m:.0} bpm for 10 seconds."),
+                        None,
+                        || {},
+                    );
+                } else {
+                    heart_line(
+                        ui,
+                        &format!("Max heart rate: {m:.0} bpm"),
+                        &format!(
+                            "Your highest heart rate held for 10 seconds at a real effort, \
+                             above the {now:.0} bpm set now. Spikes and a noisy strap are left \
+                             out. Your true max may be higher still."
+                        ),
+                        Some(format!("Set my max to {m:.0} bpm")),
+                        || {
+                            self.store.settings.max_hr = m;
+                            self.mark_dirty();
+                        },
+                    );
+                }
+            }
+            if let Some(t) = f.threshold {
+                let set = &self.store.settings;
+                let now = if set.lthr > 0.0 {
+                    format!("It is set to {:.0} bpm now.", set.lthr)
+                } else {
+                    "It is not set yet.".to_string()
+                };
+                let using =
+                    set.hr_basis == crate::store::HrBasis::Threshold && (set.lthr - t).abs() < 0.5;
+                heart_line(
+                    ui,
+                    &format!("Threshold heart rate: about {t:.0} bpm"),
+                    &format!(
+                        "Your heart rate over the final 15 minutes of a 20 minute steady \
+                         effort at your FTP. {now} A rough figure: a 20 minute test is \
+                         surer."
+                    ),
+                    (!using).then(|| format!("Use {t:.0} bpm for my heart rate zones")),
+                    || {
+                        let set = &mut self.store.settings;
+                        set.lthr = t;
+                        set.hr_basis = crate::store::HrBasis::Threshold;
+                        self.mark_dirty();
+                    },
+                );
+            }
+            if let Some(d) = f.drift {
+                heart_line(
+                    ui,
+                    &format!(
+                        "Heart rate drift: {:.0}% over {} steady minutes",
+                        d.percent.max(0.0),
+                        d.minutes
+                    ),
+                    &format!(
+                        "How much more your heart rate cost for the same power in the second \
+                         half. {}",
+                        d.plain()
+                    ),
+                    None,
+                    || {},
+                );
+            }
+            if let Some(r) = f.recovery {
+                heart_line(
+                    ui,
+                    &format!(
+                        "Down {:.0} bpm in the minute after your last hard interval",
+                        r.drop().max(0.0)
+                    ),
+                    &format!(
+                        "From {:.0} to {:.0} bpm. {} Only compare it with the same kind of \
+                         interval.",
+                        r.from,
+                        r.after,
+                        r.plain()
+                    ),
+                    None,
+                    || {},
+                );
+            }
+            heart_line(
+                ui,
+                &format!("Energy: about {:.0} kcal", f.kcal),
+                &format!(
+                    "From the {kj:.0} kJ of work you did: your body burns about one kilocalorie \
+                     for each kilojoule you put into the pedals."
+                ),
+                None,
+                || {},
+            );
+        });
+    }
+}
+
+/// One finding on the heart rate card: its heading, what it means and, if
+/// it can change a setting, a button for that.
+fn heart_line(
+    ui: &mut egui::Ui,
+    title: &str,
+    text: &str,
+    button: Option<String>,
+    on_press: impl FnOnce(),
+) {
+    ui.label(
+        RichText::new(title)
+            .font(theme::semibold(15.0))
+            .color(theme::TEXT),
+    );
+    ui.label(RichText::new(text).color(theme::TEXT_DIM));
+    if let Some(b) = button {
+        ui.add_space(2.0);
+        if ui.button(b).clicked() {
+            on_press();
+        }
+    }
+    ui.add_space(8.0);
 }
 
 /// Something a ride measured (a new FTP, threshold or highest heart rate),
