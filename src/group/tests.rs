@@ -729,6 +729,11 @@ struct App {
     pos: f64,
     /// Turned round on the road.
     back: bool,
+    /// Metres a second sent in each sample. A rider listed from an old sample
+    /// is placed where they would have got to, so a test that checks a
+    /// position within a metre holds the riders still (0) and does not depend
+    /// on how promptly the samples arrive.
+    speed: f64,
 }
 
 impl App {
@@ -748,6 +753,7 @@ impl App {
             route,
             pos,
             back: false,
+            speed: 8.0,
         }
     }
 
@@ -757,7 +763,7 @@ impl App {
         let road = self.route.is_reversed();
         let sample = sample_for(
             two_way::forward_pos(self.pos, self.route.length, road),
-            8.0,
+            self.speed,
             200.0,
             false,
             two_way::wire_reversed(road, self.back),
@@ -809,6 +815,7 @@ fn two_apps_on_the_same_road_see_each_other() {
     let server = format!("ws://{}/v1", relay.addr);
     let mut a = App::new("Alex", 1000.0);
     let mut b = App::new("Blake", 1030.0);
+    (a.speed, b.speed) = (0.0, 0.0);
     let met = run_until(&mut [&mut a, &mut b], &server, 15, |apps| {
         apps[0].names() == ["Blake"] && apps[1].names() == ["Alex"]
     });
@@ -835,6 +842,7 @@ fn riders_going_either_way_on_one_road_meet_in_one_room_and_pass_oncoming() {
     // `length - 1030` along the reversed route.
     b.route = a.route.reversed();
     b.pos = a.route.length - 1030.0;
+    (a.speed, b.speed) = (0.0, 0.0);
     let met = run_until(&mut [&mut a, &mut b], &server, 15, |apps| {
         apps[0].names() == ["Blake"] && apps[1].names() == ["Alex"]
     });
