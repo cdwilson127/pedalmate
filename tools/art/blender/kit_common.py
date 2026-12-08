@@ -405,6 +405,17 @@ class Mesh:
         span = max(1e-3, hi - (0.0 if kind == 'plant' else lo))
         reach = max([v.co.xy.length for v in self.bm.verts] + [1e-3])
         col = self.bm.loops.layers.float_color.new('wind')
+        # leaves fill only part of their picture, so flutter is scaled to
+        # reach 1 at this mesh's own leaf edges (the same at every LOD)
+        bmax = 0.0
+        for f in self.bm.faces:
+            m = self.mats[f.material_index]
+            if m.get('leaf'):
+                for loop in f.loops:
+                    u, v = loop[self.uv].uv
+                    mode = m.get('flutter', 'mid')
+                    bmax = max(bmax, min(1.0, 0.6 * abs(u - 0.5) * 2 + 0.4 * v) if mode == 'mid' else 1.0 - v)
+        bscale = 1.0 / bmax if bmax > 1e-3 else 1.0
         for f in self.bm.faces:
             m = self.mats[f.material_index]
             mode = m.get('flutter', 'mid') if m.get('leaf') else 'none'
@@ -415,7 +426,7 @@ class Mesh:
                 r = min(1.0, 0.85 * h ** 1.5 + 0.15 * p.xy.length / reach)
                 u, v = loop[self.uv].uv
                 b = {'mid': min(1.0, 0.6 * abs(u - 0.5) * 2 + 0.4 * v), 'hang': 1.0 - v}.get(mode, 0.0)
-                loop[col] = (r, phase, max(0.0, min(1.0, b)), 1.0)
+                loop[col] = (r, phase, max(0.0, min(1.0, b * bscale)), 1.0)
 
 
 def _rot(yaw, tilt):
