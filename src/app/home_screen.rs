@@ -177,6 +177,7 @@ impl App {
                         .filter(|(p, _)| (monday..=sunday).contains(&p.date))
                         .collect();
                     self.week_tiles(ui, &week, monday, today);
+                    self.home_goal_row(ui);
                     ui.add_space(26.0);
 
                     // The week day by day.

@@ -13,13 +13,15 @@ pub(super) enum ProgressView {
     Overview,
     Power,
     Records,
+    Awards,
 }
 
 impl ProgressView {
-    const ALL: [ProgressView; 3] = [
+    const ALL: [ProgressView; 4] = [
         ProgressView::Overview,
         ProgressView::Power,
         ProgressView::Records,
+        ProgressView::Awards,
     ];
 
     fn title(self) -> &'static str {
@@ -27,6 +29,7 @@ impl ProgressView {
             ProgressView::Overview => "Overview",
             ProgressView::Power => "Power",
             ProgressView::Records => "Records",
+            ProgressView::Awards => "Awards",
         }
     }
 }
@@ -109,6 +112,7 @@ impl App {
                     ProgressView::Overview => self.progress_overview(ui),
                     ProgressView::Power => self.progress_power(ui),
                     ProgressView::Records => self.personal_records(ui),
+                    ProgressView::Awards => self.awards_view(ui),
                 }
             });
     }
@@ -117,6 +121,21 @@ impl App {
     fn progress_overview(&mut self, ui: &mut egui::Ui) {
         use crate::progress;
         let st = self.xp_standing();
+        let to_next = match st.xp_left() {
+            Some(n) => format!("{} XP to level {}", crate::xp::fmt_xp(n), st.level + 1),
+            None => "Top level".to_string(),
+        };
+        super::widgets::level_card(
+            ui,
+            st,
+            &format!("Level {}", st.level),
+            &format!("{} XP", crate::xp::fmt_xp(st.total)),
+            &to_next,
+            CARD,
+        );
+        ui.add_space(12.0);
+        self.overview_goal(ui);
+        ui.add_space(12.0);
         let today = Local::now().date_naive();
         let history = &self.store.history;
         let units = self.store.settings.units;
@@ -148,19 +167,7 @@ impl App {
             t if t > -25.0 => ("Training hard", theme::WARN),
             _ => ("Very tired", theme::BAD),
         };
-        let to_next = match st.xp_left() {
-            Some(n) => format!("{} XP to level {}", crate::xp::fmt_xp(n), st.level + 1),
-            None => "Top level".to_string(),
-        };
-        super::widgets::level_card(
-            ui,
-            st,
-            &format!("Level {}", st.level),
-            &format!("{} XP", crate::xp::fmt_xp(st.total)),
-            &to_next,
-            CARD,
-        );
-        ui.add_space(12.0);
+
         let tiles = [
             total(
                 "This week",

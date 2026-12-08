@@ -207,6 +207,19 @@ pub struct Summary {
     /// Ridden, simulated or imported (old rides count as ridden).
     #[serde(default)]
     pub source: RideSource,
+    /// Seconds ridden with at least one real rider within 200 m (virtual
+    /// riders do not count). Rides saved before this was kept say 0.
+    #[serde(default)]
+    pub with_others_secs: f32,
+    /// Reactions you sent on the ride.
+    #[serde(default)]
+    pub reactions_sent: u32,
+    /// The ride's workout was finished, not just started.
+    #[serde(default)]
+    pub workout_done: bool,
+    /// The whole route was ridden: a full lap, or start to finish.
+    #[serde(default)]
+    pub route_done: bool,
 }
 
 /// Rides start just past the start/finish arch.
@@ -374,6 +387,10 @@ pub fn summarize(
         best: crate::progress::best_curve(samples),
         route_id: None,
         source: RideSource::Ridden,
+        with_others_secs: 0.0,
+        reactions_sent: 0,
+        workout_done: false,
+        route_done: false,
     }
 }
 

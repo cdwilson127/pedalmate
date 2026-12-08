@@ -236,4 +236,12 @@ the Release workflow run and look again a few minutes later.
   one, `group/me.rs::kit_from` is what you wear and send, `group::dress_of`
   draws a rider whose club the list knows in its colours
 - `src/store.rs`: saved settings and data
+- Progression, all worked out from the saved rides every time (pure, no
+  screen): `xp.rs` (ride XP and its bonuses, the level table), `awards.rs`
+  (the 30 awards: ids never change), `goals.rs` (weekly goal, its dated
+  history and the streak), `challenges.rs` (the twelve monthly challenges,
+  one per calendar month), `earn.rs` (`Progress::compute` ties them into
+  total XP, cached in `App::xp_cache` and cleared where rides or the goal
+  change). On screen: `src/app/awards_ui.rs` (badges, Progress → Awards,
+  the goal and challenge cards, the live award toast).
 - `packaging/`: installers and the release notes' Download section

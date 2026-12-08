@@ -182,6 +182,10 @@ mod tests {
             route_id: None,
             best,
             source: crate::ride::RideSource::Ridden,
+            with_others_secs: 0.0,
+            reactions_sent: 0,
+            workout_done: false,
+            route_done: false,
         }
     }
 

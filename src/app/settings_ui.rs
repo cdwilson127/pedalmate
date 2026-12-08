@@ -437,7 +437,10 @@ impl App {
                 ui.add_space(10.0);
                 match page {
                     SettingsPage::Profile => self.settings_profile(ui),
-                    SettingsPage::Riding => self.settings_riding(ui),
+                    SettingsPage::Riding => {
+                        self.settings_riding(ui);
+                        self.settings_goal(ui);
+                    }
                     SettingsPage::Display => self.settings_display(ui),
                     SettingsPage::Sound => self.settings_sound(ui),
                     SettingsPage::Connections => self.settings_connections(ui),

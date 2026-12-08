@@ -59,6 +59,7 @@ impl App {
             .target(kind, ahead, now, |id| self.others.contains(id));
         self.react.limit.take(now);
         self.group.react(kind, target);
+        self.ride_stats.reactions += 1;
         self.react.sent = Some((kind, now));
         self.react.open = false;
     }

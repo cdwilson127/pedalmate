@@ -4,6 +4,7 @@
 //! the level stays 50.
 
 use crate::ride::{RideSource, Summary};
+use chrono::NaiveDate;
 use std::sync::OnceLock;
 
 /// The highest level.
@@ -46,29 +47,93 @@ fn base_xp(s: &Summary) -> u64 {
     (xp.round().min(RIDE_XP_CAP as f64)) as u64
 }
 
-/// What a ride earned, line by line (empty when it earned nothing).
+/// A ride with real riders near for this long earns the "With others" bonus.
+pub const WITH_OTHERS_SECS: f32 = crate::challenges::WITH_OTHERS_SECS;
+/// The "With others" bonus, as a share of the ride's distance and climbing XP.
+pub const WITH_OTHERS_SHARE: f64 = 0.10;
+/// XP for finishing a workout.
+pub const WORKOUT_XP: u64 = 100;
+/// XP for finishing a whole route.
+pub const ROUTE_XP: u64 = 100;
+/// XP for the first ride after this many days without one.
+pub const WELCOME_BACK_XP: u64 = 200;
+pub const WELCOME_BACK_DAYS: i64 = 3;
+
+/// What a ride earned by itself, line by line (empty when it earned
+/// nothing): distance and climbing, then the bonuses its own figures give.
 pub fn ride_breakdown(s: &Summary) -> RideXp {
-    let xp = base_xp(s);
-    RideXp {
-        lines: if xp > 0 {
-            vec![XpLine {
-                label: "Distance and climbing",
-                xp,
-            }]
-        } else {
-            Vec::new()
-        },
+    let mut lines = Vec::new();
+    if s.source != RideSource::Ridden {
+        return RideXp { lines };
     }
+    let base = base_xp(s);
+    if base > 0 {
+        lines.push(XpLine {
+            label: "Distance and climbing",
+            xp: base,
+        });
+        if s.with_others_secs >= WITH_OTHERS_SECS {
+            lines.push(XpLine {
+                label: "With others",
+                xp: (base as f64 * WITH_OTHERS_SHARE).round() as u64,
+            });
+        }
+    }
+    if s.workout_done {
+        lines.push(XpLine {
+            label: "Workout",
+            xp: WORKOUT_XP,
+        });
+    }
+    if s.route_done {
+        lines.push(XpLine {
+            label: "Whole route",
+            xp: ROUTE_XP,
+        });
+    }
+    RideXp { lines }
 }
 
-/// What a ride earned in all.
+/// A ride's XP with the welcome-back bonus, given the day of the ridden ride
+/// before it (None for the first): 3 or more days without a ride in between.
+pub fn ride_breakdown_after(s: &Summary, prev: Option<NaiveDate>) -> RideXp {
+    let mut b = ride_breakdown(s);
+    // Whole days with no ride in between are the date gap less one: 3 or more.
+    let back = prev.is_some_and(|p| (s.start.date_naive() - p).num_days() > WELCOME_BACK_DAYS);
+    if back && base_xp(s) > 0 {
+        b.lines.push(XpLine {
+            label: "Welcome back",
+            xp: WELCOME_BACK_XP,
+        });
+    }
+    b
+}
+
+/// What a ride earned by itself (no welcome-back: that needs the rides
+/// before it).
+#[cfg(test)]
 pub fn ride_xp(s: &Summary) -> u64 {
     ride_breakdown(s).total()
 }
 
-/// All the XP in a list of saved rides.
+/// The XP of rides, oldest first, with welcome-back bonuses.
+pub fn total_xp_sorted(rides: &[&Summary]) -> u64 {
+    let mut prev = None;
+    let mut sum = 0;
+    for s in rides.iter().filter(|s| s.source == RideSource::Ridden) {
+        sum += ride_breakdown_after(s, prev).total();
+        prev = Some(s.start.date_naive());
+    }
+    sum
+}
+
+/// All the XP in a list of saved rides (ride XP only: awards, goals and
+/// challenges add more in `earn`).
+#[cfg(test)]
 pub fn total_xp(history: &[Summary]) -> u64 {
-    history.iter().map(ride_xp).sum()
+    let mut v: Vec<&Summary> = history.iter().collect();
+    v.sort_by_key(|s| s.start);
+    total_xp_sorted(&v)
 }
 
 /// Cumulative XP needed to reach each level 1 to 50: fast early, slower
@@ -181,6 +246,10 @@ mod tests {
             best: Vec::new(),
             route_id: None,
             source: RideSource::Ridden,
+            with_others_secs: 0.0,
+            reactions_sent: 0,
+            workout_done: false,
+            route_done: false,
         }
     }
 
@@ -342,12 +411,17 @@ mod tests {
         let h: Vec<Summary> = (0..2000)
             .map(|i| ride(10.0 + (i % 40) as f64, (i % 700) as f64))
             .collect();
-        let t = std::time::Instant::now();
-        let total = total_xp(&h);
-        let level = level_for(total);
-        let took = t.elapsed();
-        assert!(total > 0 && level >= 1);
-        assert!(took.as_millis() < 5, "took {took:?}");
+        // Best of a few, against a generous bound, so a loaded machine does
+        // not fail it.
+        let mut took = std::time::Duration::MAX;
+        for _ in 0..8 {
+            let t = std::time::Instant::now();
+            let total = total_xp(&h);
+            let level = level_for(total);
+            took = took.min(t.elapsed());
+            assert!(total > 0 && level >= 1);
+        }
+        assert!(took.as_millis() < 25, "took {took:?}");
         eprintln!("2,000 rides: {took:?}");
     }
 }

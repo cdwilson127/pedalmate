@@ -4,15 +4,19 @@
 mod activity;
 mod app;
 mod awake;
+mod awards;
 mod brand;
 mod builder;
+mod challenges;
 mod charts;
 #[cfg(test)]
 mod demo_data;
 mod devices;
+mod earn;
 mod fit;
 mod gears;
 mod gfx;
+mod goals;
 mod group;
 mod icu;
 mod migrate;
