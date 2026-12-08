@@ -58,7 +58,7 @@ No other fields: an unknown one is an error, so a typo doesn't pass quietly.
   - **runs** (fences, walls, hedges, kerbs): give `length_m`. The piece runs from the origin
     along +X to `length_m`, road side +Z, and the renderer repeats it along the road;
   - `building-module` (window, door, garage door, shop front): the bottom centre of the
-    opening, sized for a 3.0 m storey;
+    opening, sized for a 3.0 m storey (the checker looks at the sideways centre only);
   - `building` (a whole house, for routes without map footprints): the middle of the house,
     front +Z toward the road; the front garden may reach further toward +Z.
 - Nothing hangs from anything. Power lines come from the renderer: give each pole

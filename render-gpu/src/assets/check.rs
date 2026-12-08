@@ -269,6 +269,17 @@ pub fn check(
                     ));
                 }
             }
+            // An opening: centred sideways under its origin; depth is free.
+            None if kind == Some(Kind::BuildingModule) => {
+                let (lo, hi) = base_extent(m, 0.5);
+                let cx = (lo[0] + hi[0]) / 2.0;
+                if cx.abs() > 0.05 + 0.1 * (hi[0] - lo[0]) {
+                    w.push(format!(
+                        "origin is {:.2} m to the side of the opening's centre",
+                        cx.abs()
+                    ));
+                }
+            }
             None => {}
         }
         if let Some(s) = side {
