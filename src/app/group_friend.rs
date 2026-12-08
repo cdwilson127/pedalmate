@@ -133,10 +133,12 @@ impl App {
 
     /// Why Join a friend is greyed out.
     fn friend_off_reason(&self) -> &'static str {
-        if self.store.settings.group_online {
-            "The server address in Settings isn't valid"
-        } else {
-            "Riding with others is off. Turn it on in Settings > Connections"
+        match group::server_for(&self.store.settings) {
+            None => "Riding with others is off. Turn it on in Settings > Connections",
+            Some(s) if net::parse_server(s).is_err() => {
+                "The server address in Settings isn't valid"
+            }
+            Some(_) => "Not available right now",
         }
     }
 

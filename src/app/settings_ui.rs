@@ -279,7 +279,8 @@ impl App {
             if relay_wire::club_of(s.club).is_some() {
                 ui.label(
                     RichText::new(
-                        "A club kit is on, so these colours are kept for later.                          Pick \"None\" above to ride in them.",
+                        "A club kit is on, so these colours are kept for later. \
+                         Pick \"None\" above to ride in them.",
                     )
                     .color(theme::TEXT_DIM),
                 );
@@ -885,11 +886,11 @@ impl App {
             changed |= row(
                 ui,
                 "Readouts",
-                "At the top right of the 3D view. The network link is the phone remote's                  (good, fair or poor from the round trip the phone measures), so it shows                  while the phone remote is on.",
+                "At the top right of the 3D view. The network link is the phone remote's \
+                 (good, fair or poor from the round trip the phone measures), so it shows \
+                 while the phone remote is on.",
                 |ui| {
-                    let a = ui
-                        .checkbox(&mut s.show_fps, "Frames a second")
-                        .changed();
+                    let a = ui.checkbox(&mut s.show_fps, "Frames a second").changed();
                     let b = ui
                         .checkbox(&mut s.show_link, "Network link quality")
                         .changed();

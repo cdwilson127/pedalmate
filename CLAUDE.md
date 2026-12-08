@@ -232,7 +232,7 @@ the Release workflow run and look again a few minutes later.
   (blocking tungstenite on its own thread, rustls with ring, backoff, dead
   socket and sleep detection) and `mod.rs` has `Link`, which the app drives
   once a frame: it starts the thread only for a ride the rider joined
-  (Join on Home: `App::join_group`) and when a server is set
+  (Join on Home: `App::join_group`) and when riding with others is on
   (`group::server_for`: the typed `Settings::group_server`, else `group::DEFAULT_SERVER`; none when `Settings::group_online` is off), maps relay messages into
   the store, and says `Status` ("Connecting…", "Riding with N",
   "Reconnecting…"). `lobby.rs` is Home's look at the room counts (Hello +
