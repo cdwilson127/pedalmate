@@ -91,6 +91,9 @@ impl App {
         let going_back = self.ride.going_back;
         let crossed = !going_back && !looped && self.last_route_pos < finish && pos >= finish;
         self.last_route_pos = pos;
+        if crossed {
+            self.ride_stats.crossed_finish = true;
+        }
         let workout = self.ride.mode == Mode::Workout && self.ride.workout.is_some();
         if crossed && workout && !self.ride.workout_done() {
             self.notify("Finish line! The road carries on for the rest of your workout");
@@ -217,19 +220,38 @@ impl App {
         let zones = self.store.settings.hr_zones();
         let mut summary = self.ride.summary(ftp, &zones, file.display().to_string());
         summary.route_id = Some(self.routes[self.route_idx].id.clone());
+        summary.with_others_secs = self.ride_stats.with_others_secs;
+        summary.reactions_sent = self.ride_stats.reactions;
+        summary.workout_done = self.ride.mode == Mode::Workout && self.ride.workout_done();
+        let route = &self.routes[self.route_idx];
+        summary.route_done = crate::earn::route_ridden(
+            route.is_loop(),
+            route.length,
+            self.ride.start_pos,
+            self.ride.distance,
+            self.ride_stats.crossed_finish,
+        );
         self.tick_off_plan(
             summary.workout_id.as_deref(),
             self.ride.plan_date,
             started.date_naive(),
         );
-        let xp_before = self.xp_total();
+        let prev = self
+            .store
+            .history
+            .iter()
+            .filter(|h| h.source == ride::RideSource::Ridden)
+            .map(|h| h.start.date_naive())
+            .max();
+        let before = self.earned().clone();
         self.store.history.push(summary.clone());
         self.xp_cache = None;
-        self.finish_xp = Some(widgets::FinishXp {
-            gained: crate::xp::ride_xp(&summary),
-            before: xp_before,
-            shown_at: None,
-        });
+        self.finish_xp = Some(widgets::FinishXp::new(
+            &before,
+            self.earned(),
+            &summary,
+            prev,
+        ));
         self.store.efforts.append(&mut self.ride_efforts);
         if self.store.settings.icu_upload {
             self.icu_upload(summary.file.clone(), summary.name.clone());
@@ -242,12 +264,25 @@ impl App {
         self.reset_ride();
     }
 
-    /// Total XP over the saved rides, worked out again only after rides
-    /// change.
+    /// What the saved rides have earned, worked out again only after rides,
+    /// the weekly goal or the day change.
+    pub(super) fn earned(&mut self) -> &crate::earn::Progress {
+        let today = Local::now().date_naive();
+        if self.xp_cache.as_ref().is_some_and(|p| p.today != today) {
+            self.xp_cache = None;
+        }
+        self.xp_cache.get_or_insert_with(|| {
+            crate::earn::Progress::compute(
+                &self.store.history,
+                &self.store.settings.goal_history,
+                today,
+            )
+        })
+    }
+
+    /// Total XP: the rides, awards, weekly goal and challenges.
     pub(super) fn xp_total(&mut self) -> u64 {
-        *self
-            .xp_cache
-            .get_or_insert_with(|| crate::xp::total_xp(&self.store.history))
+        self.earned().total_xp
     }
 
     pub(super) fn xp_standing(&mut self) -> crate::xp::Standing {

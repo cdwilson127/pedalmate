@@ -24,6 +24,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::path::Path;
 use std::time::Instant;
 
+mod awards_ui;
 mod bench;
 mod calendar_screen;
 mod dev_tools;
@@ -216,8 +217,16 @@ pub struct App {
     import_path: String,
     toast: Option<(String, Instant)>,
     modal: Option<Modal>,
-    /// Total XP over the saved rides; worked out again when rides change.
-    xp_cache: Option<u64>,
+    /// Everything earned over the saved rides (XP, awards, goal, challenges);
+    /// worked out again when rides, the goal or the day change.
+    xp_cache: Option<crate::earn::Progress>,
+    /// This ride so far, for what it will be saved with.
+    ride_stats: RideStats,
+    /// Awards already toasted on this ride, and when the last toast was.
+    award_toasted: Vec<&'static str>,
+    award_toast_at: Option<Instant>,
+    /// When the live award check last ran.
+    award_check_at: Instant,
     /// What the ride just finished earned, while its window is open.
     finish_xp: Option<widgets::FinishXp>,
     calib: Option<CalibUi>,
@@ -429,6 +438,10 @@ impl App {
             toast: None,
             modal: None,
             xp_cache: None,
+            ride_stats: RideStats::default(),
+            award_toasted: Vec::new(),
+            award_toast_at: None,
+            award_check_at: Instant::now(),
             finish_xp: None,
             calib: None,
             details: None,
@@ -853,6 +866,9 @@ impl App {
         self.ride_efforts.clear();
         self.seg_flash = None;
         self.ride_simulated = false;
+        self.ride_stats = RideStats::default();
+        self.award_toasted.clear();
+        self.award_toast_at = None;
     }
 
     // ------------------------------------------------------------------
@@ -1193,6 +1209,7 @@ impl App {
         let route = &self.routes[self.route_idx];
         let before = self.ride.workout_time() as f32;
         let mut control = None;
+        let frame_dt = dt;
         while dt > 0.0 {
             let step = dt.min(0.1);
             dt -= step;
@@ -1214,6 +1231,7 @@ impl App {
             self.ride_simulated = true;
         }
         self.track_segments(live.power, live.hr);
+        self.tick_awards(frame_dt);
         let after = self.ride.workout_time() as f32;
         if self.ride.mode == Mode::Workout && after > before {
             match workout::beep_between(&self.ride.segs, before, after) {
@@ -1264,6 +1282,17 @@ impl App {
 
     /// Seconds between the ride being done and it finishing by itself.
     const AUTO_FINISH_SECS: f32 = 10.0;
+}
+
+/// What a ride in progress adds up to for the awards, kept with the ride and
+/// saved in its summary.
+#[derive(Debug, Default, Clone, Copy)]
+struct RideStats {
+    /// Seconds with a real rider within 200 m.
+    with_others_secs: f32,
+    reactions: u32,
+    /// The finish of a point-to-point route was crossed from its start.
+    crossed_finish: bool,
 }
 
 /// Keep a log on disk for troubleshooting, rotated at 2 MB.

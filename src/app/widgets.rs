@@ -829,6 +829,43 @@ pub(super) struct FinishXp {
     pub before: u64,
     /// When the window first showed it (egui time), to time the bar.
     pub shown_at: Option<f64>,
+    /// What the XP was for, line by line (the awards are listed apart).
+    pub lines: Vec<(&'static str, u64)>,
+    /// Awards this ride earned: the award and its bonus XP.
+    pub awards: Vec<&'static crate::awards::Award>,
+}
+
+impl FinishXp {
+    /// What a ride just saved earned: the totals before and after, the
+    /// ride's own lines, and whatever else it tipped over (a weekly goal,
+    /// a challenge, new awards).
+    pub fn new(
+        before: &crate::earn::Progress,
+        after: &crate::earn::Progress,
+        ride: &Summary,
+        prev: Option<NaiveDate>,
+    ) -> FinishXp {
+        let mut lines: Vec<(&'static str, u64)> = crate::xp::ride_breakdown_after(ride, prev)
+            .lines
+            .iter()
+            .map(|l| (l.label, l.xp))
+            .collect();
+        for (label, a, b) in [
+            ("Weekly goal", after.goal_xp, before.goal_xp),
+            ("Monthly challenge", after.challenge_xp, before.challenge_xp),
+        ] {
+            if a > b {
+                lines.push((label, a - b));
+            }
+        }
+        FinishXp {
+            gained: after.total_xp.saturating_sub(before.total_xp),
+            before: before.total_xp,
+            shown_at: None,
+            lines,
+            awards: after.new_since(before).map(|e| e.award).collect(),
+        }
+    }
 }
 
 /// A level card: the level, a bar to the next one, and what is left. `note`
@@ -919,5 +956,43 @@ pub(super) fn finish_xp_card(ui: &mut egui::Ui, fx: &mut FinishXp) {
         &note,
         theme::WELL,
     );
+    // "Distance and climbing 540 · With others +54 · Workout +100"
+    let itemised = fx
+        .lines
+        .iter()
+        .enumerate()
+        .map(|(i, (label, xp))| {
+            if i == 0 && *label == "Distance and climbing" {
+                format!("{label} {}", fmt_xp(*xp))
+            } else {
+                format!("{label} +{}", fmt_xp(*xp))
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("  ·  ");
+    if !itemised.is_empty() {
+        ui.add_space(4.0);
+        ui.label(RichText::new(itemised).color(theme::TEXT_DIM));
+    }
+    for a in &fx.awards {
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            let (r, _) = ui.allocate_exact_size(Vec2::splat(34.0), Sense::hover());
+            super::awards_ui::paint_badge(ui.painter(), r.center(), 15.0, a, true);
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                ui.label(
+                    RichText::new(format!("Award earned: {}", a.name))
+                        .font(theme::semibold(14.0))
+                        .color(theme::TEXT),
+                );
+                ui.label(
+                    RichText::new(format!("{}  ·  +{} XP", a.how, fmt_xp(a.xp())))
+                        .font(theme::regular(12.5))
+                        .color(theme::TEXT_DIM),
+                );
+            });
+        });
+    }
     ui.add_space(8.0);
 }

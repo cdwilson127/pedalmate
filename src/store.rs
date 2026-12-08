@@ -112,6 +112,12 @@ pub struct Settings {
     /// Reactions from other riders (bubbles over them, a line in the
     /// riders list, a toast when one is for you).
     pub show_reactions: bool,
+    /// Every change of the weekly goal, each with its date, so past weeks
+    /// are judged by the goal that was in force (`goals`). Empty until the
+    /// rider sets one.
+    pub goal_history: Vec<crate::goals::GoalChange>,
+    /// "Set a weekly goal" on Home was dismissed for good.
+    pub goal_prompt_dismissed: bool,
     /// Which side of the road riders keep to: `Some(true)` the left,
     /// `Some(false)` the right; unset follows the computer's region.
     #[serde(default)]
@@ -263,6 +269,8 @@ impl Default for Settings {
             group_server: String::new(),
             show_names: true,
             show_reactions: true,
+            goal_history: Vec::new(),
+            goal_prompt_dismissed: false,
             keep_left: None,
             virtual_riders: VirtualRiders::Ask,
             draft_others: false,
@@ -464,6 +472,30 @@ mod tests {
         assert_eq!(store.efforts[0].secs, 420.0);
         // Nothing more the second time.
         assert_eq!(store.drop_workout_efforts(), 0);
+    }
+
+    /// Settings saved before the weekly goal load with no goal, and a goal
+    /// with its history survives saving and loading.
+    #[test]
+    fn the_weekly_goal_history_is_saved_and_old_settings_load() {
+        use crate::goals::{GoalChange, GoalKind, WeeklyGoal};
+        let old: Settings = serde_json::from_str(r#"{"ftp": 250.0}"#).unwrap();
+        assert!(old.goal_history.is_empty());
+        assert!(!old.goal_prompt_dismissed);
+        let mut s = Settings::default();
+        s.goal_history.push(GoalChange {
+            date: chrono::NaiveDate::from_ymd_opt(2026, 12, 8).unwrap(),
+            goal: Some(WeeklyGoal {
+                kind: GoalKind::Hours,
+                amount: 5.0,
+            }),
+        });
+        s.goal_history.push(GoalChange {
+            date: chrono::NaiveDate::from_ymd_opt(2026, 12, 20).unwrap(),
+            goal: None,
+        });
+        let back: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert_eq!(back.goal_history, s.goal_history);
     }
 
     /// State saved by a newer version, with a scenery this one does not
