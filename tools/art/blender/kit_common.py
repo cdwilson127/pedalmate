@@ -660,6 +660,7 @@ def export_piece(nodes, name, kit, side):
     shared = os.path.join(L.OUT, kit, 'textures')
     S.share_textures(path, shared)
     S.prune(folder, shared)
+    S.tile_sets(shared)
     lod0 = nodes[f'{name}-lod0']
     pts = [lod0.matrix_world @ v.co for v in lod0.data.vertices]
     span = [max(p[i] for p in pts) - min(p[i] for p in pts) for i in range(3)]

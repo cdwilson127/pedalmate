@@ -22,10 +22,10 @@
     "stylised": "stylised hand-painted game texture of a surface filling the entire frame edge to edge, painterly strokes, simple shapes, rich colour, top-down, even light, no outlines, no objects, no border: "
   },
   "materials": {
-    "ground": {"seed": 101, "tile": true, "what": "dense short pasture grass seen from directly above, a little clover, a few dry blades"},
-    "rock": {"seed": 202, "tile": true, "what": "rough natural weathered grey rock face with pale lichen spots, no joints, no tiles, no slabs"},
-    "asphalt": {"seed": 303, "tile": true, "what": "worn country road asphalt, fine grey aggregate, a few small cracks, no road markings"},
-    "bark": {"seed": 404, "tile": true, "what": "close-up of oak bark, deep vertical furrows, grey brown, bark fills the whole frame, no trunk edges"},
+    "ground": {"seed": 101, "tile": true, "metres": 3.0, "what": "dense short pasture grass seen from directly above, a little clover, a few dry blades"},
+    "rock": {"seed": 202, "tile": true, "metres": 1.2, "what": "rough natural weathered grey rock face with pale lichen spots, no joints, no tiles, no slabs"},
+    "asphalt": {"seed": 303, "tile": true, "metres": 4.0, "what": "worn country road asphalt, fine grey aggregate, a few small cracks, no road markings"},
+    "bark": {"seed": 404, "tile": true, "metres": 1.0, "what": "close-up of oak bark, deep vertical furrows, grey brown, bark fills the whole frame, no trunk edges"},
     "leaves": {"seed": 505, "tile": false, "prompt": {
       "real": "a dense cluster of fresh green oak leaves on a thin twig, botanical photograph, isolated on a pure white background, even light",
       "stylised": "a round clump of many small hand-painted stylised green leaves, game asset, flat colours, isolated on a pure white background"

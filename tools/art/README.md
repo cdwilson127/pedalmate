@@ -104,6 +104,10 @@ towns can be built from map data rather than modelled by hand.
     it once. `blender/shared_textures.py` does this after each export, then
     deletes pictures no `.glb` uses any more; `python
     blender/shared_textures.py <kit>/glb` converts glbs made before it.
+    Beside each tiling set's pictures it writes `<set>.json`,
+    `{"metres_per_tile": m}`: the real size one tile shows, from `metres`
+    in `textures/kits.json` and `materials.json` (the house walls' and
+    roofs' sizes, the main trunk's, the kerb's and the berm's).
     The kits went from 1.6 GB of `.glb` to 8 MB of models and 438 MB of
     textures (the 21 at 4096 px are 252 MB of it).
   - `python check_glb.py <out>/town/glb <out>/jungle/glb` checks each piece

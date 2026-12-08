@@ -11,8 +11,14 @@ name instead of overwriting one that other models still use. Then pictures
 no .glb uses any more are deleted (only files named that way, so pointing it
 at a source textures folder deletes nothing).
 
-kit_common.export_piece calls share_textures and prune after every export.
-No Blender needed: plain Python, standard library only.
+Last, beside each tiling set's pictures (<set>-albedo-<hash>.png and the
+rest), it writes <set>.json, {"metres_per_tile": m}, as the renderer's asset
+spec asks: the real size one tile of the picture shows, from `metres` in
+textures/kits.json and materials.json (set `weatherboard-real` is material
+`weatherboard`).
+
+kit_common.export_piece calls share_textures, prune and tile_sets after
+every export. No Blender needed: plain Python, standard library only.
 """
 
 import hashlib
@@ -23,6 +29,8 @@ import struct
 import sys
 
 NAMED = re.compile(r'-[0-9a-f]{8}\.(png|jpg)$')
+SET = re.compile(r'^(.+)-albedo-[0-9a-f]{8}\.png$')
+CONFIGS = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'textures')
 EXT = {'image/png': 'png', 'image/jpeg': 'jpg'}
 
 
@@ -116,6 +124,39 @@ def prune(glb_dir, tex_dir):
     return n
 
 
+def tile_sizes():
+    """{set: metres one tile shows} for every tiling material in the texture
+    configs that gives `metres`."""
+    out = {}
+    for c in ('materials.json', 'kits.json'):
+        p = os.path.join(CONFIGS, c)
+        if os.path.exists(p):
+            for k, v in json.load(open(p, encoding='utf-8'))['materials'].items():
+                if v.get('tile') and 'metres' in v:
+                    out[f'{k}-real'] = v['metres']
+    return out
+
+
+def tile_sets(tex_dir, sizes=None):
+    """Write <set>.json beside each tiling set in tex_dir and delete it for a
+    set whose pictures are gone; returns how many sets have one."""
+    sizes = tile_sizes() if sizes is None else sizes
+    names = os.listdir(tex_dir)
+    here = {m.group(1) for m in map(SET.match, names) if m}
+    n = 0
+    for s in sizes:
+        p = os.path.join(tex_dir, s + '.json')
+        if s in here:
+            body = json.dumps({'metres_per_tile': sizes[s]}) + '\n'
+            if not os.path.exists(p) or open(p, encoding='utf-8').read() != body:
+                with open(p, 'w', encoding='utf-8', newline='\n') as f:
+                    f.write(body)
+            n += 1
+        elif s + '.json' in names:
+            os.remove(p)
+    return n
+
+
 def main():
     glb_dir = sys.argv[1]
     tex_dir = sys.argv[2] if len(sys.argv) > 2 else os.path.join(glb_dir, '..', 'textures')
@@ -124,8 +165,9 @@ def main():
         if g.endswith('.glb'):
             moved += share_textures(os.path.join(glb_dir, g), tex_dir)
     dropped = prune(glb_dir, tex_dir)
+    sets = tile_sets(tex_dir)
     size = lambda d, ext: sum(os.path.getsize(os.path.join(d, f)) for f in os.listdir(d) if f.endswith(ext))
-    print(f'{moved} pictures moved out, {dropped} unused deleted; '
+    print(f'{moved} pictures moved out, {dropped} unused deleted, {sets} tiling sets with their size; '
           f'models {size(glb_dir, ".glb") / 1e6:.1f} MB, textures {size(tex_dir, "") / 1e6:.1f} MB '
           f'in {len(os.listdir(tex_dir))} files')
 
