@@ -196,6 +196,7 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
           <button data-m="11">Barn</button>
           <button data-m="12">Shed</button>
           <button data-m="16">Stone wall</button>
+          <button data-m="27">Stone wall (far)</button>
           <button data-m="17">Hay bales</button>
           <button data-m="6">Pine (far)</button>
           <button data-m="7">Broadleaf (far)</button>
@@ -215,7 +216,7 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
         <label class="check"><input id="scale-rider" type="checkbox" checked> Rider beside it, for scale</label>
         <div id="walk" hidden>
           <h2 style="margin-top:12px">Seen from</h2>
-          <div class="row"><label for="dist">Distance</label><input id="dist" type="range" min="6" max="400" step="1" value="20"><output id="dist-o"></output></div>
+          <div class="row"><label for="dist">Distance</label><input id="dist" type="range" min="6" max="600" step="1" value="20"><output id="dist-o"></output></div>
           <label class="check"><input id="same-size" type="checkbox" checked> Keep it the same size (zoom in as you back off)</label>
           <p class="note" id="lod-o"></p>
         </div>
@@ -657,6 +658,7 @@ const FIELD_GROUPS = {
     }
     return out;
   },
+  27: () => FIELD_GROUPS[16](),
   17: () => {
     const out = [], sorts = [[0.55, 0.45, 0.24], [0.55, 0.45, 0.24], [0.78, 0.8, 0.77], [0.2, 0.3, 0.17], [0.05, 0.05, 0.055]];
     sorts.forEach((c, n) => {
@@ -670,6 +672,11 @@ const FIELD_GROUPS = {
 };
 // Uniforms for scenery drawn with the app's shaders (updated each frame).
 let sceneryU = null;
+// How far off the app draws a piece of wall as the far wall (fields.rs
+// WALL_FAR_FROM); the Stone wall view swaps there, as the app does.
+const WALL_FAR_FROM = 300;
+// The Stone wall view's far wall, shown instead past WALL_FAR_FROM.
+let wallFar = null;
 // A tree in the Scenery tab, drawn as the app would at the camera's distance.
 let sceneryForest = null;
 function showModel(k) {
@@ -680,8 +687,9 @@ function showModel(k) {
   const n = arr.length;
   if (modelMesh) { scene.remove(modelMesh); modelMesh.geometry.dispose(); modelMesh.material.dispose(); modelMesh = null; }
   if (sceneryForest) { scene.remove(sceneryForest.group); sceneryForest = null; }
+  if (wallFar) { scene.remove(wallFar); wallFar.geometry.dispose(); wallFar.material.dispose(); wallFar = null; }
   const tree = TREE_MODELS.indexOf(k);
-  $("walk").hidden = tree < 0;
+  $("walk").hidden = tree < 0 && k !== 16 && k !== 27;
   if (tree >= 0) {
     if (!sceneryU) sceneryU = rideUniforms();
     let lo = Infinity, hi = -Infinity;
@@ -700,6 +708,11 @@ function showModel(k) {
     modelMesh = appObjects(arr, FIELD_GROUPS[k](), v, sceneryU);
     modelHeight = 2.5;
     scene.add(modelMesh);
+    if (k === 16) {
+      wallFar = appObjects(modelVerts(v, 27), FIELD_GROUPS[k](), v, sceneryU);
+      wallFar.visible = false;
+      scene.add(wallFar);
+    }
     $("stats").textContent = `${(n / 30).toLocaleString()} triangles each · ${FIELD_GROUPS[k]().length / 9} as the app places them`;
     return;
   }
@@ -724,6 +737,14 @@ function sceneryTick() {
   sceneryU.u_cam.value.copy(camera.position);
   sceneryU.u_time.value = sceneryU.u_obj_time.value = time;
   sceneryU.u_wind.value = windU.uWind.value;
+  if (wallFar || (modelMesh && $("models").querySelector("button.on")?.dataset.m === "27")) {
+    const d = camera.position.distanceTo(MODEL_AT);
+    const far = !wallFar || d > WALL_FAR_FROM;
+    if (wallFar) { wallFar.visible = far; modelMesh.visible = !far; }
+    const tris = (wallFar && !far ? modelMesh : wallFar || modelMesh).geometry.attributes.a_pos.count / 3;
+    $("lod-o").textContent = `${d.toFixed(0)} m away: ${far ? "far wall" : "full wall"} (${tris.toLocaleString()} triangles a piece)` +
+      (wallFar ? ` · the app changes to the far wall at ${WALL_FAR_FROM} m` : "");
+  }
   if (sceneryForest) {
     sceneryForest.update(camera.position, ride.shaders, time);
     const c = sceneryForest.counts;
@@ -788,6 +809,7 @@ function setMode(m) {
   else { $("stats").textContent = bodyStats; }
   if (m !== "scenery") {
     if (modelMesh) { scene.remove(modelMesh); modelMesh = null; }
+    if (wallFar) { scene.remove(wallFar); wallFar = null; }
     if (sceneryForest) { scene.remove(sceneryForest.group); sceneryForest = null; }
     rig.visible = true;
   }

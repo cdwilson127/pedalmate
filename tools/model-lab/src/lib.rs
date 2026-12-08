@@ -304,6 +304,11 @@ pub extern "C" fn model(kind: u32) -> u32 {
             25 => japanese::pagoda(),
             #[cfg(lab_japanese)]
             26 => japanese::tea_row(),
+            // The far wall; releases without one show the full wall.
+            #[cfg(all(lab_fields, lab_wall_far))]
+            27 => fields::stone_wall_far(),
+            #[cfg(all(lab_fields, not(lab_wall_far)))]
+            27 => fields::stone_wall(),
             _ => mesh::birch(),
         };
         l.model = m.v;
