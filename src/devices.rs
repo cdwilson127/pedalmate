@@ -1077,7 +1077,11 @@ async fn setup(
     ui: Ui,
     (gen_cell, generation): (Arc<AtomicU32>, u32),
 ) -> anyhow::Result<Option<Controller>> {
-    if p.is_connected().await? {
+    // Only on Linux: elsewhere btleplug's connected flag can stay set after
+    // a failed attempt while it holds no device to talk to, so skipping the
+    // connect would fail with "Not connected" on every retry. Its connect
+    // returns at once if the device really is connected.
+    if cfg!(target_os = "linux") && p.is_connected().await? {
         // Connected by the system (e.g. paired in the desktop's Bluetooth
         // settings): BlueZ may still be resolving its services.
         ui.log(format!("{name}: already connected by the system"));

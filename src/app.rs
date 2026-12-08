@@ -68,7 +68,7 @@ enum Tab {
 }
 
 /// Seconds of pedalling before a ride starts by itself (auto-start).
-const AUTO_START: f32 = 10.0;
+const AUTO_START: f32 = 3.0;
 
 struct LinkInfo {
     name: String,

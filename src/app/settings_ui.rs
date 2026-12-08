@@ -660,7 +660,7 @@ impl App {
                     .changed()
             });
             changed |= row(ui, "Auto-start", "", |ui| {
-                ui.checkbox(&mut s.auto_start, "Start the ride after 10 s of pedalling")
+                ui.checkbox(&mut s.auto_start, "Start the ride after 3 s of pedalling")
                     .changed()
             });
             changed |= row(
