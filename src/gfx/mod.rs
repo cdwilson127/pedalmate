@@ -1837,6 +1837,10 @@ struct GlState {
     events: Vec<String>,
     /// Whether the cards of distant trees have been drawn yet.
     cards_drawn: bool,
+    /// Whether the cards' programs have been used once, out of sight,
+    /// before their pictures arrived (see [`Self::draw_cards`]).
+    cards_rehearsed: bool,
+    shadow_cards_rehearsed: bool,
     /// The land as drawn, for where shadows fall on it.
     land: Option<Arc<TerrainData>>,
     /// GPU timestamps around egui's drawing and the 3D view (for `--bench`).
@@ -3147,6 +3151,7 @@ impl GlState {
     /// "sh_card" facing the sun for shadows).
     unsafe fn draw_cards(&mut self, gl: &glow::Context, program: &'static str, face: V3) {
         let Some(tex) = self.card_tex.clone() else {
+            unsafe { self.rehearse_cards(gl, program, face) };
             return;
         };
         if !self.cards_drawn {
@@ -3174,6 +3179,62 @@ impl GlState {
                 gl.draw_arrays_instanced(glow::TRIANGLES, 0, b.count, b.instances);
             }
             gl.active_texture(glow::TEXTURE0);
+        }
+    }
+
+    /// Before the cards' pictures arrive, draw one card with `program`,
+    /// clipped away so nothing shows: the graphics driver prepares a
+    /// program the first time it draws with it, which took some 60 ms on
+    /// the MX250, a stutter when the distant trees first appeared. Done
+    /// once each for the view and the shadows, while the loading card still
+    /// covers the view.
+    unsafe fn rehearse_cards(&mut self, gl: &glow::Context, program: &'static str, face: V3) {
+        let view = program == "card";
+        let done = if view {
+            self.cards_rehearsed
+        } else {
+            self.shadow_cards_rehearsed
+        };
+        if done || self.card_room.len() < 3 || self.cards.is_empty() {
+            return;
+        }
+        unsafe {
+            let p = self.programs.get_mut(program).unwrap();
+            p.v3(gl, "u_face", face);
+            p.i1(gl, "u_imp_albedo", UNIT_CARD_ALBEDO as i32);
+            p.i1(gl, "u_imp_normal", UNIT_CARD_NORMAL as i32);
+            p.i1(gl, "u_imp_depth", UNIT_CARD_DEPTH as i32);
+            for (unit, &t) in [UNIT_CARD_ALBEDO, UNIT_CARD_NORMAL, UNIT_CARD_DEPTH]
+                .into_iter()
+                .zip(&self.card_room)
+            {
+                gl.active_texture(glow::TEXTURE0 + unit);
+                gl.bind_texture(glow::TEXTURE_2D, Some(t));
+            }
+            gl.active_texture(glow::TEXTURE0);
+            let one = [0.0f32; CARD_STRIDE];
+            Self::set_instances(gl, &mut self.cards[0], &one, CARD_STRIDE);
+            let b = &self.cards[0];
+            // The scissor box is egui's: put it back afterwards.
+            let mut egui_box = [0i32; 4];
+            gl.get_parameter_i32_slice(glow::SCISSOR_BOX, &mut egui_box);
+            let was_on = gl.is_enabled(glow::SCISSOR_TEST);
+            gl.enable(glow::SCISSOR_TEST);
+            gl.scissor(0, 0, 0, 0);
+            gl.bind_vertex_array(Some(b.vao));
+            gl.draw_arrays_instanced(glow::TRIANGLES, 0, b.count, 1);
+            let [bx, by, bw, bh] = egui_box;
+            gl.scissor(bx, by, bw, bh);
+            if !was_on {
+                gl.disable(glow::SCISSOR_TEST);
+            }
+            Self::set_instances(gl, &mut self.cards[0], &[], CARD_STRIDE);
+        }
+        if view {
+            self.cards_rehearsed = true;
+            self.events.push("distant trees made ready".into());
+        } else {
+            self.shadow_cards_rehearsed = true;
         }
     }
 
@@ -4613,7 +4674,7 @@ impl GlState {
             self.draw_instanced(gl, &TREE_FADES);
             // Distant trees as cards, with edges smoothed by the
             // multisampling where there is some.
-            if self.card_tex.is_some() {
+            if self.card_tex.is_some() || !self.cards_rehearsed {
                 let soft = self.targets.as_ref().is_some_and(|t| t.samples > 1);
                 self.common(gl, "card", f);
                 let p = self.programs.get_mut("card").unwrap();
