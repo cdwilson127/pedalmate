@@ -7,7 +7,7 @@ license = "MIT"
 repository = "https://github.com/cdwilson127/pedalmate"
 
 [workspace]
-members = ["relay-wire", "relay"]
+members = ["relay-wire", "relay", "render-gpu"]
 
 [dependencies]
 eframe = { version = "0.37", default-features = false, features = ["clipboard", "default_fonts", "glow", "links", "persistence", "system_fonts", "wayland", "x11"] }

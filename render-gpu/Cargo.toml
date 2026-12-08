@@ -1,0 +1,22 @@
+[package]
+name = "render-gpu"
+version = "0.1.0"
+edition = "2024"
+description = "PedalMate's Ultra renderer: the 3D world on wgpu, beside egui on eframe's own device. Light mode (src/gfx, OpenGL) is separate."
+license = "MIT"
+repository = "https://github.com/cdwilson127/pedalmate"
+publish = false
+
+[dependencies]
+# The same wgpu as eframe 0.37's egui-wgpu, so the app hands its device over.
+wgpu = "30"
+glam = { version = "0.30", features = ["bytemuck"] }
+bytemuck = { version = "1", features = ["derive"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+# No "import": it decodes every image, and the checker only reads headers.
+gltf = { version = "1.4", default-features = false, features = ["names", "utils", "extensions", "KHR_texture_transform"] }
+
+[dev-dependencies]
+pollster = "0.4"
