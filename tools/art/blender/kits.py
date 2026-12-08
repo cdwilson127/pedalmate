@@ -1,7 +1,7 @@
 """PedalMate biome kits: build, export and render (Blender 5.2, headless).
 
   blender -b --factory-startup -P kits.py -- --tex <textures dir> --out <out dir>
-          --what town|jungle|farm|town-close|town-scene|jungle-scene [--size 2560x1440] [--quick]
+          --what town|jungle|farm|town-close|trees-close|town-scene|jungle-scene [--size 2560x1440] [--quick]
 
 --what town     every town piece (seven example houses with their gardens, and
                 the road furniture) at levels of detail 0, 1 and 2 plus a far
@@ -12,6 +12,8 @@
 --what jungle   the same for the jungle kit: jungle-plants, jungle-lods.
 --what farm     the same for the farmland kit: farm-pieces, farm-lods.
 --what town-close  three houses at full detail, close up.
+--what trees-close  each kit tree at full detail from the road, sun behind
+                the rider and then ahead (nothing exported).
 --what town-scene / jungle-scene
                 a road through a small New Zealand town / through jungle, at
                 golden hour, as a rider sees it.
@@ -536,6 +538,37 @@ def farm_kit():
     render('farm-lods')
 
 
+TREES = [('macrocarpa', 'farm', 27), ('cabbage-tree', 'farm', 28), ('buttress-tree', 'jungle', 14),
+         ('palm-coconut', 'jungle', 10)]
+
+
+def trees_close():
+    """Each kit tree at full detail as a rider sees it from the road: once
+    with the low sun behind the rider (tree-<name>-front) and once looking
+    into it (tree-<name>-back), where leaves show whether they let light
+    through. Nothing is exported."""
+    import farm as F
+    import jungle as J
+    golden(14, 235)
+    crisp()
+    L.setup_render()
+    floor(600, L.material('ground', None, rough=0.95, tile=3.0, bump=0.5, macro=True))
+    made = []
+    for name, kit, seed in TREES:
+        o = getattr(F if kit == 'farm' else J, name.replace('-', '_'))(0, seed=seed, name=name)
+        made.append((name, K.join(o if isinstance(o, list) else [o], name)))
+    K.glow_leaves()
+    L.haze()
+    for name, o in made:
+        K.hide([p for _, p in made])
+        K.hide([o], False)
+        h = max((o.matrix_world @ Vector(c)).z for c in o.bound_box)
+        d = 1.45 * h + 2.0
+        for side, (cx, cy) in (('front', (-0.3 * d, -d)), ('back', (0.3 * d, d))):
+            camera((cx, cy, 1.6), (0, 0, 0.45 * h), 24)
+            render(f'tree-{name}-{side}')
+
+
 def jungle_scene():
     golden(9, 80)
     # under a canopy the sky's sun disc lights through every leaf: off, so
@@ -557,7 +590,7 @@ def main():
     bpy.ops.wm.read_factory_settings(use_empty=True)
     os.makedirs(os.path.join(L.OUT, 'cards'), exist_ok=True)
     {'town': town_kit, 'jungle': jungle_kit, 'farm': farm_kit, 'town-close': town_close, 'town-scene': town_scene,
-     'jungle-scene': jungle_scene, 'town-map': town_map}[L.WHAT]()
+     'jungle-scene': jungle_scene, 'town-map': town_map, 'trees-close': trees_close}[L.WHAT]()
 
 
 main()

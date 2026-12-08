@@ -14,7 +14,8 @@ doubled by the config's upscale model (kits.json: Real-ESRGAN x2, 4096).
 --from-raw works over the pictures already in <out dir> (<name>-<style>-raw.png)
 again without the image model, after a change to the steps below. A
 material with "turn": true is given a quarter turn first (grain the model
-drew across that should run along).
+drew across that should run along). A leaf with "fill": true has the
+patches its cut-out left inside it filled (a glossy leaf's shine).
 Writes <name>-<style>-albedo|height|normal|rough|orm.png: albedo is sRGB
 (with alpha for leaves); normal is tangent space, +Y up (OpenGL, as glTF
 wants); orm packs occlusion (R), roughness (G) and metallic (B), as glTF's
@@ -191,19 +192,35 @@ def save(arr, path, mode='RGB'):
     Image.fromarray(a, mode if a.ndim == 3 else 'L').save(path)
 
 
-def leaves_alpha(img):
+def leaves_alpha(img, fill=False):
     a = np.asarray(img, dtype=np.float32) / 255
     white = a.min(axis=2)
     sat = a.max(axis=2) - white
     alpha = np.clip((0.9 - white) / 0.14 + sat * 2.5, 0, 1)
     alpha = np.where(white > 0.97, 0, alpha)
+    holes = fill_holes(alpha) if fill else None  # a glossy leaf's shine, taken for background
+    if holes is not None:
+        alpha = np.where(holes, 1.0, alpha)
     # colour only from fully solid texels (edge ones are mixed with the white
     # backdrop), spread under the edges and the clear parts so neither the cut
     # edge nor the mipmaps fringe white
     solid = alpha > 0.97
     for ax in (0, 1):  # and a texel in from the edge
         solid &= np.roll(solid, 1, ax) & np.roll(solid, -1, ax)
+    if holes is not None:
+        solid &= ~holes
     return np.dstack([dilate(a, solid), alpha])
+
+
+def fill_holes(alpha):
+    """The clear patches the background does not reach (enclosed by the
+    leaf), with the half-clear rim round them: on a glossy leaf they are its
+    shine, near white, and the cut took them for background. The caller
+    makes them solid and colours them from the leaf round them."""
+    from scipy import ndimage
+    lab, n = ndimage.label(alpha < 0.97)
+    edge = np.unique(np.concatenate([lab[0], lab[-1], lab[:, 0], lab[:, -1]]))
+    return (lab > 0) & ~np.isin(lab, edge)
 
 
 def dilate(rgb, keep):
@@ -248,7 +265,7 @@ def main():
                 t = make_tile(img)
                 save(t, base + '-albedo.png')
             else:
-                rgba = leaves_alpha(img)
+                rgba = leaves_alpha(img, mat.get('fill', False))
                 save(rgba, base + '-albedo.png', 'RGBA')
                 t = rgba[..., :3]
             h, n, r, orm = maps(t, strength if mat['tile'] else mat.get('strength', 4.0),
