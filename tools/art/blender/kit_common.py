@@ -1,7 +1,8 @@
 """Shared pieces for the biome kits (town.py, jungle.py, run by kits.py).
 
 Materials sit on each mesh's own UVs, so the exported .glb models carry
-their textures. Mesh builders write UVs in metres; `Mesh.finish` divides
+their textures (as shared files in <out>/textures, referenced by relative
+URI). Mesh builders write UVs in metres; `Mesh.finish` divides
 them by the material's tile size (metres per repeat). Leaf and card
 materials use 0..1 UVs (tile 1).
 
@@ -22,6 +23,7 @@ import bmesh
 from mathutils import Vector, noise
 
 import lookdev as L
+import shared_textures as S
 
 Z = Vector((0, 0, 1))
 
@@ -635,7 +637,9 @@ def join(objs, name):
 
 def export_piece(nodes, name):
     """One .glb for a piece: `nodes` maps node names (<name>-lod0 ... -card)
-    to objects. Then fix_glb."""
+    to objects. Then fix_glb, and its pictures move out to <out>/textures,
+    one file per picture that every piece using it points to
+    (shared_textures)."""
     for x in bpy.context.scene.objects:
         x.select_set(False)
     for o in nodes.values():
@@ -646,6 +650,9 @@ def export_piece(nodes, name):
     bpy.ops.export_scene.gltf(filepath=path, use_selection=True, export_format='GLB', export_apply=True,
                               export_extras=True, export_vertex_color='ACTIVE')
     fix_glb(path)
+    shared = os.path.join(L.OUT, 'textures')
+    S.share_textures(path, shared)
+    S.prune(os.path.dirname(path), shared)
     return path
 
 

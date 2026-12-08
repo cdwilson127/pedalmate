@@ -92,6 +92,7 @@ h3{font-size:20px;margin:30px 0 6px;font-weight:800}
 <ul>
 <li>One <code>.glb</code> per piece, in metres, with nodes <code>&lt;name&gt;-lod0</code>, <code>-lod1</code>, <code>-lod2</code> and <code>-card</code>.</li>
 <li>glTF metallic-roughness: albedo (sRGB, with a cut-out for leaves at 0.5), a normal map (+Y) and one ORM picture (occlusion, roughness, metallic). Paint colours ride on <code>baseColorFactor</code>, so one weatherboard picture serves every house. UV scale is in the UVs: no texture transforms.</li>
+<li>Each texture is stored once, as a PNG beside the kits, and every model that uses it points to it, so the renderer loads it once: the kits went from 1.6 GB of models with their textures inside to 8 MB of models and 438 MB of textures.</li>
 <li>Tiling textures at 2048 px; the hero ones (weatherboard, corrugated iron, brick, stone, rainforest bark, palm frond and banana leaf) at 4096.</li>
 <li>Plants carry wind data in <code>COLOR_0</code>: red how far a point sways with the plant, green a phase for each frond or branch, blue how much a leaf flutters (reaching 1 at the leaf edges on every level of detail). Leaves let light through (<code>KHR_materials_diffuse_transmission</code>).</li>
 <li><code>tools/art/check_glb.py</code> checks every file for this.</li>

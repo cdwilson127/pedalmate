@@ -51,7 +51,9 @@ towns can be built from map data rather than modelled by hand.
   pictures (`-raw.png`) again without the image model.
 - `blender/kits.py --what town|town-close|jungle|town-scene|jungle-scene|town-map`
   (add `--quick` for a small, fast test): builds a kit, exports every piece
-  to `<out>/glb/<piece>.glb`, writes `<out>/<kit>-kit.json` (triangles for
+  to `<out>/glb/<piece>.glb` with its pictures stored once in
+  `<out>/textures` (see `shared_textures.py` below), writes
+  `<out>/<kit>-kit.json` (triangles for
   each level) and renders the kit's sheets; `town-close` renders three
   houses and the kerb at full detail from the road, the `-scene` ones a
   stretch of road at golden hour. `town-map --map <folder> --area
@@ -73,6 +75,15 @@ towns can be built from map data rather than modelled by hand.
     `COLOR_0`: red how far the part sways (0 at the base, 1 at the tips),
     green a phase per frond or strand so they don't move together, blue
     leaf flutter (0 at the stem).
+  - textures are not inside the `.glb`: each picture is one PNG in
+    `<out>/textures`, named after it plus 8 hex digits of its SHA-256
+    (`rainforest-bark-real-albedo-fdda3dd3.png`), and every piece that uses
+    it points there by relative URI (`../textures/...`). The renderer loads
+    it once. `blender/shared_textures.py` does this after each export, then
+    deletes pictures no `.glb` uses any more; `python
+    blender/shared_textures.py <out>/glb` converts glbs made before it.
+    The kits went from 1.6 GB of `.glb` to 8 MB of models and 438 MB of
+    textures (the 21 at 4096 px are 252 MB of it).
   - `python check_glb.py <out>/glb` lists each file's nodes, triangles,
     materials and wind ranges, and checks it against the GPU renderer's
     asset spec v1 (8 Dec 2026): ERROR for what the renderer won't load
@@ -82,8 +93,8 @@ towns can be built from map data rather than modelled by hand.
     on every foliage LOD, more than 4 materials on a LOD), NOTE for the
     spec's advice (2 materials a LOD, the origin at the base centre,
     0.3 to 0.5 m sunk into slopes, the sidecar's size against the model).
-    The kits exported before the spec fail it: their textures are embedded
-    and they have no sidecars yet.
+    The kits fail it until they are exported with sidecars and kit-prefixed
+    names.
 - `blender/town.py`: `house(footprint, levels, style, seed, lod, front)`
   takes a map footprint (a polygon in metres), a level count and a style
   (`nz` weatherboard and corrugated iron, `brick`, `stone`) and returns the
