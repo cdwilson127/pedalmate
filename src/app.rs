@@ -334,6 +334,9 @@ pub struct App {
     frame_marks: (Option<Instant>, Option<Instant>),
     /// Frames as they are drawn, for the frames-a-second readout.
     fps_meter: status_hud::FpsMeter,
+    /// How much the card over the 3D view while its land is built still
+    /// covers it (1 while building, fading to 0 once the land is there).
+    land_cover: f32,
     /// `VELOFORGE_STILL=metres`, for comparing screenshots: the 3D view
     /// holds the rider at that distance with its clock stopped.
     still: Option<f64>,
@@ -530,6 +533,7 @@ impl App {
             keep_riding: false,
             awake: Default::default(),
             last_route_pos: 0.0,
+            land_cover: 1.0,
             frame_marks: (None, None),
             fps_meter: Default::default(),
             still: std::env::var("VELOFORGE_STILL")
@@ -567,6 +571,9 @@ impl App {
             // Which graphics chip draws the app (two on many laptops).
             app.graphics = format!("{renderer} (OpenGL {version})");
             app.log_line(format!("Graphics: {}", app.graphics));
+            if let Some(how) = crate::window::CHOSEN.get() {
+                app.log_line(format!("Window: {how}"));
+            }
         }
         app.strava_creds = crate::strava::Credentials::load(&app.paths.strava_file());
         app.strava_edit = app.strava_creds.clone();
@@ -1396,6 +1403,14 @@ impl eframe::App for App {
         self.refresh_worn();
         self.auto_start();
         self.tick_ride();
+        // The land for the next ride is built while it is chosen (on Home,
+        // say), so the 3D view has it sooner.
+        let s = &self.store.settings;
+        if s.view_3d && s.gpu_3d && self.gpu_capable && self.gpu.error().is_none() {
+            let d = self.still.unwrap_or(self.ride.route_pos());
+            self.gpu
+                .start_land(&self.routes[self.route_idx], d, s.camera);
+        }
         self.check_auto_finish();
         self.check_picked_file();
         self.pump_icu();

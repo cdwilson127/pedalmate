@@ -790,16 +790,22 @@ impl App {
             changed |= row(
                 ui,
                 "Detail",
-                "High: sharp shadows, thick grass, smooth edges. Medium halves all three. \
-                 Low drops shadows and grass, for older graphics cards (and, with Resolution \
-                 on Automatic, draws the world at a lower resolution).",
+                "Sets the four settings below. Changing one of them makes it Custom.",
                 |ui| {
                     ui.add_enabled_ui(s.gpu_3d, |ui| {
                         ui.horizontal(|ui| {
                             let mut c = false;
+                            let level = s.graphics().level();
                             for q in crate::gfx::Quality::ALL {
-                                c |= ui.radio_value(&mut s.gfx_quality, q, q.label()).changed();
+                                if ui.radio(level == Some(q), q.label()).clicked() {
+                                    s.gfx_quality = q;
+                                    s.gfx_custom = None;
+                                    c = true;
+                                }
                             }
+                            // Shown, not picked: it is what changing one
+                            // of the settings below makes.
+                            let _ = ui.radio(level.is_none(), "Custom");
                             c
                         })
                         .inner
@@ -807,19 +813,75 @@ impl App {
                     .inner
                 },
             );
+            let mut g = s.graphics();
+            let before = g;
+            let choices = |ui: &mut egui::Ui, value: &mut u8, names: &[(u8, &str)]| {
+                ui.add_enabled_ui(s.gpu_3d, |ui| {
+                    ui.horizontal(|ui| {
+                        let mut c = false;
+                        for &(v, label) in names {
+                            c |= ui.radio_value(value, v, label).changed();
+                        }
+                        c
+                    })
+                    .inner
+                })
+                .inner
+            };
+            let three = |names: [&'static str; 3]| [(0, names[0]), (1, names[1]), (2, names[2])];
+            use crate::gfx::Graphics;
+            row(
+                ui,
+                "Shadows",
+                "Soft shadows are blurrier and lighter work than Sharp.",
+                |ui| choices(ui, &mut g.shadows, &three(Graphics::SHADOWS)),
+            );
+            row(
+                ui,
+                "Grass",
+                "Grass along the road. Full has over twice as much as Some.",
+                |ui| choices(ui, &mut g.grass, &three(Graphics::GRASS)),
+            );
+            row(
+                ui,
+                "Edge smoothing",
+                "Smooths jagged edges. Matters less on a sharp screen.",
+                |ui| choices(ui, &mut g.smoothing, &Graphics::SMOOTHING),
+            );
+            row(
+                ui,
+                "Whole trees",
+                "How far trees are drawn in full before they turn into flat \
+                 pictures: 150, 200 or 300 m.",
+                |ui| choices(ui, &mut g.trees, &three(Graphics::TREES)),
+            );
+            if g != before {
+                // Back on a level when the four match one.
+                match g.level() {
+                    Some(q) => {
+                        s.gfx_quality = q;
+                        s.gfx_custom = None;
+                    }
+                    None => s.gfx_custom = Some(g),
+                }
+                changed = true;
+            }
             changed |= row(
                 ui,
                 "Resolution",
-                "How sharply the 3D world is drawn. Lower is much lighter work for the \
-                 graphics card; the numbers and panels stay sharp. Automatic: full on High and \
-                 Medium detail, two thirds on Low.",
+                "Draws the 3D world at fewer pixels; the panels stay sharp. \
+                 Automatic: 100%, or 67% on Low.",
                 |ui| {
                     ui.add_enabled_ui(s.gpu_3d, |ui| {
                         ui.horizontal(|ui| {
                             let mut c = false;
-                            for (pct, label) in
-                                [(0, "Automatic"), (100, "100%"), (75, "75%"), (50, "50%")]
-                            {
+                            for (pct, label) in [
+                                (0, "Automatic"),
+                                (100, "100%"),
+                                (85, "85%"),
+                                (75, "75%"),
+                                (50, "50%"),
+                            ] {
                                 c |= ui.radio_value(&mut s.resolution, pct, label).changed();
                             }
                             c
@@ -829,11 +891,33 @@ impl App {
                     .inner
                 },
             );
+            #[cfg(target_os = "linux")]
+            {
+                use crate::window::{AUTOMATIC, WAYLAND, X11};
+                let now = crate::window::CHOSEN.get().map_or("", |s| s.as_str());
+                let tip = format!(
+                    "Takes effect on the next start. Automatic uses X11 on laptops with \
+                     NVIDIA offload, where Wayland can hold the frame rate to 30.\n\nNow: {now}."
+                );
+                changed |= row(ui, "Window", &tip, |ui| {
+                    ui.horizontal(|ui| {
+                        let mut c = false;
+                        for (v, label) in [
+                            (AUTOMATIC, "Automatic"),
+                            (WAYLAND, "Wayland"),
+                            (X11, "X11 (XWayland)"),
+                        ] {
+                            c |= ui.radio_value(&mut s.window_system, v, label).changed();
+                        }
+                        c
+                    })
+                    .inner
+                });
+            }
             changed |= row(
                 ui,
                 "Frame rate",
-                "30 fps is smooth enough for riding and halves the work for older graphics \
-                 cards and laptop batteries.",
+                "30 fps is smooth enough for riding and halves the work.",
                 |ui| {
                     ui.horizontal(|ui| {
                         let mut c = false;
