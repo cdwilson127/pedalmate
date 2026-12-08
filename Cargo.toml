@@ -1,6 +1,6 @@
 [package]
 name = "pedalmate"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 description = "Indoor cycling with smart trainer control, workouts, plans and a 3D world"
 license = "MIT"
