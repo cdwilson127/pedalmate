@@ -151,6 +151,19 @@ pub fn draft_grade(saving: f64, speed: f64, phys: &Physics) -> f64 {
     saving * drag / (phys.mass as f64 * 9.81) * 100.0
 }
 
+/// How a saved ride came about: only rides ridden in the app on a real
+/// trainer or power source earn XP.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum RideSource {
+    /// Ridden in the app (what every ride saved before this field was).
+    #[default]
+    Ridden,
+    /// Ridden on the simulated trainer.
+    Simulated,
+    /// A file brought in from elsewhere.
+    Imported,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Summary {
     pub start: DateTime<Local>,
@@ -191,6 +204,9 @@ pub struct Summary {
     /// Route the ride was on (for ghost rides).
     #[serde(default)]
     pub route_id: Option<String>,
+    /// Ridden, simulated or imported (old rides count as ridden).
+    #[serde(default)]
+    pub source: RideSource,
 }
 
 /// Rides start just past the start/finish arch.
@@ -357,6 +373,7 @@ pub fn summarize(
         strava_id: None,
         best: crate::progress::best_curve(samples),
         route_id: None,
+        source: RideSource::Ridden,
     }
 }
 

@@ -235,11 +235,36 @@ impl App {
             12..=17 => "Good afternoon",
             _ => "Good evening",
         };
-        ui.label(
-            RichText::new(greeting)
-                .font(theme::semibold(22.0))
-                .color(theme::TEXT),
-        );
+        let st = self.xp_standing();
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new(greeting)
+                    .font(theme::semibold(22.0))
+                    .color(theme::TEXT),
+            );
+            let tip = match st.xp_left() {
+                Some(n) => format!(
+                    "{} XP to level {}. Open Progress.",
+                    crate::xp::fmt_xp(n),
+                    st.level + 1
+                ),
+                None => "Top level. Open Progress.".to_string(),
+            };
+            let level = ui
+                .add(
+                    egui::Label::new(
+                        RichText::new(format!("Level {}", st.level))
+                            .font(theme::medium(13.0))
+                            .color(ACCENT),
+                    )
+                    .sense(Sense::click()),
+                )
+                .on_hover_text(tip)
+                .on_hover_cursor(egui::CursorIcon::PointingHand);
+            if level.clicked() {
+                self.tab = Tab::Progress;
+            }
+        });
         ui.add_space(8.0);
 
         let gap = 12.0;

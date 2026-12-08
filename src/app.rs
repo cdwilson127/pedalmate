@@ -216,6 +216,10 @@ pub struct App {
     import_path: String,
     toast: Option<(String, Instant)>,
     modal: Option<Modal>,
+    /// Total XP over the saved rides; worked out again when rides change.
+    xp_cache: Option<u64>,
+    /// What the ride just finished earned, while its window is open.
+    finish_xp: Option<widgets::FinishXp>,
     calib: Option<CalibUi>,
     details: Option<RideDetails>,
     sound: Sound,
@@ -424,6 +428,8 @@ impl App {
             import_path: String::new(),
             toast: None,
             modal: None,
+            xp_cache: None,
+            finish_xp: None,
             calib: None,
             details: None,
             sound,

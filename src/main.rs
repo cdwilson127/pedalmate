@@ -34,6 +34,7 @@ mod units;
 mod update;
 mod workout;
 mod world;
+mod xp;
 mod zwift;
 
 /// Window configurations to try: (MSAA samples, depth bits). Some GL drivers

@@ -222,7 +222,14 @@ impl App {
             self.ride.plan_date,
             started.date_naive(),
         );
+        let xp_before = self.xp_total();
         self.store.history.push(summary.clone());
+        self.xp_cache = None;
+        self.finish_xp = Some(widgets::FinishXp {
+            gained: crate::xp::ride_xp(&summary),
+            before: xp_before,
+            shown_at: None,
+        });
         self.store.efforts.append(&mut self.ride_efforts);
         if self.store.settings.icu_upload {
             self.icu_upload(summary.file.clone(), summary.name.clone());
@@ -233,6 +240,18 @@ impl App {
         self.save_now();
         self.modal = Some(Modal::Saved(Box::new(summary)));
         self.reset_ride();
+    }
+
+    /// Total XP over the saved rides, worked out again only after rides
+    /// change.
+    pub(super) fn xp_total(&mut self) -> u64 {
+        *self
+            .xp_cache
+            .get_or_insert_with(|| crate::xp::total_xp(&self.store.history))
+    }
+
+    pub(super) fn xp_standing(&mut self) -> crate::xp::Standing {
+        crate::xp::Standing::of(self.xp_total())
     }
 
     pub(super) fn reset_ride(&mut self) {
@@ -408,6 +427,7 @@ impl App {
         }
         self.store.history.push(summary);
         self.store.history.sort_by_key(|h| h.start);
+        self.xp_cache = None;
         self.save_now();
         self.notify(format!(
             "Recovered your unfinished ride “{name}” from {}",
