@@ -177,14 +177,19 @@ sections.append(('seam', 'The join under the jaw',
     'bars with the head up, has a neck that runs back almost level from under the skull, and its throat starts about '
     '6 cm behind the new chin, while the base model\'s neck hangs straight down. So the new neck is now cut off at the jaw '
     'line, and a short skirt of our own carries that edge back under the jaw until it meets today\'s throat, its end '
-    'hidden 6 mm inside it. The skirt and the last 1.2 cm above it fade to the plain tone today\'s neck has.</p>'
+    'hidden 6 mm inside it. The skirt and the last 1.2 cm above it fade to the plain tone today\'s neck has, and its shading turns '
+    'to the throat\'s, so the light runs on through the join.</p>'
+    '<h3>One skin</h3><p>The face now has the same colour as the neck and arms: the skin picture\'s own colour was '
+    'being taken out in the wrong colour space, which left the face redder and darker than the body. Today\'s body skin '
+    'also gets the face\'s fine pores and faint blotches (our own, worked out in the shader), and the short hair thins '
+    'out at the nape instead of ending in a hard edge where it meets today\'s neck.</p>'
     '<h3>At the Settings preview distance</h3>' + before_after('cmp-preview-new', (500, 120, 630, 210), 'Settings preview') +
     '<h3>Closer</h3>' + before_after('cmp-front34-new', (590, 210, 720, 300), 'three-quarter front') +
     before_after('cmp-side-new', (540, 160, 670, 250), 'side on') +
     '<h3>Close up, now</h3><div class="tiles quad">' +
     one('seam-base-front34', 'Three-quarter front', 720) + one('seam-D-front34', 'Preset D, three-quarter front', 720) +
     one('seam-base-side', 'From the side, below', 720) + one('seam-D-side', 'Preset D, from the side', 720) + '</div>'
-    '<p class="note">Very close, the skirt meets today\'s throat in a soft crease, like the fold of a raised chin.</p>'))
+    '<p class="note">Very close, the skirt meets today\'s throat in a soft fold, like that of a raised chin; seen from below, a faint line remains at the back of the neck.</p>'))
 
 lodrow, _ = tiles('row-lod', 'tiles lod')
 extra = 6 * (base['tris'] - today_full)
@@ -274,7 +279,7 @@ header where it has one, and MPFB\'s licence (its assets section is CC0). MPFB\'
 fits the assets in Blender; its makers state that what it outputs carries no licence of theirs. No community assets, no
 real person\'s likeness, no image generators.</p>
 <table class="lic"><thead><tr><th>Asset</th><th>Files</th><th>Licence</th></tr></thead><tbody>{lt}
-<tr><td>Ours</td><td>beards, moustache, stubble, buzz cut, bun, both glasses, lens tints, skin tones, hair colours, the skirt under the jaw, height and build</td><td>our work (MIT with the app)</td></tr>
+<tr><td>Ours</td><td>beards, moustache, stubble, buzz cut, bun, both glasses, lens tints, skin tones, the body skin's pores and blotches, hair colours, the skirt under the jaw, height and build</td><td>our work (MIT with the app)</td></tr>
 </tbody></table><p>Full list with SHA-256 for each file: <code>LICENSES.md</code> beside the assets.</p>'''))
 
 nav = ''.join(f'<a href="#{i}">{E(t.split(",")[0])}</a>' for i, t, _ in sections)
@@ -354,8 +359,8 @@ md = ['# Rider look-dev: assets and licences', '',
       '  puts its assets under CC0 1.0 Universal. MPFB\'s code is GPL; it is the Blender tool that fits the',
       '  assets, and is not part of anything shipped.',
       '- **Our own work** (MIT, with the app): beards, moustache, stubble and buzz-cut shading, the bun, both',
-      '  glasses and the lens tints, the skin tones and hair colours, the skirt under the jaw that joins the new',
-      '  head to today\'s neck, height (scaled bones) and build (girth offsets), hair draping and helmet fitting,',
+      '  glasses and the lens tints, the skin tones, the body skin\'s pores and blotches and the hair colours,',
+      '  the skirt under the jaw that joins the new head to today\'s neck, height (scaled bones) and build (girth offsets), hair draping and helmet fitting,',
       '  the exporter and the scene scripts in `tools/rider-lookdev`.',
       '', 'No community or CC-BY assets, no real person\'s likeness, no generated images.', '',
       '| File | Asset | Licence | Header says CC0 | Bytes | SHA-256 |', '|---|---|---|---|---|---|']

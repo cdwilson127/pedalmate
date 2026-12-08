@@ -93,11 +93,56 @@ def vcol_material(name, rough, kind, sss=0.12):
         b.inputs['Subsurface Weight'].default_value = sss
         b.inputs['Subsurface Radius'].default_value = (1.0, 0.35, 0.2)
         b.inputs['Subsurface Scale'].default_value = 0.006
+        if sss >= 0.2:
+            nt.links.new(skin_detail(nt, b, a.outputs['Color']), b.inputs['Base Color'])
     if kind == 'fabric':
         b.inputs['Sheen Weight'].default_value = 0.3
     if kind == 'gloss':
         b.inputs['Coat Weight'].default_value = 0.6
     return m
+
+
+def skin_detail(nt, b, col, mask=None):
+    # The new head's skin picture has pores and a little uneven colour; the
+    # body's skin is one plain colour a vertex. So the body gets the same of
+    # its own: a faint blotchy warmth and fine pores in the bump, at the
+    # head's roughness, so face, neck and arms read as one skin. Laid out in
+    # world space, so it runs on unbroken from the body onto the new head's
+    # plain neck (`mask`: where the head takes the blotches).
+    geo = nt.nodes.new('ShaderNodeNewGeometry')
+    blot = nt.nodes.new('ShaderNodeTexNoise')
+    blot.inputs['Scale'].default_value = 35.0
+    blot.inputs['Detail'].default_value = 3.0
+    nt.links.new(geo.outputs['Position'], blot.inputs['Vector'])
+    warm = nt.nodes.new('ShaderNodeMapRange')
+    warm.inputs['From Min'].default_value = 0.4
+    warm.inputs['From Max'].default_value = 0.7
+    warm.inputs['To Max'].default_value = 0.12
+    nt.links.new(blot.outputs['Fac'], warm.inputs['Value'])
+    fac = warm.outputs['Result']
+    if mask is not None:
+        mm = nt.nodes.new('ShaderNodeMath')
+        mm.operation = 'MULTIPLY'
+        nt.links.new(fac, mm.inputs[0])
+        nt.links.new(mask, mm.inputs[1])
+        fac = mm.outputs['Value']
+    red = nt.nodes.new('ShaderNodeMix')
+    red.data_type = 'RGBA'
+    red.blend_type = 'MULTIPLY'
+    red.inputs['B'].default_value = (1.0, 0.82, 0.78, 1)
+    nt.links.new(fac, red.inputs['Factor'])
+    nt.links.new(col, red.inputs['A'])
+    pore = nt.nodes.new('ShaderNodeTexNoise')
+    pore.inputs['Scale'].default_value = 900.0
+    pore.inputs['Detail'].default_value = 2.0
+    nt.links.new(geo.outputs['Position'], pore.inputs['Vector'])
+    bump = nt.nodes.new('ShaderNodeBump')
+    bump.inputs['Strength'].default_value = 0.12
+    bump.inputs['Distance'].default_value = 0.0004
+    nt.links.new(pore.outputs['Fac'], bump.inputs['Height'])
+    nt.links.new(bump.outputs['Normal'], b.inputs['Normal'])
+    b.inputs['Roughness'].default_value = 0.48
+    return red.outputs['Result']
 
 
 def lens_material(tint):
@@ -131,7 +176,18 @@ def card_material(name, image, colour, rough=0.45, detail=0.6):
         nt.links.new(bw.outputs['Val'], sc.inputs[0])
         nt.links.new(sc.outputs['Value'], mix.inputs['B'])
         nt.links.new(mix.outputs['Result'], b.inputs['Base Color'])
-        nt.links.new(t.outputs['Alpha'], b.inputs['Alpha'])
+        alpha = t.outputs['Alpha']
+        if name == 'hair':
+            # thinned out towards the nape's edge ('hair_fade', see fade_nape)
+            hf = nt.nodes.new('ShaderNodeAttribute')
+            hf.attribute_name = 'hair_fade'
+            hf.attribute_type = 'GEOMETRY'
+            am = nt.nodes.new('ShaderNodeMath')
+            am.operation = 'MULTIPLY'
+            nt.links.new(alpha, am.inputs[0])
+            nt.links.new(hf.outputs['Fac'], am.inputs[1])
+            alpha = am.outputs['Value']
+        nt.links.new(alpha, b.inputs['Alpha'])
     b.inputs['Coat Weight'].default_value = 0.15
     return m
 
@@ -152,6 +208,11 @@ def image_mean(img):
     a = px[:, 3] > 0.5
     mean = px[a, :3].mean(axis=0) if a.any() else px[:, :3].mean(axis=0)
     bpy.data.images.remove(small)
+    # A byte picture's pixels come back as stored (sRGB); the texture node
+    # gives linear colour, so the mean must be linear too, or dividing it out
+    # leaves the skin darker and redder than the tone.
+    if not img.is_float and img.colorspace_settings.name == 'sRGB':
+        mean = np.where(mean <= 0.04045, mean / 12.92, ((mean + 0.055) / 1.055) ** 2.4)
     return mean
 
 
@@ -229,7 +290,7 @@ def skin_material(name, image, tone, beard_col, stubble, buzz_col, tex_size):
     fm.inputs['B'].default_value = (*[c * AO_NECK[0] for c in tone], 1)
     nt.links.new(fl.outputs['Fac'], fm.inputs['Factor'])
     nt.links.new(out, fm.inputs['A'])
-    out = fm.outputs['Result']
+    out = skin_detail(nt, b, fm.outputs['Result'], fl.outputs['Fac'])
     if stubble:
         out = shade_with(out, 'beard', beard_col, stubble, 600.0)
     if buzz_col is not None:
@@ -279,6 +340,13 @@ def load_today(which, kit, tone=None, strip_head=False, hair_col=None, build=0.0
         col[skin] = np.array(tone, dtype=np.float32) * ao
     if hair_col is not None:
         col[hairv] = np.array(hair_col, dtype=np.float32) * 0.8
+    if strip_head and tone is not None:
+        # today's hair is painted on down the nape, below what is stripped:
+        # under the new head and its own hair that paint is bare neck
+        nape = hairv & ~head_rigid
+        col[nape] = np.array(tone, dtype=np.float32) * AO_NECK[0]
+        skin = skin | nape
+        mat[nape] = 6.0
     kind = np.where(skin, 0, np.where(fabric, 1, np.where(np.abs(mat - 3.0) < 0.01, 2, 3)))
     drop = np.zeros(len(pos), bool)
     if strip_head:
@@ -625,6 +693,8 @@ def make_head(spec, helmet, lod='full', body=None):
         under_helmet(out['hair'])
     if 'hair' in out:
         drape_hair(out['hair'])
+        if body is not None:
+            fade_nape(out['hair'], body)
     if hair == 'bun' and 'hair' in out:
         # the ponytail's hair, pulled back, with its tail made into a bun
         P = coords(out['hair'])
@@ -649,7 +719,7 @@ def neck_skirt(o, body, u0):
     # a raised chin does, until it meets today's throat and neck (found by
     # casting back from the edge), ending 6 mm inside today's body. Its skin
     # is the plain tone today's neck has ('neckflat' 1), eased in from 1.2 cm
-    # above the cut.
+    # above the cut, and its shading turns to the throat's by the end.
     from mathutils.bvhtree import BVHTree
     hf, hu, hr = np.array(HF), np.array(HU), np.array(HR)
     Hm = np.c_[hf, hu, hr]
@@ -720,6 +790,17 @@ def neck_skirt(o, body, u0):
     fl = bm.verts.layers.float.get('neckflat')
     for v in order:
         v[fl] = 0.6
+    # Shading: the skirt's normals turn from the head's at the cut to today's
+    # body's where it ends, so the light runs on through the join instead of
+    # breaking in a crease.
+    bm.normal_update()
+    n_head = np.array([np.array(v.normal) for v in order])
+    n_body = np.zeros((n, 3))
+    for i in range(n):
+        q, nn, _, _ = tree.find_nearest(Vector(B[i] + Dw[i] * dist[i]), 0.3)
+        n_body[i] = np.array(nn) if q is not None else n_head[i]
+    first = len(bm.verts)
+    blend = []
     prev_ring = order
     for frac in (0.3, 0.6, 1.0):
         ring = []
@@ -727,6 +808,10 @@ def neck_skirt(o, body, u0):
             v = bm.verts.new(Vector(B[i] + Dw[i] * dist[i] * frac))
             v[fl] = 0.6 + 0.4 * min(frac / 0.6, 1.0)
             ring.append(v)
+            t = min(frac / 0.6, 1.0)   # all body by where it starts to cross
+            w = t * t * (3 - 2 * t)
+            nv = (1 - w) * n_head[i] + w * n_body[i]
+            blend.append(nv / (np.linalg.norm(nv) or 1.0))
         for i in range(n):
             j = (i + 1) % n
             try:
@@ -742,6 +827,9 @@ def neck_skirt(o, body, u0):
     for p in o.data.polygons:
         p.use_smooth = True
     o.data.update()
+    vn = np.array([np.array(v.normal) for v in o.data.vertices])
+    vn[first:first + len(blend)] = np.array(blend)
+    o.data.normals_split_custom_set_from_vertices([tuple(x) for x in vn])
     print('SKIRT loop %d verts, length %.1f..%.1f cm (mean %.1f)' % (n, dist.min() * 100, dist.max() * 100, dist.mean() * 100))
 
 
@@ -784,6 +872,25 @@ def drape_hair(o, u0=-0.07, angle=0.95):
     P += np.outer(df, np.array(HF)) + np.outer(du, np.array(HU))
     o.data.vertices.foreach_set('co', P.ravel())
     o.data.update()
+
+
+def fade_nape(o, body):
+    # Draped back, the hair runs on down into today's neck, and ends where it
+    # goes in, in a hard edge stepped like the neck's triangles. Real hair
+    # thins out at the nape: so the hair fades out ('hair_fade' times the
+    # picture's own transparency) over the last 1.5 cm before it reaches
+    # today's neck, and is gone 2 mm off it.
+    from mathutils.bvhtree import BVHTree
+    tree = BVHTree.FromObject(body, bpy.context.evaluated_depsgraph_get())
+    fade = np.ones(len(o.data.vertices), dtype=np.float32)
+    for i, p in enumerate(coords(o)):
+        q, nn, _, _ = tree.find_nearest(Vector(p), 0.03)
+        if q is None:
+            continue
+        d = float(np.dot(p - np.array(q), np.array(nn)))
+        fade[i] = min(max((d - 0.002) / 0.015, 0.0), 1.0)
+    at = o.data.attributes.new('hair_fade', 'FLOAT', 'POINT')
+    at.data.foreach_set('value', fade)
 
 
 def make_bun(colour, helmet):
