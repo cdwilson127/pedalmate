@@ -116,6 +116,7 @@ impl App {
     /// Totals, fitness, and riding week by week and month by month.
     fn progress_overview(&mut self, ui: &mut egui::Ui) {
         use crate::progress;
+        let st = self.xp_standing();
         let today = Local::now().date_naive();
         let history = &self.store.history;
         let units = self.store.settings.units;
@@ -147,6 +148,19 @@ impl App {
             t if t > -25.0 => ("Training hard", theme::WARN),
             _ => ("Very tired", theme::BAD),
         };
+        let to_next = match st.xp_left() {
+            Some(n) => format!("{} XP to level {}", crate::xp::fmt_xp(n), st.level + 1),
+            None => "Top level".to_string(),
+        };
+        super::widgets::level_card(
+            ui,
+            st,
+            &format!("Level {}", st.level),
+            &format!("{} XP", crate::xp::fmt_xp(st.total)),
+            &to_next,
+            CARD,
+        );
+        ui.add_space(12.0);
         let tiles = [
             total(
                 "This week",

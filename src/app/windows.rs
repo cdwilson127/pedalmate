@@ -364,6 +364,9 @@ impl App {
                                     ),
                                 );
                                 ui.add_space(4.0);
+                                if let Some(fx) = self.finish_xp.as_mut().filter(|f| f.gained > 0) {
+                                    widgets::finish_xp_card(ui, fx);
+                                }
                                 // What the ride measured, each with what to do
                                 // about it.
                                 if let Some(f) = s.ftp_estimate {
@@ -503,6 +506,7 @@ impl App {
                             if ui.button("Delete").clicked() {
                                 if i < self.store.history.len() {
                                     let ride = self.store.history.remove(i);
+                                    self.xp_cache = None;
                                     self.trash_activity(&ride.file);
                                     // Its segment times go with it.
                                     self.store.efforts.retain(|e| {
@@ -606,6 +610,7 @@ impl App {
         }
         if close {
             self.modal = None;
+            self.finish_xp = None;
         }
     }
 }
