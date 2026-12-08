@@ -1,0 +1,21 @@
+[package]
+name = "wgpu-road"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "GPU mode spike: one stretch of road drawn on wgpu"
+
+# Its own workspace: not part of the app's build.
+[workspace]
+
+[dependencies]
+wgpu = "30"
+winit = "0.30"
+pollster = "0.4"
+glam = { version = "0.30", features = ["bytemuck"] }
+bytemuck = { version = "1", features = ["derive"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+gltf = { version = "1.4", default-features = false, features = ["import", "utils", "KHR_texture_transform"] }
+
+[profile.release]
+debug = 1
