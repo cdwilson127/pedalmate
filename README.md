@@ -170,7 +170,7 @@ Shortcuts: **Space** start/pause, **↑/↓** intensity / slope / difficulty / t
 
 **Settings worth knowing** (in **Settings → Riding** unless noted)
 
-- **Auto-pause** stops the clock when you stop pedalling (on by default). **Auto-start** starts a ride after 10 s of pedalling. A workout **finishes by itself** when it's done; press **Keep riding** to cool down first.
+- **Auto-pause** stops the clock when you stop pedalling (on by default). **Auto-start** starts a ride after 3 s of pedalling (on by default). A workout **finishes by itself** when it's done; press **Keep riding** to cool down first.
 - **Speed** comes from the trainer's wheel speed when it reports one, or is worked out from your power, weight and the gradient.
 - **Units**: metric or imperial, switch any time; everything is stored in metric.
 - **Ride workouts and heart rate rides on the flat**: in a workout the trainer holds the power whatever the road does, so those hills don't count as climbing. Tick this to have speed and distance ignore them too, so rides of the same workout compare.

@@ -313,7 +313,7 @@ impl Default for Settings {
             bike_kg: 9.0,
             difficulty: 0.5,
             auto_pause: true,
-            auto_start: false,
+            auto_start: true,
             jersey: [230, 90, 40],
             aero_bike: true,
             bike_colour: [236, 237, 240],
