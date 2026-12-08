@@ -81,7 +81,9 @@ towns can be built from map data rather than modelled by hand.
     the road; `kits.py` turns the kerb (built along +y, road at +x) to
     match, and a brick wall run has one pier, at its start;
   - nothing hangs from anything: the renderer strings power lines between
-    poles from their `wire_points`, so there is no lines piece; the vines
+    poles from their `wire_points`, so there is no lines piece (the road
+    runs along x past a pole, so `kits.py` turns the pole, built with its
+    crossarm along x, to hold the wires across the road, along z); the vines
     are part of the buttress tree (lod 0 their leafy strands, lod 1 and 2
     plain strips), and `jungle.vines` is only drawn in the jungle scene;
   - whole houses (`building`) leave out a hedge or picket fence: their
@@ -116,8 +118,8 @@ towns can be built from map data rather than modelled by hand.
     renderer won't load (names, the LOD nodes, the sidecar and its fields,
     the kind's triangle budget, levels getting lighter, more than 4 texture
     sets a level, COLOR_0 on every plant level, lod 0 starting above
-    y 0.05, runs spanning x 0..length_m, wire points on the piece, BLEND,
-    one-sided cut-outs, textures as external power-of-two PNGs by relative
+    y 0.05, runs spanning x 0..length_m, wire points on the piece and
+    spread more across the road (z) than along it, BLEND, one-sided cut-outs, textures as external power-of-two PNGs by relative
     URI), NOTE for its warnings (more than 2 texture sets, the origin away
     from the middle of the base, the sidecar's size against lod 0).
 - `blender/town.py`: `house(footprint, levels, style, seed, lod, front)`

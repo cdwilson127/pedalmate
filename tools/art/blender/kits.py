@@ -196,9 +196,13 @@ def town_kit():
                 return [h]
             return [h, g]
         houses[name] = piece('town', name, build, 'building')
-    # where the wires leave a pole, in glTF's frame (x, z up, -y toward the road)
+    # Poles are built with the crossarm along x, for scenes whose roads run
+    # along y; turned like the kerbs, the arm runs across a road along x.
+    # Where the wires leave, after the turn, in glTF's frame (x, z up, -y toward the road).
+    pole_turn = -math.pi / 2
     tmp, holds = T.power_pole(0, name='holds')
     bpy.data.objects.remove(tmp)
+    holds = [Matrix.Rotation(pole_turn, 4, 'Z') @ h for h in holds]
     wire_points = [[round(h.x, 3), round(h.z, 3), round(-h.y, 3)] for h in holds]
     furn = {
         'letterbox': piece('town', 'letterbox', lambda lod: T.letterbox(lod, 0), 'prop'),
@@ -207,10 +211,11 @@ def town_kit():
                                length_m=4.0, turn=-math.pi / 2),
         'kerb-sump': piece('town', 'kerb-sump', lambda lod: T.kerb(lod, sump=True, name='kerb-sump'), 'roadside',
                            card=False, length_m=4.0, turn=-math.pi / 2),
-        'power-pole': piece('town', 'power-pole', lambda lod: T.power_pole(lod)[0], 'prop', wire_points=wire_points),
+        'power-pole': piece('town', 'power-pole', lambda lod: T.power_pole(lod)[0], 'prop', wire_points=wire_points,
+                            turn=pole_turn),
         'power-pole-transformer': piece('town', 'power-pole-transformer',
                                         lambda lod: T.power_pole(lod, transformer=True, name='power-pole-transformer')[0],
-                                        'prop', wire_points=wire_points),
+                                        'prop', wire_points=wire_points, turn=pole_turn),
         'road-sign-50': piece('town', 'road-sign-50', lambda lod: T.road_sign(lod), 'prop'),
         'street-lamp': piece('town', 'street-lamp', lambda lod: T.street_lamp(lod), 'prop'),
     }

@@ -22,7 +22,8 @@ ERROR for what the renderer refuses to load:
   - plants (tree, palm, shrub, groundcover): COLOR_0 on every primitive
     of lod0 to lod2;
   - lod0 starting above y 0.05; a run (length_m) not spanning x 0..length;
-    a wire point off the piece;
+    a wire point off the piece; wire points spread more along x than
+    across the road (z);
   - BLEND; a cut-out not double-sided; a texture reading a UV set other
     than 0; a primitive with no normals, or textured with no TEXCOORD_0;
   - images inside the file; images not PNG, not power-of-two or over 4096.
@@ -327,6 +328,13 @@ def check(path):
             for p in side.get('wire_points', []):
                 if not all(lo[i] - 0.5 <= p[i] <= hi[i] + 0.5 for i in range(3)):
                     errs.append(f'wire point {p} is off the piece')
+            # The road runs along x past a pole, so its wires spread across it (z).
+            wp = side.get('wire_points', [])
+            if len(wp) > 1:
+                sx, sz = (max(p[i] for p in wp) - min(p[i] for p in wp) for i in (0, 2))
+                if sx > sz:
+                    errs.append(f'wire points spread {sx:.2f} m in x but {sz:.2f} m in z: the crossarm '
+                                'should run along z, across the road (wires leave along x)')
             if abs(h - side['height_m']) > 0.15 * max(side['height_m'], 0.1):
                 notes.append(f'sidecar height_m {side["height_m"]} but lod0 is {h:.2f} m')
             if abs(rad - side['radius_m']) > 0.25 * max(side['radius_m'], 0.1):
