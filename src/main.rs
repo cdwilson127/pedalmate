@@ -7,6 +7,7 @@ mod awake;
 mod awards;
 mod brand;
 mod builder;
+mod catalogue;
 mod challenges;
 mod charts;
 #[cfg(test)]

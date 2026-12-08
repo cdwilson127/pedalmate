@@ -59,22 +59,49 @@ pub enum Paint {
 }
 
 /// The kit's colours the rider chooses: jersey, helmet, gloves, socks and
-/// shoes (linear).
-pub type Kit = [V3; 5];
+/// shoes (linear), then the jersey's second colour and its design (the
+/// design number in the first of that slot's three numbers, see
+/// `JERSEY_PATTERN` in `shaders.rs`).
+pub type Kit = [V3; 7];
 pub const JERSEY: usize = 0;
 pub const HELMET: usize = 1;
 pub const GLOVES: usize = 2;
 pub const SOCKS: usize = 3;
 pub const SHOES: usize = 4;
+#[allow(dead_code)] // the Garage fills them in
+pub const SECOND: usize = 5;
+#[allow(dead_code)]
+pub const DESIGN: usize = 6;
 
-/// The kit as it was before riders chose it (the jersey is filled in).
+/// The kit as it was before riders chose it (the jersey is filled in): a
+/// plain jersey.
 pub const DEFAULT_KIT: Kit = [
     [0.84, 0.33, 0.13],
     [0.86, 0.86, 0.88],
     [0.022, 0.022, 0.026],
     [0.82, 0.82, 0.82],
     [0.86, 0.86, 0.87],
+    [0.82, 0.82, 0.82],
+    [0.0, 0.0, 0.0],
 ];
+
+/// Where the jersey patterns measure the torso from, in the rest pose
+/// (`rest_pose`: x forward, y up): the pelvis, and the unit direction from
+/// it up the back to the shoulders. A vertex's pattern coordinates are how
+/// far along that line it is, and how far to the right of the middle (the
+/// shader's `TORSO_ORIGIN` and `TORSO_AXIS` are these numbers: a test
+/// checks them).
+pub const TORSO_ORIGIN: [f32; 2] = [-0.21, 1.02];
+pub const TORSO_AXIS: [f32; 2] = [0.8414, 0.5405];
+
+/// A vertex's jersey pattern coordinates: metres along the torso from the
+/// pelvis, and across it, to the right. (The Model Lab's; the app's shader
+/// works them out the same way.)
+#[allow(dead_code)]
+pub fn pattern_coords(rest: V3) -> [f32; 2] {
+    let (dx, dy) = (rest[0] - TORSO_ORIGIN[0], rest[1] - TORSO_ORIGIN[1]);
+    [dx * TORSO_AXIS[0] + dy * TORSO_AXIS[1], rest[2]]
+}
 
 /// A colour in the kit's slot `slot`, `share` of its brightness: kept in
 /// the body's vertices as (-share, slot, 0) and filled in when drawn
@@ -1775,5 +1802,47 @@ mod tests {
             .filter(|v| v[14] == 1.0 && (v[10] as usize == HEAD))
             .count();
         assert!(rigid > 100);
+    }
+}
+
+#[cfg(test)]
+mod pattern_tests {
+    use super::*;
+
+    /// The torso line the jersey patterns are measured on is the rest
+    /// pose's: pelvis to shoulders, and the shader has the same numbers.
+    #[test]
+    fn the_pattern_axis_is_the_rest_torso() {
+        let j = joints(&rest_pose());
+        let o = [j.pelvis[0], j.pelvis[1]];
+        assert!((o[0] - TORSO_ORIGIN[0]).abs() < 0.005 && (o[1] - TORSO_ORIGIN[1]).abs() < 0.005);
+        let c = [j.shoulders[0] - o[0], j.shoulders[1] - o[1]];
+        let l = c[0].hypot(c[1]);
+        assert!((c[0] / l - TORSO_AXIS[0]).abs() < 0.005, "{:?}", c);
+        assert!((c[1] / l - TORSO_AXIS[1]).abs() < 0.005, "{:?}", c);
+        // The shoulders are about 0.54 m along it, and the hem about 0.08.
+        let top = pattern_coords(j.shoulders)[0];
+        assert!((top - 0.54).abs() < 0.01, "{top}");
+        let shader = crate::gfx::shaders::SKINNED_VS;
+        assert!(shader.contains(&format!("vec2({}, {})", TORSO_ORIGIN[0], TORSO_ORIGIN[1])));
+        assert!(shader.contains(&format!("vec2({}, {})", TORSO_AXIS[0], TORSO_AXIS[1])));
+    }
+
+    /// Jersey vertices cover the torso so the patterns have somewhere to
+    /// show: from hem to shoulders, left and right.
+    #[test]
+    fn the_jersey_spans_the_torso() {
+        let skin = build(0.02);
+        let mut along = (f32::MAX, f32::MIN);
+        let mut across = (f32::MAX, f32::MIN);
+        for v in skin.vertices.chunks(STRIDE) {
+            if v[6] < 0.0 && v[7] < 0.5 {
+                let q = pattern_coords([v[0], v[1], v[2]]);
+                along = (along.0.min(q[0]), along.1.max(q[0]));
+                across = (across.0.min(q[1]), across.1.max(q[1]));
+            }
+        }
+        assert!(along.0 < 0.12 && along.1 > 0.5, "{along:?}");
+        assert!(across.0 < -0.12 && across.1 > 0.12, "{across:?}");
     }
 }

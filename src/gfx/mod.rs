@@ -11,6 +11,7 @@
 mod aero_bike;
 mod body;
 mod buildings;
+mod climbing_bike;
 mod fields;
 mod flora;
 mod impostor;
@@ -2395,7 +2396,14 @@ impl GlState {
                 gl,
                 "skinned",
                 &[SKINNED_VS],
-                &[NOISE, LIGHT, FOLIAGE, OBJECT_FS],
+                &[
+                    NOISE,
+                    LIGHT,
+                    FOLIAGE,
+                    JERSEY_MASK,
+                    JERSEY_PATTERN,
+                    OBJECT_FS,
+                ],
                 &skinned_attribs,
             )?;
             self.compile(

@@ -1,3 +1,4 @@
+<meta charset="utf-8">
 <title>VeloForge Model Lab</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 <style>
@@ -33,7 +34,7 @@ body { background: var(--bg); color: var(--text); font-family: var(--body); over
 #status { position: absolute; inset: 0; display: grid; place-items: center; color: var(--dim); font: 14px var(--body); pointer-events: none; }
 .cams { position: absolute; left: 50%; transform: translateX(-50%); bottom: 14px; display: flex; gap: 4px; background: #0f1116cc; border: 1px solid var(--line); border-radius: 10px; padding: 4px; }
 .rail { background: var(--panel); border-left: 1px solid var(--line); overflow-y: auto; padding-block: 14px 24px; padding-left: 16px; padding-right: max(16px, env(safe-area-inset-right, 0px)); display: flex; flex-direction: column; gap: 18px; }
-.tabs { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 4px; background: var(--raised); border-radius: 9px; padding: 3px; }
+.tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; background: var(--raised); border-radius: 9px; padding: 3px; }
 h2 { font: 600 11px var(--body); letter-spacing: .09em; text-transform: uppercase; color: var(--dim); margin: 0 0 8px; }
 section { display: flex; flex-direction: column; gap: 10px; }
 button { font: 500 13px var(--body); color: var(--text); background: var(--raised); border: 1px solid var(--line); border-radius: 7px; padding: 6px 10px; cursor: pointer; }
@@ -52,6 +53,16 @@ button.on { background: var(--accent-soft); border-color: var(--accent); color: 
 .club figcaption { font-size: 11px; color: var(--dim); margin-top: 3px; text-align: center; }
 .club .chips { display: flex; gap: 4px; margin-top: 6px; }
 .club .chips i { width: 18px; height: 18px; border-radius: 4px; border: 1px solid #ffffff44; display: block; }
+.ugrid { grid-template-columns: 1fr; }
+.ugrid h2.sect { margin: 14px 0 0; font-size: 12px; }
+.ucard { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px; }
+.ucard h3 { margin: 0 0 6px; font: 600 15px var(--display); }
+.ucard .why { font: 12px var(--mono); color: var(--dim); margin-left: 8px; }
+.urow { display: flex; gap: 8px; align-items: flex-end; }
+.urow figure { margin: 0; flex: 0 1 auto; min-width: 0; }
+.urow canvas { display: block; border-radius: 8px; background: #2b303b; height: auto; max-width: 100%; }
+.urow figcaption { font-size: 11px; color: var(--dim); margin-top: 3px; text-align: center; }
+.ucard .tri { font: 11px var(--mono); color: var(--dim); margin-top: 6px; }
 .presets { display: flex; flex-wrap: wrap; gap: 6px; }
 .row { display: grid; grid-template-columns: 74px minmax(0, 1fr) 54px; align-items: center; gap: 8px; font-size: 13px; }
 .row output { font: 12px var(--mono); color: var(--dim); text-align: right; font-variant-numeric: tabular-nums; }
@@ -73,6 +84,7 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
     <canvas id="gl"></canvas>
     <canvas id="mgl" hidden></canvas>
     <div id="clubgrid" class="clubgrid" hidden></div>
+    <div id="unlockgrid" class="clubgrid ugrid" hidden></div>
     <div class="badge">VeloForge model lab <small id="build">__BUILD__</small></div>
     <div id="status">Building the rider…</div>
     <div class="cams" id="cams">
@@ -90,6 +102,18 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
       <button id="tab-ride" role="tab">Ride</button>
       <button id="tab-mountains" role="tab">Mountains</button>
       <button id="tab-clubs" role="tab">Club kits</button>
+      <button id="tab-unlocks" role="tab">Unlocks</button>
+    </div>
+
+    <div id="unlocks" hidden>
+      <section>
+        <h2>Unlocks</h2>
+        <p class="note">The jersey designs, the three frames and the four wheel sets, as the app draws them (<code>src/catalogue.rs</code> is the list: the names and what opens each come from it). Designs are painted in the body shader from where a point is on the torso; the second colour is the rider's own choice. The small pictures are cut from a 1080p view: <b>6 m</b> is full detail, <b>25 m</b> and <b>50 m</b> are the coarse body and the far-off bike, at the size they have on a 1080p screen (shown at 2x and 3x).</p>
+        <div class="row"><label for="u-jersey">Jersey</label><input id="u-jersey" type="color" value="#1f4f9c"><output></output></div>
+        <div class="row"><label for="u-second">Second colour</label><input id="u-second" type="color" value="#f2f2f2"><output></output></div>
+        <div class="row"><label for="u-frame">Frame paint</label><input id="u-frame" type="color" value="#c8322d"><output></output></div>
+        <p class="note" id="u-note"></p>
+      </section>
     </div>
 
     <div id="clubs" hidden>
@@ -475,8 +499,35 @@ function interleaved(array) {
 // inside the wasm code; this group only places it in the scene.
 const rig = new THREE.Group();
 scene.add(rig);
-let bodyMesh = null, bikeMesh = null, bodyBuf = null, bikeBuf = null;
+let bodyMesh = null, bikeMesh = null, bodyBuf = null, bikeBuf = null, coarseMesh = null, coarseBuf = null;
 const bodyMat = material(), bikeMat = material();
+// The jersey designs: the app's own mask (JERSEY_MASK in shaders.rs), read
+// per pixel from each vertex's torso coordinates (aPat: along, across, the
+// jersey's share).
+const JERSEY_GLSL = `/*__JERSEY_GLSL__*/`;
+const patU = { uDesign: { value: 0 }, uSecond: { value: new THREE.Vector3(0.9, 0.9, 0.9) }, uJersey: { value: new THREE.Vector3(1, 1, 1) } };
+{
+  const was = bodyMat.onBeforeCompile;
+  bodyMat.onBeforeCompile = (sh) => {
+    was(sh);
+    Object.assign(sh.uniforms, patU);
+    sh.vertexShader = sh.vertexShader
+      .replace("#include <common>", "#include <common>\nattribute vec3 aPat;\nvarying vec3 vPat;")
+      .replace("#include <begin_vertex>", "#include <begin_vertex>\nvPat = aPat;");
+    sh.fragmentShader = sh.fragmentShader
+      .replace("#include <common>", `#include <common>
+varying vec3 vPat;
+uniform float uDesign;
+uniform vec3 uSecond, uJersey;
+${JERSEY_GLSL}`)
+      .replace("#include <color_fragment>", `
+#ifdef USE_COLOR
+  vec3 pc = vColor;
+  if (uDesign > 0.5 && vPat.z > 0.0) pc = vPat.z * mix(uJersey, uSecond, jersey_mask(uDesign, vPat.xy));
+  diffuseColor.rgb *= pc;
+#endif`);
+  };
+}
 const jointDots = new THREE.Group(); rig.add(jointDots);
 
 let wasm = null, mem = null, bodyStats = "";
@@ -509,6 +560,7 @@ async function boot() {
   fixIndices(idx, bodyBuf);
   const g = interleaved(bodyBuf);
   g.setIndex(new THREE.BufferAttribute(idx, 1));
+  if (wasm.body_pat_ptr) g.setAttribute("aPat", new THREE.BufferAttribute(f32(wasm.body_pat_ptr(), nVert * 3).slice(), 3));
   bodyMesh = new THREE.Mesh(g, bodyMat);
   bodyMesh.castShadow = true; bodyMesh.receiveShadow = true;
   rig.add(bodyMesh);
@@ -549,6 +601,11 @@ function updateMeshes() {
   bodyBuf.set(f32(wasm.body_ptr(), nv));
   bodyMesh.geometry.attributes.position.data.needsUpdate = true;
   bodyMesh.geometry.computeBoundingSphere();
+  if (coarseMesh) {
+    coarseBuf.set(f32(wasm.coarse_ptr(), coarseBuf.length));
+    coarseMesh.geometry.attributes.position.data.needsUpdate = true;
+    coarseMesh.geometry.computeBoundingSphere();
+  }
   if (wasm.bike_len() !== bikeBuf.length) makeBike();
   else { bikeBuf.set(f32(wasm.bike_ptr(), bikeBuf.length)); fixTriangles(bikeBuf); bikeMesh.geometry.attributes.position.data.needsUpdate = true; }
   if ($("bones").checked) drawJoints();
@@ -780,10 +837,14 @@ for (const b of document.querySelectorAll(".models button")) {
 $("scale-rider").addEventListener("change", (e) => { rig.visible = e.target.checked; });
 function setMode(m) {
   if (mode === "clubs" && m !== "clubs") clubsLeave();
+  if (mode === "unlocks" && m !== "unlocks") unlocksLeave();
   mode = m;
+  $("tab-unlocks").classList.toggle("on", m === "unlocks");
+  $("unlocks").hidden = m !== "unlocks";
+  $("unlockgrid").hidden = m !== "unlocks";
   $("tab-clubs").classList.toggle("on", m === "clubs");
   $("clubs").hidden = m !== "clubs";
-  $("wind-section").hidden = m === "clubs";
+  $("wind-section").hidden = m === "clubs" || m === "unlocks";
   $("clubgrid").hidden = m !== "clubs";
   $("tab-rider").classList.toggle("on", m === "rider");
   $("tab-scenery").classList.toggle("on", m === "scenery");
@@ -796,6 +857,12 @@ function setMode(m) {
   if (m === "mountains") {
     for (const id of ["ride", "rider", "scenery"]) $(id).hidden = true;
     mtnOpen();
+    return;
+  }
+  if (m === "unlocks") {
+    for (const id of ["ride", "rider", "scenery", "mountains", "clubs"]) $(id).hidden = true;
+    $("mgl").hidden = true; $("cams").hidden = true; $("gl").style.visibility = "hidden";
+    unlocksOpen();
     return;
   }
   if (m === "clubs") {
@@ -831,6 +898,7 @@ $("tab-ride").addEventListener("click", () => setMode("ride"));
 $("tab-scenery").addEventListener("click", () => setMode("scenery"));
 $("tab-mountains").addEventListener("click", () => setMode("mountains"));
 $("tab-clubs").addEventListener("click", () => setMode("clubs"));
+$("tab-unlocks").addEventListener("click", () => setMode("unlocks"));
 
 // ---- club kits: each club on a rider from behind and from the side ------
 let clubList = null, clubSaved = null;
@@ -900,6 +968,148 @@ function clubsLeave() {
   camera.fov = 40; camera.updateProjectionMatrix();
 }
 
+// ---- unlocks: jersey designs, frames and wheels ---------------------------
+const CATALOGUE = __CATALOGUE_JSON__;
+let unlockSaved = null, unlockTimer = 0;
+const rgbOf = (h) => [1, 3, 5].map((i) => srgbToLinear(parseInt(h.substr(i, 2), 16) / 255));
+function buildCoarse() {
+  const nIdx = wasm.build_coarse(0.03);
+  const nVert = wasm.coarse_vertex_count();
+  const idx = new Uint32Array(mem.buffer, wasm.coarse_indices(), nIdx).slice();
+  posePose();
+  coarseBuf = new Float32Array(nVert * 10);
+  coarseBuf.set(f32(wasm.coarse_ptr(), nVert * 10));
+  fixIndices(idx, coarseBuf);
+  const g = interleaved(coarseBuf);
+  g.setIndex(new THREE.BufferAttribute(idx, 1));
+  g.setAttribute("aPat", new THREE.BufferAttribute(f32(wasm.coarse_pat_ptr(), nVert * 3).slice(), 3));
+  coarseMesh = new THREE.Mesh(g, bodyMat);
+  coarseMesh.castShadow = false; coarseMesh.receiveShadow = true; coarseMesh.visible = false;
+  rig.add(coarseMesh);
+}
+function unlocksOpen() {
+  if (!wasm.set_bike_look || !wasm.build_coarse) { $("unlockgrid").textContent = "This build of the app has no unlocks yet."; return; }
+  if (!coarseMesh) buildCoarse();
+  unlockSaved = {
+    bg: scene.background.clone(), fog: scene.fog, ratio: renderer.getPixelRatio(), cad: P.cad, crank: P.crank,
+    jersey: jersey.slice(), paint: paint.slice(), bikeKind, tuck: P.tuck, stand: P.stand, effort: P.effort, lean: P.lean, grade: P.grade,
+    fov: camera.fov, aspect: camera.aspect,
+  };
+  scene.background = new THREE.Color(0x2b303b); scene.fog = null;
+  grass.visible = road.visible = false; for (const d of roadDashes) d.visible = false;
+  if (meadow) meadow.visible = false;
+  clubFloor.visible = true;
+  rig.position.set(0, 0, 0); controls.enabled = false;
+  sun.position.set(-5, 10, 4); sun.target.position.set(0, 0, 0); sun.target.updateMatrixWorld();
+  unlocksRender();
+}
+function unlocksLeave() {
+  if (!unlockSaved) return;
+  const s = unlockSaved; unlockSaved = null;
+  wasm.set_bike_look(255, 0, 0);
+  patU.uDesign.value = 0;
+  bodyMesh.visible = true; if (coarseMesh) coarseMesh.visible = false; if (bikeMesh) bikeMesh.visible = $("showbike").checked;
+  scene.background = s.bg; scene.fog = s.fog; renderer.setPixelRatio(s.ratio);
+  Object.assign(P, { cad: s.cad, crank: s.crank, tuck: s.tuck, stand: s.stand, effort: s.effort, lean: s.lean, grade: s.grade });
+  jersey = s.jersey; paint = s.paint; bikeKind = s.bikeKind;
+  grass.visible = road.visible = true; for (const d of roadDashes) d.visible = true;
+  clubFloor.visible = false; controls.enabled = true;
+  $("gl").style.visibility = "";
+  camera.clearViewOffset(); camera.fov = s.fov; camera.aspect = s.aspect; camera.updateProjectionMatrix();
+}
+// One picture: the rider (or just the bike) from `from`, cut from a 1080p
+// view of the app's lens (55 degrees) so it is the size it would be there,
+// `w` by `h` pixels centred on `aim`, shown `zoom` times larger.
+function unlockShot(cv, from, aim, w, h, zoom) {
+  camera.fov = 55; camera.aspect = 16 / 9;
+  camera.clearViewOffset();
+  camera.position.set(...from); camera.lookAt(...aim); camera.updateMatrixWorld(); camera.updateProjectionMatrix();
+  const v = new THREE.Vector3(...aim).project(camera);
+  camera.setViewOffset(1920, 1080, Math.round((v.x + 1) / 2 * 1920 - w / 2), Math.round((1 - v.y) / 2 * 1080 - h / 2), w, h);
+  renderer.setPixelRatio(1); renderer.setSize(w, h, false);
+  renderer.render(scene, camera);
+  cv.width = w * zoom; cv.height = h * zoom;
+  const c = cv.getContext("2d"); c.imageSmoothingEnabled = false;
+  c.drawImage(renderer.domElement, 0, 0, w, h, 0, 0, w * zoom, h * zoom);
+}
+// What to show for each view: [where the camera is, what it looks at, crop, zoom, coarse]
+const VIEWS = {
+  behind6: { from: [-6, 1.35, 0], aim: [0.05, 0.9, 0], w: 340, h: 400, z: 1, far: false, cap: "From behind, 6 m" },
+  side6: { from: [0.1, 1.2, 6.2], aim: [0.1, 0.9, 0], w: 340, h: 400, z: 1, far: false, cap: "From the side, 6 m" },
+  behind25: { from: [-25, 1.6, 0], aim: [0.05, 0.9, 0], w: 120, h: 150, z: 2, far: true, cap: "25 m, coarse (2x)" },
+  behind50: { from: [-50, 1.8, 0], aim: [0.05, 0.9, 0], w: 80, h: 100, z: 3, far: true, cap: "50 m, coarse (3x)" },
+  bikeSide: { from: [0.05, 0.62, 4.8], aim: [0.05, 0.5, 0], w: 420, h: 330, z: 1, far: false, cap: "Bike alone, side", bike: true },
+  bikeFront: { from: [3.1, 0.9, 3.0], aim: [0.05, 0.5, 0], w: 380, h: 330, z: 1, far: false, cap: "Bike alone, from the front", bike: true },
+  bikeFar: { from: [0.1, 0.9, 22], aim: [0.05, 0.6, 0], w: 140, h: 90, z: 3, far: true, cap: "Far-off model, 22 m (3x)", bike: true },
+  wheels: { from: [0.05, 0.62, 4.8], aim: [0.05, 0.5, 0], w: 420, h: 330, z: 1, far: false, cap: "Side", bike: true },
+};
+function unlockView(cv, v, look, design) {
+  // look: [frame, wheels]
+  wasm.set_bike_look(look[0], look[1], v.far ? 1 : 0);
+  patU.uDesign.value = design;
+  updateMeshes();
+  bodyMesh.visible = !v.far && !v.bike;
+  coarseMesh.visible = v.far && !v.bike;
+  unlockShot(cv, v.from, v.aim, v.w, v.h, v.z);
+}
+function triText(frame, wheels) {
+  const f = (n) => n.toLocaleString("en-NZ");
+  return `${f(wasm.bike_triangles(frame, wheels, 0))} triangles, far-off model ${f(wasm.bike_triangles(frame, wheels, 1))}`;
+}
+function unlocksRender() {
+  clearTimeout(unlockTimer);
+  const grid = $("unlockgrid");
+  grid.innerHTML = "";
+  Object.assign(P, { cad: 0, crank: 90, tuck: 0, stand: 0, effort: 1, lean: 0, grade: 0 });
+  jersey = rgbOf($("u-jersey").value); paint = rgbOf($("u-frame").value);
+  patU.uJersey.value.set(...jersey); patU.uSecond.value.set(...rgbOf($("u-second").value));
+  const card = (title, why, views, look, design, tri) => {
+    const el = document.createElement("div"); el.className = "ucard";
+    el.innerHTML = `<h3>${title}<span class="why">${why}</span></h3><div class="urow"></div>${tri ? `<div class="tri">${tri}</div>` : ""}`;
+    const row = el.querySelector(".urow");
+    for (const k of views) {
+      const fig = document.createElement("figure"); const cv = document.createElement("canvas");
+      fig.appendChild(cv); fig.insertAdjacentHTML("beforeend", `<figcaption>${VIEWS[k].cap}</figcaption>`);
+      row.appendChild(fig);
+      unlockView(cv, VIEWS[k], look, design);
+    }
+    grid.appendChild(el);
+  };
+  const sect = (t) => { const h = document.createElement("h2"); h.className = "sect"; h.textContent = t; grid.appendChild(h); };
+  // Today's look for the rest: the aero bike on its own wheels.
+  sect("Jersey designs (on the aero bike)");
+  for (const d of CATALOGUE.designs) card(d.name, `design ${d.id} · ${d.unlock}`, ["behind6", "side6", "behind25", "behind50"], [1, 2], d.id);
+  sect("Frames (each on its own wheels)");
+  const own = [0, 2, 3];
+  for (const f of CATALOGUE.frames) card(f.name, `frame ${f.id} · ${f.unlock}`, ["side6", "bikeSide", "bikeFront", "bikeFar"], [f.id, own[f.id]], 0, triText(f.id, own[f.id]));
+  sect("Wheels (on each frame)");
+  for (const w of CATALOGUE.wheels) {
+    const el = document.createElement("div"); el.className = "ucard";
+    el.innerHTML = `<h3>${w.name}<span class="why">wheels ${w.id} · ${w.unlock}</span></h3><div class="urow"></div><div class="tri"></div>`;
+    const row = el.querySelector(".urow"), tri = [];
+    for (const f of CATALOGUE.frames) {
+      const fig = document.createElement("figure"); const cv = document.createElement("canvas");
+      fig.appendChild(cv); fig.insertAdjacentHTML("beforeend", `<figcaption>${f.name} frame</figcaption>`);
+      row.appendChild(fig);
+      unlockView(cv, VIEWS.wheels, [f.id, w.id], 0);
+      tri.push(`${f.name}: ${triText(f.id, w.id)}`);
+    }
+    const fig = document.createElement("figure"); const cv = document.createElement("canvas");
+    fig.appendChild(cv); fig.insertAdjacentHTML("beforeend", `<figcaption>${VIEWS.bikeFar.cap}</figcaption>`);
+    row.appendChild(fig);
+    unlockView(cv, VIEWS.bikeFar, [1, w.id], 0);
+    el.querySelector(".tri").innerHTML = tri.join("<br>");
+    grid.appendChild(el);
+  }
+  // Back to a plain look for whatever is drawn next.
+  wasm.set_bike_look(255, 0, 0); patU.uDesign.value = 0;
+  bodyMesh.visible = true; coarseMesh.visible = false;
+  $("u-note").textContent = `${CATALOGUE.designs.length} designs, ${CATALOGUE.frames.length} frames, ${CATALOGUE.wheels.length} wheel sets. Ids never change.`;
+}
+for (const id of ["u-jersey", "u-second", "u-frame"]) {
+  $(id).addEventListener("input", () => { if (mode === "unlocks") { clearTimeout(unlockTimer); unlockTimer = setTimeout(unlocksRender, 120); } });
+}
+
 // ---- loop -------------------------------------------------------------
 function resize() {
   const w = canvas.clientWidth, h = canvas.clientHeight;
@@ -917,7 +1127,7 @@ function loop() {
   const dt = Math.min(0.05, (now - last) / 1000); last = now;
   time += dt;
   windU.uT.value = time;
-  if (mode === "clubs") return;
+  if (mode === "clubs" || mode === "unlocks") return;
   if (mode === "ride") rideTick(dt);
   if (P.cad > 0) { P.crank = (P.crank + P.cad / 60 * 360 * dt) % 360; $("crank").value = P.crank; $("crank-o").textContent = fmt.crank(P.crank); }
   resize();
