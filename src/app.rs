@@ -1163,7 +1163,7 @@ impl App {
             .flatten();
         self.ride.pack = self.pack.map(|p| p.gap);
         if let Some(log) = &mut self.gap_log {
-            log.tick(self.ride.route_pos(), self.others.gaps());
+            log.tick(self.ride.route_pos(), &mut self.others);
         }
         if let Some(w) = self.surge.as_mut().and_then(|s| s.change()) {
             self.dev.send(Cmd::SimEffort(w));

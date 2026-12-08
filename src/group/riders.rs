@@ -151,6 +151,28 @@ struct Rider {
     reaction: Option<(u8, f64)>,
     /// How far in the reaction's bubble has faded (0 to 1).
     bubble_fade: f32,
+    /// For the dev gap log: how the shown place has moved since it was read.
+    motion: Motion,
+}
+
+/// One line of the dev gap log: see `Riders::take_gaps`.
+#[derive(Debug, Clone, Copy)]
+pub struct GapRow {
+    pub id: u32,
+    pub gap: f64,
+    pub age_ms: f64,
+    pub backs: u32,
+    pub jump: f64,
+    pub raw: f64,
+}
+
+/// Frames in which the shown place went backwards, the worst one-frame
+/// step beyond the rider's own speed, and the worst step of all (metres).
+#[derive(Debug, Clone, Copy, Default)]
+struct Motion {
+    backs: u32,
+    excess: f64,
+    raw: f64,
 }
 
 impl Rider {
@@ -278,6 +300,7 @@ impl Riders {
                         virt: true,
                         reaction: None,
                         bubble_fade: 0.0,
+                        motion: Default::default(),
                     },
                 );
             }
@@ -393,13 +416,26 @@ impl Riders {
         best
     }
 
-    /// For the dev gap log: each rider's id, metres ahead of you (negative
-    /// behind) as shown, and milliseconds since their last update.
-    pub fn gaps(&self) -> impl Iterator<Item = (u32, f64, f64)> + '_ {
+    /// For the dev gap log: each real rider's id, metres ahead of you
+    /// (negative behind) as shown, milliseconds since their last update,
+    /// and how their shown place moved since the last call (`Motion`).
+    pub fn take_gaps(&mut self) -> Vec<GapRow> {
+        let (now, me) = (self.now, self.me_d);
         self.riders
-            .iter()
+            .iter_mut()
             .filter(|(_, r)| !r.virt)
-            .map(|(&id, r)| (id, r.shown_d - self.me_d, (self.now - r.arrived) * 1000.0))
+            .map(|(&id, r)| {
+                let m = std::mem::take(&mut r.motion);
+                GapRow {
+                    id,
+                    gap: r.shown_d - me,
+                    age_ms: (now - r.arrived) * 1000.0,
+                    backs: m.backs,
+                    jump: m.excess,
+                    raw: m.raw,
+                }
+            })
+            .collect()
     }
 
     /// Change how a rider looks (their kit changed on the way).
@@ -476,6 +512,7 @@ impl Riders {
                         virt: false,
                         reaction: None,
                         bubble_fade: 0.0,
+                        motion: Default::default(),
                     },
                 );
             }
@@ -508,6 +545,7 @@ impl Riders {
         let k = 1.0 - (-dt / EASE).exp();
         for r in self.riders.values_mut() {
             let guess = r.guess(now);
+            let before = r.shown_d;
             let gap = guess - r.shown_d;
             if r.virt {
                 r.shown_d = r.last.d;
@@ -534,6 +572,20 @@ impl Riders {
             }
             if !r.virt {
                 r.shown_lateral += (r.last.lateral - r.shown_lateral) * k;
+                let way = if r.last.back { -1.0 } else { 1.0 };
+                let moved = r.shown_d - before;
+                let own = if r.last.paused {
+                    0.0
+                } else {
+                    way * r.last.speed * dt
+                };
+                r.motion.backs += (moved * way < 0.0) as u32;
+                // A frame that took over 50 ms (a stall) is no measure of
+                // how the motion looks.
+                if dt <= 0.05 {
+                    r.motion.excess = r.motion.excess.max((moved - own).abs());
+                    r.motion.raw = r.motion.raw.max(moved.abs());
+                }
             }
             if !r.last.paused {
                 r.crank = (r.crank + r.last.cadence * std::f32::consts::TAU / 60.0 * dt as f32)

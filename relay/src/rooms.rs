@@ -182,6 +182,8 @@ struct Rider {
     tx: Option<mpsc::Sender<Msg>>,
     held_until: Option<Instant>,
     tracker: Tracker,
+    /// The rider's smoothed round trip to us (see `uplink`).
+    rtt: crate::uplink::Rtt,
     invalid: u32,
 }
 
@@ -278,6 +280,7 @@ impl Room {
                     tx: None,
                     held_until: None,
                     tracker: Tracker::new(),
+                    rtt: Default::default(),
                     invalid: 0,
                 });
                 (g.riders.len() - 1, true)
@@ -362,6 +365,18 @@ impl Room {
             r.invalid += 1;
         }
         v
+    }
+
+    /// One round trip measured on a rider's connection, milliseconds.
+    pub fn on_rtt(&self, slot: u16, conn: u64, ms: f32) {
+        let mut g = lock(&self.inner);
+        if let Some(r) = g
+            .riders
+            .iter_mut()
+            .find(|r| r.slot == slot && r.conn == conn)
+        {
+            r.rtt.sample(ms);
+        }
     }
 
     pub fn invalid_count(&self, slot: u16, conn: u64) -> u32 {
@@ -501,14 +516,14 @@ impl Inner {
                 if age > STALE {
                     return None;
                 }
-                let age_ms = (age.as_millis() as u64 + s.up_ms as u64 * 4).min(u16::MAX as u64);
+                let age_ms = crate::uplink::sample_age_ms(age, s.up_ms, &r.rtt);
                 Some(Seen {
                     slot: r.slot,
                     entry: SnapshotEntry {
                         slot: r.slot,
                         seq: s.seq,
                         flags: s.flags,
-                        age_ms: age_ms as u16,
+                        age_ms,
                         segment: s.segment,
                         offset_cm: s.offset_cm,
                         speed_cms: s.speed_cms,

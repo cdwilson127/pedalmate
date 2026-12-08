@@ -4,6 +4,7 @@
 //! other rider once a second; `PEDALMATE_DEMO_SURGE=1` makes the
 //! simulated trainer alternate hard and easy every 15 s.
 
+use crate::group::riders::Riders;
 use std::io::Write;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
@@ -21,7 +22,11 @@ impl GapLog {
     pub(super) fn from_env() -> Option<GapLog> {
         let path = std::env::var_os("PEDALMATE_GAP_LOG")?;
         let mut file = std::fs::File::create(path).ok()?;
-        writeln!(file, "unix_ms,me_m,id,gap_m,age_ms,frames").ok()?;
+        writeln!(
+            file,
+            "unix_ms,me_m,id,gap_m,age_ms,frames,backs,jump_m,step_m"
+        )
+        .ok()?;
         Some(GapLog {
             file,
             last_sec: 0,
@@ -31,7 +36,7 @@ impl GapLog {
 
     /// Once a wall-clock second: `me` metres along the road, then a line
     /// for each rider (`id`, metres ahead of you, ms since their update).
-    pub(super) fn tick(&mut self, me: f64, riders: impl Iterator<Item = (u32, f64, f64)>) {
+    pub(super) fn tick(&mut self, me: f64, riders: &mut Riders) {
         let Ok(now) = SystemTime::now().duration_since(UNIX_EPOCH) else {
             return;
         };
@@ -42,13 +47,16 @@ impl GapLog {
         self.last_sec = now.as_secs();
         let ms = now.as_millis();
         let frames = std::mem::take(&mut self.frames);
-        let mut any = false;
-        for (id, gap, age) in riders {
-            any = true;
-            let _ = writeln!(self.file, "{ms},{me:.3},{id},{gap:.3},{age:.0},{frames}");
+        let rows = riders.take_gaps();
+        for r in &rows {
+            let _ = writeln!(
+                self.file,
+                "{ms},{me:.3},{},{:.3},{:.0},{frames},{},{:.3},{:.3}",
+                r.id, r.gap, r.age_ms, r.backs, r.jump, r.raw
+            );
         }
-        if !any {
-            let _ = writeln!(self.file, "{ms},{me:.3},,,,{frames}");
+        if rows.is_empty() {
+            let _ = writeln!(self.file, "{ms},{me:.3},,,,{frames},,,");
         }
         let _ = self.file.flush();
     }

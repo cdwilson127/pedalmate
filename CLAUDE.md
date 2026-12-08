@@ -81,6 +81,8 @@ Dev only, for trying two apps on one PC (`src/app/dev_tools.rs`):
 other rider once a second; `PEDALMATE_DEMO_SURGE=1` makes the demo trainer
 alternate 320 W and 100 W every 15 s. `relay-lag` (in `relay/`) is a proxy
 that delays every byte each way, to try a slow link: see `relay/README.md`.
+The relay pings each rider every 5 s and adds half the smoothed round trip
+(at most 500 ms) to that rider's sample ages (`relay/src/uplink.rs`).
 
 In a cloud session there is no GPU: screenshots under Xvfb (software GL)
 show what is drawn but their timings mean nothing. Ask the owner to run
