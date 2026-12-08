@@ -220,17 +220,7 @@ impl App {
         let zones = self.store.settings.hr_zones();
         let mut summary = self.ride.summary(ftp, &zones, file.display().to_string());
         summary.route_id = Some(self.routes[self.route_idx].id.clone());
-        summary.with_others_secs = self.ride_stats.with_others_secs;
-        summary.reactions_sent = self.ride_stats.reactions;
-        summary.workout_done = self.ride.mode == Mode::Workout && self.ride.workout_done();
-        let route = &self.routes[self.route_idx];
-        summary.route_done = crate::earn::route_ridden(
-            route.is_loop(),
-            route.length,
-            self.ride.start_pos,
-            self.ride.distance,
-            self.ride_stats.crossed_finish,
-        );
+        self.ride_extras().apply(&mut summary);
         self.tick_off_plan(
             summary.workout_id.as_deref(),
             self.ride.plan_date,
@@ -373,6 +363,23 @@ impl App {
         )
     }
 
+    /// What this ride adds up to for the awards so far.
+    fn ride_extras(&self) -> crate::earn::RideExtras {
+        let route = &self.routes[self.route_idx];
+        crate::earn::RideExtras {
+            with_others_secs: self.ride_stats.with_others_secs,
+            reactions_sent: self.ride_stats.reactions,
+            workout_done: self.ride.mode == Mode::Workout && self.ride.workout_done(),
+            route_done: crate::earn::route_ridden(
+                route.is_loop(),
+                route.length,
+                self.ride.start_pos,
+                self.ride.distance,
+                self.ride_stats.crossed_finish,
+            ),
+        }
+    }
+
     /// Save the ride so far, so a crash or power cut loses at most a minute.
     pub(super) fn checkpoint(&mut self) {
         let (tcx, meta) = self.checkpoint_paths();
@@ -383,6 +390,7 @@ impl App {
             "started": self.ride.started,
             "route_id": self.routes[self.route_idx].id,
             "simulated": self.ride_simulated || self.demo,
+            "extras": self.ride_extras(),
         });
         let res = std::fs::create_dir_all(&self.paths.activities)
             .and_then(|_| std::fs::write(&tcx, self.ride.to_tcx()))
@@ -453,6 +461,7 @@ impl App {
             crate::fit::activity(&activity.samples, &[0], summary.np),
         );
         summary.route_id = info["route_id"].as_str().map(String::from);
+        crate::earn::RideExtras::from_checkpoint(&info).apply(&mut summary);
         self.tick_off_plan(workout_id.as_deref(), plan_date, started.date_naive());
         if self.store.settings.icu_upload {
             self.icu_upload(summary.file.clone(), summary.name.clone());

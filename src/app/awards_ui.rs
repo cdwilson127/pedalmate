@@ -208,12 +208,11 @@ impl App {
             return;
         }
         let pos = self.ride.route_pos();
-        if self
-            .others
-            .real_spots()
-            .any(|d| (d - pos).abs() <= crate::earn::NEAR_M)
-        {
-            self.ride_stats.with_others_secs += dt as f32;
+        let route = &self.routes[self.route_idx];
+        let lap = (route.shape() == route::Shape::Loop).then_some(route.length);
+        if self.others.real_within(pos, crate::earn::NEAR_M, lap) {
+            // A hitch must not grant time: at most a second a frame.
+            self.ride_stats.with_others_secs += dt.min(1.0) as f32;
         }
         if self.award_check_at.elapsed().as_millis() < 500 {
             return;

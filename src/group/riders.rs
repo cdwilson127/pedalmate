@@ -273,6 +273,23 @@ impl Riders {
         self.riders.values().filter(|r| !r.virt).map(|r| r.shown_d)
     }
 
+    /// Whether a real rider (not a virtual one) is within `range` metres of
+    /// `me_d` along the road. On a loop (`lap` is its length) the gap is
+    /// folded by the lap, so riders either side of the start line, or a lap
+    /// apart, are near (as `group::unroll` places them).
+    pub fn real_within(&self, me_d: f64, range: f64, lap: Option<f64>) -> bool {
+        self.real_spots().any(|d| {
+            let gap = match lap {
+                Some(lap) if lap > 0.0 => {
+                    let g = (d - me_d).rem_euclid(lap);
+                    g.min(lap - g)
+                }
+                _ => (d - me_d).abs(),
+            };
+            gap <= range
+        })
+    }
+
     /// Real people only, for the riders list's counts and for choosing
     /// who to start beside.
     pub fn people(&self) -> Vec<Listed> {
@@ -944,6 +961,25 @@ mod tests {
         // The route's start line: reported as 5 m, meaning 1005.
         r.apply(update(1, 5.0, 10.0), Dress::default());
         assert!((r.riders[&1].last.d - 1005.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn near_is_folded_by_the_lap_on_a_loop() {
+        let lap = Some(10_000.0);
+        let mut r = Riders::default();
+        r.apply(update(1, 9_950.0, 10.0), Dress::default());
+        // Me just past the start line: 100 m away across the seam.
+        assert!(r.real_within(50.0, 200.0, lap));
+        assert!(!r.real_within(500.0, 200.0, lap));
+        // A lap ahead is the same place.
+        assert!(r.real_within(50.0 + 20_000.0, 200.0, lap));
+        // Not a loop: the raw gap.
+        assert!(!r.real_within(50.0, 200.0, None));
+        assert!(r.real_within(9_800.0, 200.0, None));
+        // Virtual riders never count.
+        let mut v = Riders::default();
+        v.apply_virtual(update(2, 100.0, 5.0), Dress::default(), "Bot");
+        assert!(!v.real_within(100.0, 200.0, lap));
     }
 
     fn like() -> Figure {

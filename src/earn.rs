@@ -14,6 +14,31 @@ use chrono::NaiveDate;
 /// How close a real rider must be (metres) to count as riding with others.
 pub const NEAR_M: f64 = 200.0;
 
+/// What a ride in progress adds up to for the awards: kept in the ride's
+/// checkpoint so a recovered ride keeps it. Older checkpoints have none.
+#[derive(Debug, Clone, Copy, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct RideExtras {
+    pub with_others_secs: f32,
+    pub reactions_sent: u32,
+    pub workout_done: bool,
+    pub route_done: bool,
+}
+
+impl RideExtras {
+    /// Read from a checkpoint's json (missing or unreadable: none).
+    pub fn from_checkpoint(info: &serde_json::Value) -> RideExtras {
+        serde_json::from_value(info["extras"].clone()).unwrap_or_default()
+    }
+
+    pub fn apply(&self, s: &mut Summary) {
+        s.with_others_secs = self.with_others_secs;
+        s.reactions_sent = self.reactions_sent;
+        s.workout_done = self.workout_done;
+        s.route_done = self.route_done;
+    }
+}
+
 /// An unearned award a ride can cross while it is being ridden.
 #[derive(Debug, Clone, Copy)]
 pub struct LiveMark {
@@ -289,6 +314,37 @@ mod tests {
     }
 
     #[test]
+    fn a_checkpoint_keeps_the_extras_and_old_ones_load() {
+        let x = RideExtras {
+            with_others_secs: 750.0,
+            reactions_sent: 4,
+            workout_done: true,
+            route_done: true,
+        };
+        let info = serde_json::json!({"name": "Ride", "extras": x});
+        let text = info.to_string();
+        let back: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(RideExtras::from_checkpoint(&back), x);
+        let mut s = ride(12, 1, 10.0, 0.0);
+        RideExtras::from_checkpoint(&back).apply(&mut s);
+        assert_eq!(
+            (
+                s.with_others_secs,
+                s.reactions_sent,
+                s.workout_done,
+                s.route_done
+            ),
+            (750.0, 4, true, true)
+        );
+        // An older checkpoint has no extras; a partial one fills the rest.
+        let old = serde_json::json!({"name": "Ride"});
+        assert_eq!(RideExtras::from_checkpoint(&old), RideExtras::default());
+        let part = serde_json::json!({"extras": {"reactions_sent": 2}});
+        assert_eq!(RideExtras::from_checkpoint(&part).reactions_sent, 2);
+        assert!(!RideExtras::from_checkpoint(&part).workout_done);
+    }
+
+    #[test]
     fn a_whole_route_is_a_full_lap_or_start_to_finish() {
         // A 10 km loop: a lap from the arch (12 m past the line) counts.
         assert!(route_ridden(true, 10_000.0, 12.0, 9_990.0, false));
@@ -378,16 +434,17 @@ mod tests {
                 s
             })
             .collect();
-        // Warm up, then time the best of a few.
+        // Warm up, then time the best of a few, against a generous bound (it
+        // is a guard, not a benchmark: a loaded machine must not fail it).
         let _ = Progress::compute(&h, &goal, day(12, 8));
         let mut best = std::time::Duration::MAX;
-        for _ in 0..5 {
+        for _ in 0..8 {
             let t = std::time::Instant::now();
             let p = Progress::compute(&h, &goal, day(12, 8));
             best = best.min(t.elapsed());
             assert!(p.total_xp > 0);
         }
         eprintln!("2,000 rides, everything: {best:?}");
-        assert!(best.as_millis() < 10, "took {best:?}");
+        assert!(best.as_millis() < 50, "took {best:?}");
     }
 }

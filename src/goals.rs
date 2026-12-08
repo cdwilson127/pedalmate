@@ -117,6 +117,21 @@ pub struct WeekStat {
     pub last: Option<DateTime<Local>>,
 }
 
+/// What some rides of one week add up to.
+fn week_stat(rides: &[&Summary]) -> WeekStat {
+    let mut w = WeekStat::default();
+    for s in rides {
+        w.rides += 1;
+        w.secs += (s.secs as f64).max(0.0);
+        let km = s.distance_m / 1000.0;
+        if km.is_finite() && km > 0.0 {
+            w.km += km;
+        }
+        w.last = Some(s.start);
+    }
+    w
+}
+
 /// This week against the goal in force.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ThisWeek {
@@ -153,21 +168,19 @@ pub fn evaluate(rides: &[&Summary], changes: &[GoalChange], today: NaiveDate) ->
     let Some(first) = changes.iter().map(|c| c.date).min() else {
         return state;
     };
-    let mut weeks: BTreeMap<i64, WeekStat> = BTreeMap::new();
-    for s in rides {
-        let w = weeks.entry(week_index(s.start.date_naive())).or_default();
-        w.rides += 1;
-        w.secs += (s.secs as f64).max(0.0);
-        let km = s.distance_m / 1000.0;
-        if km.is_finite() && km > 0.0 {
-            w.km += km;
-        }
-        w.last = Some(s.start);
+    // Rides from before the first goal was set do not count towards it.
+    let mut weeks: BTreeMap<i64, Vec<&Summary>> = BTreeMap::new();
+    for s in rides.iter().filter(|s| s.start.date_naive() >= first) {
+        weeks
+            .entry(week_index(s.start.date_naive()))
+            .or_default()
+            .push(s);
     }
     let (from, this) = (week_index(first), week_index(today));
     let mut run = 0u32;
     for index in from..=this {
-        let stat = weeks.get(&index).copied().unwrap_or_default();
+        let week_rides: &[&Summary] = weeks.get(&index).map_or(&[], |v| v.as_slice());
+        let stat = week_stat(week_rides);
         let end = week_start(index) + Duration::days(6);
         let goal = goal_at(changes, end);
         let met = goal.is_some_and(|g| g.met(&stat));
@@ -185,7 +198,13 @@ pub fn evaluate(rides: &[&Summary], changes: &[GoalChange], today: NaiveDate) ->
             state.bonus_xp += bonus_for(run);
             if run > state.best {
                 state.best = run;
-                if let Some(at) = stat.last {
+                // The ride that met the goal this week.
+                let at = goal.and_then(|g| {
+                    (1..=week_rides.len())
+                        .find(|&n| g.met(&week_stat(&week_rides[..n])))
+                        .map(|n| week_rides[n - 1].start)
+                });
+                if let Some(at) = at.or(stat.last) {
                     state.marks.push((run, at));
                 }
             }
@@ -365,6 +384,44 @@ mod tests {
         let c = [change(2026, 11, 16, Some(rides_goal(1.0)))];
         let s = run(&r, &c, day(2026, 11, 20));
         assert_eq!((s.streak, s.bonus_xp), (1, 100));
+    }
+
+    #[test]
+    fn rides_before_the_first_goal_do_not_count_in_its_week() {
+        // Three rides Mon to Wed, then a 3-ride goal set on Sunday: no
+        // streak and no bonus yet.
+        let r = [
+            ride_at(2026, 12, 7, 20.0, 3600.0),
+            ride_at(2026, 12, 8, 20.0, 3600.0),
+            ride_at(2026, 12, 9, 20.0, 3600.0),
+        ];
+        let c = [change(2026, 12, 13, Some(rides_goal(3.0)))];
+        let s = run(&r, &c, day(2026, 12, 13));
+        assert_eq!((s.streak, s.bonus_xp), (0, 0));
+        assert_eq!(s.week.unwrap().done, 0.0);
+        // Rides on or after the day it was set count.
+        let c = [change(2026, 12, 8, Some(rides_goal(2.0)))];
+        let s = run(&r, &c, day(2026, 12, 13));
+        assert_eq!((s.streak, s.bonus_xp), (1, 100));
+        // A later change keeps the old rule: the goal at week end judges
+        // the whole week, earlier rides included.
+        let c = [
+            change(2026, 12, 7, Some(rides_goal(5.0))),
+            change(2026, 12, 10, Some(rides_goal(3.0))),
+        ];
+        assert_eq!(run(&r, &c, day(2026, 12, 13)).streak, 1);
+    }
+
+    #[test]
+    fn a_streak_mark_is_dated_by_the_ride_that_met_the_goal() {
+        let r = [
+            ride_at(2026, 12, 7, 20.0, 3600.0),
+            ride_at(2026, 12, 8, 20.0, 3600.0),
+            ride_at(2026, 12, 11, 20.0, 3600.0),
+        ];
+        let c = [change(2026, 12, 7, Some(rides_goal(2.0)))];
+        let s = run(&r, &c, day(2026, 12, 13));
+        assert_eq!(s.marks, vec![(1, r[1].start)]);
     }
 
     #[test]

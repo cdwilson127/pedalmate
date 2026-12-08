@@ -284,7 +284,7 @@ pub const AWARDS: [Award; 30] = [
         "Finish every built-in route once",
         Special,
         M::BuiltinRoutes,
-        7.0,
+        crate::route::BUILTIN_IDS.len() as f64,
     ),
     award(
         "workout_1",
@@ -649,6 +649,13 @@ mod tests {
                 .collect();
             assert!(t.windows(2).all(|w| w[0] < w[1]), "{m:?}");
         }
+    }
+
+    #[test]
+    fn every_road_follows_the_built_in_list_and_fits_the_mask() {
+        let a = AWARDS.iter().find(|a| a.id == "routes_all").unwrap();
+        assert_eq!(a.target, crate::route::BUILTIN_IDS.len() as f64);
+        assert!(crate::route::BUILTIN_IDS.len() <= u16::BITS as usize);
     }
 
     #[test]
