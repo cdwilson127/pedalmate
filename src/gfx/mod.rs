@@ -19,6 +19,8 @@ mod japanese;
 mod lettering;
 mod math;
 mod mesh;
+#[cfg(test)]
+mod pinned;
 mod preview;
 pub use preview::Preview;
 pub(crate) mod mountains;

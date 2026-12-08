@@ -78,7 +78,7 @@ pub enum Model {
 pub enum Wheels {
     /// Shallow alloy, 10 spokes: the classic bike's own.
     Alloy = 0,
-    /// 45 mm carbon.
+    /// 30 mm carbon.
     Carbon = 1,
     /// 50 mm carbon, bladed spokes: the aero bike's own.
     Deep = 2,
@@ -152,22 +152,22 @@ impl Wheels {
             Wheels::Carbon => Rim {
                 half: &[
                     (0.3135, 0.0122),
-                    (0.3055, 0.0136),
-                    (0.2895, 0.0134),
-                    (0.2735, 0.0095),
+                    (0.3070, 0.0132),
+                    (0.2985, 0.0130),
+                    (0.2905, 0.0092),
                 ],
-                tail: Some((0.2685, 0.0)),
+                tail: Some((0.2835, 0.0)),
                 colour: CARBON,
-                graphics: Some((0.297, 0.29, [0.5, 0.5, 0.52])),
-                spokes: (20, 16),
+                graphics: Some((0.307, 0.300, [0.5, 0.5, 0.52])),
+                spokes: (24, 20),
                 blade: (0.0022, 0.0009),
-                reach: 0.2695,
+                reach: 0.2845,
                 spoke_colour: [0.05, 0.05, 0.055],
                 far: &[
                     (0.3135, 0.0122),
-                    (0.2895, 0.0134),
-                    (0.2685, 0.0),
-                    (0.2895, -0.0134),
+                    (0.2985, 0.0130),
+                    (0.2835, 0.0),
+                    (0.2985, -0.0130),
                     (0.3135, -0.0122),
                 ],
             },

@@ -78,11 +78,11 @@ pub const FRAMES: [Item; 3] = [
 ];
 
 /// The wheels: today's two for everyone (the classic bike's shallow alloy
-/// and the aero bike's deep ones), a 45 mm carbon pair and light
+/// and the aero bike's deep ones), a 30 mm carbon pair and light
 /// low-profile climbing wheels. Any wheels fit any frame.
 pub const WHEELS: [Item; 4] = [
     item(0, "Shallow alloy", Level(1)),
-    item(1, "45 mm carbon", Level(12)),
+    item(1, "30 mm carbon", Level(12)),
     item(2, "Deep carbon", Level(1)),
     item(3, "Climbing wheels", Award("climb_8848")),
 ];
@@ -240,7 +240,7 @@ mod tests {
         );
         assert_eq!(
             line(&WHEELS),
-            "0=Shallow alloy:Level(1), 1=45 mm carbon:Level(12), 2=Deep carbon:Level(1), \
+            "0=Shallow alloy:Level(1), 1=30 mm carbon:Level(12), 2=Deep carbon:Level(1), \
              3=Climbing wheels:Award(\"climb_8848\")"
         );
         for k in Kind::ALL {
@@ -338,7 +338,7 @@ mod tests {
                 .map(|(_, i)| i.name)
                 .collect::<Vec<_>>()
         };
-        assert_eq!(names(12), ["45 mm carbon"]);
+        assert_eq!(names(12), ["30 mm carbon"]);
         assert_eq!(names(2), ["Hoops"]);
         assert!(names(3).is_empty());
         // Level 1 opens nothing: it is where everyone starts.

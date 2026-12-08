@@ -284,7 +284,7 @@ thread_local! {
 }
 
 /// Choose the bike by frame and wheels: `frame` 0 classic, 1 aero, 2
-/// climbing; `wheels` 0 shallow alloy, 1 45 mm carbon, 2 deep, 3 climbing;
+/// climbing; `wheels` 0 shallow alloy, 1 30 mm carbon, 2 deep, 3 climbing;
 /// `far` for the far-off model. A `frame` above 2 goes back to `set_bike`'s
 /// choice. Returns whether this build has them.
 #[no_mangle]
