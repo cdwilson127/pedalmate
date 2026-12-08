@@ -364,6 +364,67 @@ mod tests {
         let r = Reach::of(&p);
         assert_eq!(r.level, 1);
         assert!(r.awards.is_empty());
+
+        // With each unlocking award held, that award (and only it) opens
+        // its item.
+        for kind in Kind::ALL {
+            for item in kind.items() {
+                let Unlock::Award(id) = item.unlock else {
+                    continue;
+                };
+                let mut p = p.clone();
+                p.awards = awards::AWARDS
+                    .iter()
+                    .filter(|a| a.id == id)
+                    .map(|award| crate::awards::Earned {
+                        award,
+                        at: chrono::Local::now(),
+                    })
+                    .collect();
+                assert_eq!(p.awards.len(), 1, "{id} is a real award");
+                let r = Reach::of(&p);
+                assert_eq!(r.awards, [id]);
+                assert!(is_open(kind, item.id, &r), "{} opens with {id}", item.name);
+                assert!(!is_open(
+                    kind,
+                    item.id,
+                    &Reach::of(&Progress {
+                        awards: vec![],
+                        ..p
+                    })
+                ));
+            }
+        }
+
+        // At the boundary of each level that opens something: one XP short
+        // does not open it, the level's own XP does.
+        for kind in Kind::ALL {
+            for item in kind.items() {
+                let Unlock::Level(n) = item.unlock else {
+                    continue;
+                };
+                let at = |xp: u64| {
+                    let mut p = p.clone();
+                    p.total_xp = xp;
+                    Reach::of(&p)
+                };
+                let need = xp::xp_for_level(n);
+                assert_eq!(at(need).level, n);
+                assert!(
+                    is_open(kind, item.id, &at(need)),
+                    "{} at level {n}",
+                    item.name
+                );
+                if n > 1 {
+                    assert_eq!(at(need - 1).level, n - 1);
+                    assert!(
+                        !is_open(kind, item.id, &at(need - 1)),
+                        "{} just before level {n}",
+                        item.name
+                    );
+                }
+            }
+        }
     }
 
     #[test]

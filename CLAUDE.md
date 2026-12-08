@@ -58,8 +58,10 @@ or random; e.g. `--bench 60 --route alpe --km 5`), with `--demo` or
 `--reverse` rides it the other way (`--km` then counts from its new start);
 with others, both ways of a road are one room (see `group/two_way.rs`).
 For crowds, with `--demo` or `--bench`: `--riders N` (simulated riders, no
-network), `--layout bunch|spread`, `--kit same|mixed` (mixed also hands about
-a third of the riders a club kit), `--cap N` (most
+network), `--layout bunch|spread`, `--kit same|mixed` (mixed gives each rider
+their own colours, any jersey design, either frame (classic, aero or
+climbing) and any wheels, whatever the unlocks; it also hands about a third
+of the riders a club kit), `--cap N` (most
 riders drawn, you included; the quality's own if left out: Low 6, Medium
 and High 20) and `--quality low|medium|high` (this run only, not saved).
 `--bots 3` rides with the three virtual riders (what the card offers on an
@@ -182,7 +184,28 @@ the Release workflow run and look again a few minutes later.
 - `src/gfx/aero_bike.rs`: the aero road bike, our own model (frame, deep
   wheels, cockpit, drivetrain); `Pieces` builds it once (what stays still,
   each wheel, the cranks) for the renderer to place each frame
-  (`Settings::aero_bike`, `bike_colour`; the classic bike is `mesh::bike`)
+  (`Settings::aero_bike`, `bike_colour`; the classic bike is `mesh::bike`);
+  `Model` (aero or climbing frame) and `Wheels` (alloy, 30 mm carbon, deep,
+  climbing) make a pair, and `GpuWorld::aero_pieces` builds all eight pairs
+  (16 `Pieces`, about 8 ms and 15 MB) the first time, so none is built
+  mid-ride
+- `src/gfx/climbing_bike.rs`: the climbing frame (thin round tubes), built
+  with `aero_bike.rs`'s own tube, wheel and drivetrain code and keeping its
+  points of contact, so the rider's pose fits it
+- `src/gfx/pinned.rs`: a test that the aero bike with deep wheels and the
+  classic bike build exactly the meshes they did before the unlocks (vertex
+  counts and a checksum of every float, 18 lines); if it fails, today's look
+  changed. Change the values only on purpose
+- `src/catalogue.rs`: what a rider can wear and ride: jersey designs,
+  frames and wheels, their pinned ids, and what unlocks each (a level or an
+  award). Unlocks are worked out from `Progress` every time (`Reach`,
+  `allowed`, `newly_open`), never stored; `Look::from_seed` is a random look
+  for crowds. `Settings::worn_choices` and `worn_to` are what is worn today:
+  a locked saved choice stays saved and comes back when unlocked, and
+  `App::refresh_worn` keeps `App::worn` for the ride, the preview and the wire
+- `src/app/garage.rs`: Settings → Profile → Garage: tiles for the jersey
+  design, frame and wheels (locked ones show what opens them and preview on
+  hover); the level-up window lists what a level opened (`catalogue::newly_open`)
 - `src/gfx/preview.rs`: Settings' preview of your rider and bike on their
   own, under a studio light (`GpuWorld::draw_preview`)
 - `src/brand.rs`: the app's name, ids, data-folder variable and update
@@ -234,7 +257,13 @@ the Release workflow run and look again a few minutes later.
   dependencies; `src/route.rs` has the route fingerprint. `clubs.rs` is the
   club kits (ids never change, made-up names only): `Settings::club` picks
   one, `group/me.rs::kit_from` is what you wear and send, `group::dress_of`
-  draws a rider whose club the list knows in its colours
+  draws a rider whose club the list knows in its colours. The kit block
+  ends with the colours, bike (0 classic, 1 aero, 2 climbing; unknown draws
+  aero) and club u16, then the newer bytes: jersey design u8, second colour
+  3 bytes, wheels u8 (255 = the frame's own). An older app skips them; a
+  newer one reading an old block gets design 0 and wheels from the frame.
+  The kit block is 30 bytes, a Hello 119 (9 under `MAX_CLIENT_MSG`) and a
+  roster entry 106: `relay-wire/tests/sizes.rs` holds them
 - `src/store.rs`: saved settings and data
 - Progression, all worked out from the saved rides every time (pure, no
   screen): `xp.rs` (ride XP and its bonuses, the level table), `awards.rs`
