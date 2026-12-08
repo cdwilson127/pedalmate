@@ -357,10 +357,11 @@ class MapTown:
             if f.endswith('-roads.json'):
                 continue
             self.b += json.load(open(f, encoding='utf-8'))
-        self.roads = []
+        self.roads, self.route = [], []
         rf = os.path.join(folder, f'{area}-roads.json')
         if os.path.exists(rf):
-            self.roads = json.load(open(rf, encoding='utf-8'))
+            rd = json.load(open(rf, encoding='utf-8'))
+            self.roads, self.route = rd.get('roads', []), rd.get('route', [])
         cen = [(sum(q[0] for q in b['ring']) / len(b['ring']), sum(q[1] for q in b['ring']) / len(b['ring']))
                for b in self.b]
         if centre is None:  # the busiest 150 m square
@@ -372,12 +373,12 @@ class MapTown:
         self.style = style
         self.near = [(b, Vector((x, y, 0))) for b, (x, y) in zip(self.b, cen)
                      if math.hypot(x - centre[0], y - centre[1]) < radius + 60]
-        self.CAM = tuple(self.centre + Vector((-150, -190, 120)))
-        self.LOOK = tuple(self.centre + Vector((0, 10, 0)))
+        self.CAM = tuple(self.centre + Vector((-0.55, -0.75, 0.42)) * radius)
+        self.LOOK = tuple(self.centre + Vector((0, 0.12, 0)) * radius)
 
     def ground(self, x, y):
         d = math.hypot(x - self.centre.x, y - self.centre.y)
-        return smooth(self.radius + 150, self.radius + 1400, d) * (180 + 220 * max(0.0, fbm(x / 700, y / 700, 4) + 0.4))
+        return smooth(self.radius + 120, self.radius + 900, d) * (160 + 260 * max(0.0, fbm(x / 600, y / 600, 4) + 0.4))
 
     def build(self, cam):
         r = random.Random(7)
@@ -399,10 +400,11 @@ class MapTown:
         # roads: asphalt with a concrete edge strip (kerb and footpath seen from above)
         segs = []
         for rd in self.roads:
-            pts = [Vector((p[0], p[1], 0)) for p in rd['points']]
-            if not any((p - c).length < R for p in pts):
+            pts = [Vector((p[0], p[1], 0)) for p in rd['pts']]
+            pts = [p for p in pts if (p - c).length < self.radius + 70]  # streets end where the houses do
+            if len(pts) < 2:
                 continue
-            w = rd.get('width') or self.ROAD_W.get(rd.get('class'), 6.0)
+            w = rd.get('width') or (3.3 * rd['lanes'] if rd.get('lanes') else self.ROAD_W.get(rd.get('class'), 6.0))
             for o, wd, mt, z in ((0.0, w, asphalt, 0.03), (0.0, w + 3.2, conc, 0.02)):
                 me = K.Mesh('road' if mt is asphalt else 'edge')
                 rows, uvs, acc = [], [], 0.0

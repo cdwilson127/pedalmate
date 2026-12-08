@@ -42,12 +42,15 @@ towns can be built from map data rather than modelled by hand.
   green roughness, blue metal). A material's `strength` sets how strongly
   its normal map is worked out, `rough` the middle of its roughness and
   `metal` its metal (corrugated iron).
-- `blender/kits.py --what town|town-close|jungle|town-scene|jungle-scene`
+- `blender/kits.py --what town|town-close|jungle|town-scene|jungle-scene|town-map`
   (add `--quick` for a small, fast test): builds a kit, exports every piece
   to `<out>/glb/<piece>.glb`, writes `<out>/<kit>-kit.json` (triangles for
   each level) and renders the kit's sheets; `town-close` renders three
-  houses at full detail from the kerb, the `-scene` ones a stretch of road
-  at golden hour. The town kit also exports its parts (`town-parts.json`):
+  houses and the kerb at full detail from the road, the `-scene` ones a
+  stretch of road at golden hour. `town-map --map <folder> --area
+  arrowtown` builds a stretch of a real town from the map corridor's
+  footprint dumps (`<area>-*.json`, and `<area>-roads.json` if there) and
+  renders it from the air. The town kit also exports its parts (`town-parts.json`):
   each style's window and door unit and 2.4 m runs of each garden boundary,
   for a renderer that fits them to footprints itself.
 - The format the GPU renderer reads, one `.glb` per piece:
@@ -92,7 +95,8 @@ towns can be built from map data rather than modelled by hand.
     corner boards, ridge caps, downpipes, a TV aerial on some and turned
     veranda posts; level 1 puts the windows on the wall; level 2 is the
     walls and roof as plain faces with dark panes for windows.
-  - Road furniture: letterbox, kerb and footpath (4 m piece), power pole
+  - Road furniture: letterbox, kerb and footpath (4 m piece, and one with
+    a stormwater sump), power pole
     (with a transformer on some) and the lines between poles, NZ 50 sign,
     street lamp.
 - `blender/jungle.py`: coconut palm, nikau palm, tree fern, banana,

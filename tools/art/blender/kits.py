@@ -288,22 +288,62 @@ def town_parts():
 
 
 def town_close():
-    """Three houses at full detail, close, as a rider at the kerb sees them."""
+    """Three houses at full detail, close, as a rider at the kerb sees them;
+    then the kerb itself, with a sump, a letterbox, a street light and the
+    50 sign."""
     golden(10, 200)
     crisp()
     L.setup_render()
-    floor(400, L.material('ground', None, rough=0.95, tile=3.0, bump=0.5, macro=True))
+    grass = L.material('ground', None, rough=0.95, tile=3.0, bump=0.5, macro=True)
+    fl = floor(400, grass)
     made = []
     for i, (name, style, levels, fp) in enumerate(HOUSES):
         if name in ('nz-villa', 'brick-t', 'stone-house'):
             made.append((name, T.house(fp, levels, style, seed=100 + i, lod=0, name=name)[:2]))
+    street = kerb_set(grass)
     K.glow_leaves()
     L.haze()
     for name, objs in made:
-        K.hide([o for _, os_ in made for o in os_])
+        K.hide([o for _, os_ in made for o in os_] + street)
         K.hide(objs, False)
         camera((-9.5, -17.5, 1.6), (0.8, -1.0, 2.3), 30)
         render(f'town-close-{name}')
+    K.hide([o for _, os_ in made for o in os_])
+    K.hide(street, False)
+    fl.location.z = -0.4
+    camera((1.7, -3.2, 1.45), (-1.2, 6.0, 0.45), 30)
+    render('town-close-kerb')
+
+
+def kerb_set(grass):
+    """A stretch of street edge at full detail, road on +x, hidden."""
+    asphalt = L.material('asphalt', (0.3, 0.3, 0.31), rough=0.85, tile=4.0, bump=0.3, macro=True)
+    me = K.Mesh('kerb-road')
+    me.face([(0, -10, 0), (9, -10, 0), (9, 130, 0), (0, 130, 0)], asphalt)
+    me.face([(9, -10, 0), (60, -10, 0), (60, 130, 0), (9, 130, 0)], grass)
+    me.face([(-60, -10, 0.17), (-4.4, -10, 0.17), (-4.4, 130, 0.17), (-60, 130, 0.17)], grass)
+    objs = [me.finish()]
+    plain = T.kerb(0, name='kerb-plain')
+    sump = T.kerb(0, sump=True, name='kerb-sumpy')
+    for k in range(32):
+        src = sump if k == 2 else plain
+        o = bpy.data.objects.new(f'kerb.{k}', src.data)
+        o.location = (0, -8 + 4 * k, 0)
+        bpy.context.scene.collection.objects.link(o)
+        objs.append(o)
+    bpy.data.objects.remove(plain)
+    bpy.data.objects.remove(sump)
+    lb = T.letterbox(0, 0)
+    lb.location = (-4.15, 6.5, 0.17)
+    lamp = T.street_lamp(0)
+    lamp.location = (-0.75, 9.0, 0.15)
+    sign = T.road_sign(0)
+    sign.location = (-0.7, 15.0, 0.15)
+    pole, _ = T.power_pole(0, name='kerb-pole')
+    pole.location = (-0.85, 24.0, 0.15)
+    objs += [lb, lamp, sign, pole]
+    K.hide(objs)
+    return objs
 
 
 def town_scene():
@@ -326,10 +366,14 @@ def town_map():
     import scenes
     cen = L.arg('centre')
     M = scenes.MapTown(L.arg('map'), L.arg('area', 'arrowtown'),
-                       tuple(float(v) for v in cen.split(',')) if cen else None, float(L.arg('radius', '170')))
+                       tuple(float(v) for v in cen.split(',')) if cen else None, float(L.arg('radius', '260')))
     M.build(M.CAM)
     K.glow_leaves()
     L.haze()
+    for m in bpy.data.materials:  # from the air the haze is thinner: half as much a metre
+        for n in (m.node_tree.nodes if m.node_tree else ()):
+            if n.type == 'MATH' and n.operation == 'MULTIPLY' and -0.01 < n.inputs[1].default_value < 0:
+                n.inputs[1].default_value *= 0.5
     camera(M.CAM, M.LOOK, 32)
     render(f'town-map-{L.arg("area", "arrowtown")}')
 

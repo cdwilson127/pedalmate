@@ -65,19 +65,20 @@ h3{font-size:20px;margin:30px 0 6px;font-weight:800}
 <!--JUNGLE_SCENE-->
 <div class="text">
 <h2>Town kit</h2>
-<p>Each house is made from the three things map data gives: the outline of the building (a polygon in metres), its number of levels, and the region's style: <b>NZ weatherboard</b> with a corrugated-iron roof, <b>brick</b> with a tiled roof, or <b>European stone</b> with slate or clay tiles. The street's footprints are made up for now, in the shapes OpenStreetMap has (rectangles, L and T shapes, the odd skewed lot), until the map corridor feeds real ones in.</p>
+<p>Each house is made from the three things map data gives: the outline of the building (a polygon in metres), its number of levels, and the region's style: <b>NZ weatherboard</b> with a corrugated-iron roof, <b>brick</b> with a tiled roof, or <b>European stone</b> with slate or clay tiles. The street in the scene above uses made-up footprints in the shapes OpenStreetMap has (rectangles, L and T shapes, the odd skewed lot); further down, a stretch of Arrowtown is built from its real ones.</p>
 <ul>
 <li><b>Roofs from the outline.</b> Square-cornered outlines are split into rectangles, each with its own hipped or gabled roof; where they meet, the roofs run into each other the way real cross gables do. Other convex outlines get a hipped roof rising from every wall; anything else a flat roof behind a parapet. Eaves and barge boards overhang, with fascia, gutters and soffits.</li>
 <li><b>Windows and doors per wall and level</b>, sized and glazed by style (sash windows, aluminium joinery, casements with shutters), the front door on the wall facing the road. NZ villas often get a veranda with a curved iron roof; some houses get a chimney.</li>
 <li><b>A garden boundary</b> along the front with a gap for the gate: picket fence, hedge, brick wall or stone wall, and the letterbox placed at the gate.</li>
-<li><b>Road furniture:</b> kerb and channel with grass berm and footpath (a 4 m length that repeats), concrete power poles (one with a transformer) and the lines between them, the 50 sign, a street light, a letterbox.</li>
+<li><b>Road furniture:</b> kerb and channel with grass berm and footpath (a 4 m length that repeats, and one with a stormwater sump: a grate in the channel, an inlet in the kerb), concrete power poles (one with a transformer) and the lines between them, the 50 sign, a street light, a letterbox.</li>
 <li><b>Levels of detail:</b> lod 0 (drawn within about 45 m) has real joinery: frames and glazing bars as solid pieces set back in the wall, sills, facings and hoods on weatherboard, curtains part-drawn behind some panes, corner boards, gutters, downpipes with their swan necks, ridge and hip caps, turned veranda posts, a chimney band, and on some NZ roofs a TV aerial. Lod 1 lays the windows flat on plain walls; lod 2 is walls and roof with dark panes; the far card is two crossed pictures of the piece (the kerb and the lines have none: they run along the road).</li>
-<li><b>From map data:</b> the corridor gives each building's outline, its height and the way to its road. <code>house_from_map</code> takes those: under 6.5 m tall is one level, under 9.5 m two; the style comes from the region, and the seed from the outline's middle, so a house is the same every ride.</li>
+<li><b>From map data:</b> the corridor gives each building's outline, its height and the way to its road. <code>house_from_map</code> takes those as they come: the map's levels where they are mapped (rarely), else from the height (under 6.5 m one level, under 9.5 m two); the style from the region; the seed from the building's map id, so a house is the same every ride.</li>
 </ul>
 </div>
 <!--TOWN_SHEETS-->
 <h3>Close up, at full detail</h3>
 <!--TOWN_CLOSE-->
+<!--TOWN_KERB-->
 <!--TOWN_COUNTS-->
 <p class="small">Houses are counted with their garden boundary.</p>
 <div class="text">
@@ -85,6 +86,7 @@ h3{font-size:20px;margin:30px 0 6px;font-weight:800}
 <p>Riders import their own routes, so in the game the houses will be put together from parts as the route loads, rather than made here. Each style's window and door unit, and 2.4 m runs of each garden boundary, are exported on their own, with the same levels of detail. A window's bottom middle sits on the wall's face, the wall along x, outside toward &minus;y.</p>
 </div>
 <!--PARTS_COUNTS-->
+<!--TOWN_MAP-->
 <div class="text">
 <h3>What the renderer gets</h3>
 <ul>
