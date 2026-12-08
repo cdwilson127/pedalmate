@@ -30,11 +30,10 @@ cargo fmt --check
 CI (`.github/workflows/ci.yml`) runs on every push to any branch, on Linux,
 Windows and macOS. Changes to `*.md` and `docs/` don't run it.
 
-The owner runs the app on the laptop with:
-
-```bash
-__NV_PRIME_RENDER_OFFLOAD=1 __GLX_VENDOR_LIBRARY_NAME=nvidia cargo run --release
-```
+The owner runs the app on the laptop with `vf`, a fish function for
+`__NV_PRIME_RENDER_OFFLOAD=1 __GLX_VENDOR_LIBRARY_NAME=nvidia cargo run
+--release --`. Give the owner commands in that form, arguments straight
+after it: `vf --bench 60`, `vf --demo --km 5.5`.
 
 Useful arguments: `--demo` (simulated trainer), `--demo --km 5.5` (start
 partway along the route), `--demo --workout [id]`, `--demo --gears`
@@ -109,7 +108,10 @@ before the merge, and shows people with forks what they get when they sync.
 **A fix or feature** (one per session, on the session's own branch):
 
 1. Work and push on the branch; the owner pulls it, tries it on the laptop
-   and says what they see, until they are happy.
+   and says what they see, until they are happy. Each time you push, give
+   the owner the commands to get the branch, e.g.
+   `git fetch origin && git switch <branch> && git pull`, and to try it
+   (`vf --demo`, `vf --bench 60`).
 2. When the owner says "open a PR" (or "PR it"): bring the branch up to
    date (`git fetch origin main`; if `main` has moved, `git merge
    origin/main`, never rebase; build, test and look at what the other
@@ -117,7 +119,8 @@ before the merge, and shows people with forks what they get when they sync.
    (`gh api repos/hmaltawil/veloforge-1/pulls`). Title: what changed for
    the rider. Description: what changed and why, in plain rider's
    language, benchmark numbers where speed changed, and how it was checked.
-   Don't bump the version in it.
+   For work on an issue, put "Fixes #N" in the description so merging
+   closes the issue. Don't bump the version in it.
 3. Check CI passes on the pull request. The owner merges it on GitHub; do
    not merge it yourself unless asked.
 
