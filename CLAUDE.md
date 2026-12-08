@@ -193,9 +193,11 @@ the Release workflow run and look again a few minutes later.
   with `aero_bike.rs`'s own tube, wheel and drivetrain code and keeping its
   points of contact, so the rider's pose fits it
 - `src/gfx/pinned.rs`: a test that the aero bike with deep wheels and the
-  classic bike build exactly the meshes they did before the unlocks (vertex
-  counts and a checksum of every float, 18 lines); if it fails, today's look
-  changed. Change the values only on purpose
+  classic bike build the meshes they did before the unlocks (exact float
+  counts and three sums per mesh, within a tolerance that survives other
+  platforms' last-bit maths differences but not a vertex moved 0.5 mm; 18
+  meshes); if it fails, today's look changed. Change the values only on
+  purpose
 - `src/catalogue.rs`: what a rider can wear and ride: jersey designs,
   frames and wheels, their pinned ids, and what unlocks each (a level or an
   award). Unlocks are worked out from `Progress` every time (`Reach`,
