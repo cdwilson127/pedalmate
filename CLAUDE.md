@@ -75,9 +75,11 @@ was 24.5 ms. 1.17.0 opens the window through XWayland under NVIDIA offload
 (see `src/window.rs`), so frames are no longer held to 30 a second; the
 close-up shadow of your rider cost nothing measurable. Back-to-back runs
 heat the laptop and read up to 2 ms slower: compare first runs. Still
-above 1.7.2: trees and objects (dry-stone walls, 1,172
-triangles a piece at full detail to 600 m, in both shadow maps) and
-shadows.
+above 1.7.2: trees and objects and shadows. Since 1.17.0, dry-stone
+walls beyond 300 m are a far wall of 138 triangles (1,172 nearer), and go
+into the close-up shadow map only where their shadow can fall into it;
+the first run on the MX250 read trees and objects 5.4, shadows 2.8, 22.3
+in all.
 
 ## Visual changes go through the Model Lab first
 
