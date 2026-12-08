@@ -1119,9 +1119,12 @@ def kerb(lod, length=4.0, name='kerb-footpath', sump=False):
     if sump:  # the grate and the inlet, drawn on
         iron = K.paint('cast-iron', (0.1, 0.1, 0.1), rough=0.55, metal=0.7)
         y0, y1 = length / 2 - 0.45, length / 2 + 0.45
-        me.face([(-0.04, y0, 0.002), (-0.04, y1, 0.002), (-0.33, y1, 0.002), (-0.33, y0, 0.002)][::-1], iron)
+        me.face([(-0.04, y0, 0.002), (-0.04, y1, 0.002), (-0.33, y1, 0.002), (-0.33, y0, 0.002)], iron,
+                out_from=(-0.2, length / 2, -1.0))
         if lod == 1:
-            me.face([(-0.35, y0, 0.02), (-0.35, y1, 0.02), (-0.36, y1, 0.11), (-0.36, y0, 0.11)], iron, out_from=(0, length / 2, 0.06))
+            # just proud of the kerb face, turned toward the road
+            me.face([(-0.344, y0, 0.02), (-0.344, y1, 0.02), (-0.366, y1, 0.11), (-0.366, y0, 0.11)], iron,
+                     out_from=(-1, length / 2, 0.06))
     return me.finish()
 
 
@@ -1155,7 +1158,7 @@ def kerb_full(me, length, conc, path, grass, sump):
             strip(chan, conc, ys)
         # grate frame flush with the channel, bars across the flow, the pit below
         x0, x1, zt = -0.03, -0.33, -0.022
-        me.face([(x0, y0, -0.3), (x0, y1, -0.3), (x1, y1, -0.3), (x1, y0, -0.3)][::-1], pit)
+        me.face([(x0, y0, -0.3), (x0, y1, -0.3), (x1, y1, -0.3), (x1, y0, -0.3)], pit, out_from=(-0.17, length / 2, -1.0))
         for a, b in (((x0, y0), (x0, y1)), ((x1, y1), (x1, y0))):
             mx = (a[0] + b[0]) / 2
             me.face([(a[0], a[1], zt), (b[0], b[1], zt), (b[0], b[1], -0.3), (a[0], a[1], -0.3)], pit,
@@ -1163,8 +1166,9 @@ def kerb_full(me, length, conc, path, grass, sump):
         for y, s in ((y0, -1), (y1, 1)):  # the channel's dish closed down to the pit
             me.face([(x, y, z) for x, z in chan] + [(-0.34, y, -0.3), (0, y, -0.3)], conc,
                     out_from=(-0.17, y + s, -0.15))
-        me.face([(0, y0, 0), (0, y1, 0), (x0, y1, zt), (x0, y0, zt)][::-1], conc)
-        me.face([(x1, y0, zt), (x1, y1, zt), (-0.34, y1, -0.012), (-0.34, y0, -0.012)][::-1], conc)
+        below = (-0.17, length / 2, -1.0)  # the slips either side of the grate look up
+        me.face([(0, y0, 0), (0, y1, 0), (x0, y1, zt), (x0, y0, zt)], conc, out_from=below)
+        me.face([(x1, y0, zt), (x1, y1, zt), (-0.34, y1, -0.012), (-0.34, y0, -0.012)], conc, out_from=below)
         for k in range(10):
             y = y0 + 0.03 + (y1 - y0 - 0.06) * k / 9
             me.box((-0.18, y, zt - 0.02), (0.3, 0.025, 0.04), iron, bottom=False)
@@ -1178,11 +1182,16 @@ def kerb_full(me, length, conc, path, grass, sump):
         top = [(-0.37, 0.11)] + nose + face_[5:]
         strip(top, conc, (y0, y1))
         me.box((-0.36, length / 2, 0.1), (0.03, y1 - y0, 0.03), iron, bottom=True)
-        me.face([(-0.345, y0, 0.02), (-0.345, y1, 0.02), (-0.37, y1, 0.11), (-0.37, y0, 0.11)], pit,
-                out_from=(0, length / 2, 0.06))
+        # the inlet: a dark recess back under the lintel, every face turned
+        # toward the road or into the recess (from behind they are culled)
+        xb = -0.46
+        inside = (-0.4, length / 2, 0.065)
+        me.face([(-0.345, y0, 0.02), (-0.345, y1, 0.02), (xb, y1, 0.02), (xb, y0, 0.02)], pit, out_from=(-0.4, length / 2, -1))
+        me.face([(xb, y0, 0.02), (xb, y1, 0.02), (xb, y1, 0.11), (xb, y0, 0.11)], pit, out_from=(-1, length / 2, 0.065))
+        me.face([(-0.37, y0, 0.11), (-0.37, y1, 0.11), (xb, y1, 0.11), (xb, y0, 0.11)], pit, out_from=(-0.4, length / 2, 1))
         for y, s in ((y0, 1), (y1, -1)):
-            me.face([(-0.34, y, -0.012), (-0.37, y, 0.11), (-0.42, y, 0.11), (-0.42, y, -0.012)], conc,
-                    out_from=(-0.38, y - s * 0.1, 0.05))
+            me.face([(-0.345, y, 0.02), (-0.37, y, 0.11), (xb, y, 0.11), (xb, y, 0.02)], conc,
+                    out_from=(inside[0], y - s, inside[2]))
     else:
         strip(chan, conc, ends)
         strip(face_, conc, ends)
