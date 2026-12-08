@@ -487,8 +487,6 @@ struct FrameData {
     reflectors: Vec<f32>,
     planks: Vec<f32>,
     rider_shadow: Vec<f32>,
-    /// Where each rider's tyres touch the road, like `rider_shadow`.
-    tyre_contact: Vec<f32>,
     /// Camera velocity, for rain streaks.
     cam_vel: V3,
     quality: Quality,
@@ -1033,7 +1031,6 @@ impl GpuWorld {
         let mut rider = Vec::new();
         let mut skins = Vec::new();
         let mut rider_shadow = Vec::new();
-        let mut tyre_contact = Vec::new();
         let mut tags = Vec::new();
         let (mut lamp_pos, mut lamp_dir) = ([0.0; 3], [0.0, 0.0, -1.0]);
         for (i, fig) in scene.riders.iter().enumerate() {
@@ -1114,20 +1111,6 @@ impl GpuWorld {
                 along[0] * 0.95,
                 along[2] * 0.95,
             ]);
-            // A small dark patch under each tyre, where no light gets in:
-            // the sun's shadows are too coarse to reach it (both bikes'
-            // hubs are 0.5 m behind and 0.57 m ahead of `pos`).
-            for x in [-0.5, 0.57] {
-                let at = add(pos, scale(fwd_r, x));
-                tyre_contact.extend_from_slice(&[
-                    at[0],
-                    at[1] + 0.02,
-                    at[2],
-                    0.035,
-                    along[0] * 0.17,
-                    along[2] * 0.17,
-                ]);
-            }
             if i == 0 {
                 lamp_pos = add(add(pos, scale(up_r, 1.0)), scale(fwd_r, 0.7));
                 lamp_dir = norm(add(scale(fwd_r, 14.0), scale(up_r, -1.1)));
@@ -1403,7 +1386,6 @@ impl GpuWorld {
             reflectors,
             planks,
             rider_shadow,
-            tyre_contact,
             cam_vel,
             quality,
             graphics,
@@ -1727,8 +1709,6 @@ struct GlState {
     scattered: [Vec<f32>; KINDS],
     blobs: Option<Buffers>,
     rider_blob: Option<Buffers>,
-    /// Patches under the tyres, from `FrameData::tyre_contact`.
-    tyre_blob: Option<Buffers>,
     /// Distant trees' cards (one per kind of tree) and their pictures
     /// (colour and normals), once made.
     cards: Vec<Buffers>,
@@ -2544,9 +2524,6 @@ impl GlState {
             let mut rs = Self::buffers(gl, &[(2, 0)], 2, &quad, Some(&[(4, 0), (2, 4)]))?;
             rs.count = 6;
             self.rider_blob = Some(rs);
-            let mut ts = Self::buffers(gl, &[(2, 0)], 2, &quad, Some(&[(4, 0), (2, 4)]))?;
-            ts.count = 6;
-            self.tyre_blob = Some(ts);
 
             // Rain: streaks scattered through a box that follows the camera.
             let streak = [
@@ -4412,7 +4389,6 @@ impl GlState {
             );
             Self::set_instances(gl, &mut self.objects[OBJ_PLANK], &f.planks, INSTANCE_STRIDE);
             Self::set_instances(gl, self.rider_blob.as_mut().unwrap(), &f.rider_shadow, 6);
-            Self::set_instances(gl, self.tyre_blob.as_mut().unwrap(), &f.tyre_contact, 6);
 
             gl.disable(glow::BLEND);
             gl.disable(glow::CULL_FACE);
@@ -4649,7 +4625,6 @@ impl GlState {
             for (b, strength) in [
                 (self.blobs.as_ref(), 0.42 - 0.24 * sun),
                 (self.rider_blob.as_ref(), 0.5 * (1.0 - sun)),
-                (self.tyre_blob.as_ref(), 0.6),
             ] {
                 if strength <= 0.0 {
                     continue;
