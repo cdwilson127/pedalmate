@@ -38,7 +38,7 @@ GREEN = (0.18, 0.32, 0.1)
 def mats():
     leaf = dict(alpha=True, two_sided=True, leaf=True, normal=0.5)
     return dict(
-        palm_trunk=K.mat('palm-trunk', 'palm-trunk', None, tile=1.0, rough=0.85, normal=1.0, fallback=(0.4, 0.36, 0.3)),
+        palm_trunk=K.mat('palm-trunk', 'palm-trunk', (0.8, 0.76, 0.7), tile=1.0, rough=0.85, normal=1.0, fallback=(0.4, 0.36, 0.3)),
         nikau_trunk=K.mat('nikau-trunk', 'palm-trunk', (0.82, 0.88, 0.78), tile=0.8, rough=0.7, normal=1.0,
                           fallback=(0.42, 0.45, 0.38)),
         fern_trunk=K.mat('fern-trunk', 'fern-trunk', None, tile=0.7, rough=0.95, normal=1.0, fallback=(0.2, 0.13, 0.08)),
