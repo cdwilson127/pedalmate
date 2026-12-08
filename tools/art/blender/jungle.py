@@ -42,7 +42,7 @@ def mats():
         nikau_trunk=K.mat('nikau-trunk', 'palm-trunk', (0.82, 0.88, 0.78), tile=0.8, rough=0.7, normal=1.0,
                           fallback=(0.42, 0.45, 0.38)),
         fern_trunk=K.mat('fern-trunk', 'fern-trunk', None, tile=0.7, rough=0.95, normal=1.0, fallback=(0.2, 0.13, 0.08)),
-        bark=K.mat('rainforest-bark', 'rainforest-bark', None, tile=1.6, rough=0.85, normal=1.0, fallback=(0.45, 0.43, 0.38)),
+        bark=K.mat('rainforest-bark', 'rainforest-bark', (0.78, 0.74, 0.68), tile=1.6, rough=0.85, normal=1.0, fallback=(0.45, 0.43, 0.38)),
         liana=K.mat('liana', 'rainforest-bark', (0.62, 0.52, 0.42), tile=0.6, rough=0.9, fallback=(0.3, 0.25, 0.2)),
         banana_stem=K.mat('banana-stem', 'banana-stem', None, tile=1.0, rough=0.6, fallback=(0.3, 0.38, 0.15)),
         frond=K.mat('palm-frond', 'palm-frond', None, rough=0.55, fallback=GREEN, **leaf),

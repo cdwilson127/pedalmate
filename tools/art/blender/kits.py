@@ -62,8 +62,9 @@ def crisp(energy=5.5, shadow=0.01, sky_fill=0.35):
     """For small sets (sheets, close-ups): the sun lamp alone lights from the
     sun's direction (the sky's own sun disc is light no shadow can stop), the
     sky only fills the shade (`sky_fill` of its strength), and the shadows
-    are sharp. Not for the scenes: kilometre-long shadows at fine resolution
-    lose Eevee's GL context on SimRig."""
+    are sharp. A scene may use it with shadow=None (its shadows stay at the
+    default resolution): kilometre-long shadows at fine resolution lose
+    Eevee's GL context on SimRig."""
     nodes = bpy.context.scene.world.node_tree.nodes
     sky = next((n for n in nodes if n.type == 'TEX_SKY'), None)
     if sky is not None and hasattr(sky, 'sun_disc'):
@@ -71,7 +72,7 @@ def crisp(energy=5.5, shadow=0.01, sky_fill=0.35):
     nodes['Background'].inputs['Strength'].default_value *= sky_fill
     sun = bpy.data.objects['sun']
     sun.data.energy = energy
-    if hasattr(sun.data, 'shadow_maximum_resolution'):
+    if shadow is not None and hasattr(sun.data, 'shadow_maximum_resolution'):
         sun.data.shadow_maximum_resolution = shadow
 
 
@@ -426,6 +427,9 @@ def jungle_kit():
 
 def jungle_scene():
     golden(9, 80)
+    # under a canopy the sky's sun disc lights through every leaf: off, so
+    # the sun comes through the gaps and the shade stays shade
+    crisp(energy=5.0, shadow=None, sky_fill=0.55)
     L.setup_render()
     import scenes
     J_scene = scenes.Jungle()

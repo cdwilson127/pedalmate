@@ -167,8 +167,11 @@ class Town:
         bark, leaves = L.material('bark', (0.62, 0.52, 0.42), rough=0.9, tile=1.0, bump=1.0), L.leaf_material()
 
         Y0, Y1 = -60.0, 900.0
-        road_ribbon('road', lambda y: 0.0, self.z, Y0, Y1, 4.0, (-3.6, -1.8, 0.0, 1.8, 3.6), asphalt, droop=0.02)
-        dashes('centre-line', lambda y: 0.0, self.z, Y0, Y1, 0.0, 0.1, 3.0, 10.0, white, lift=0.008)
+        # the crown (2 % each way) lifts the middle, so the edges meet the
+        # kerb channel flush
+        crown = lambda y: self.z(y) + 0.02 * 3.6
+        road_ribbon('road', lambda y: 0.0, crown, Y0, Y1, 4.0, (-3.6, -1.8, 0.0, 1.8, 3.6), asphalt, droop=0.02)
+        dashes('centre-line', lambda y: 0.0, crown, Y0, Y1, 0.0, 0.1, 3.0, 10.0, white, lift=0.008)
         near = grid('land', -400, 400, -160, 1000, 4.0, self.ground, (grass,),
                     hole=lambda x, y: abs(x) < 8.01 and Y0 - 1 < y < Y1 + 1)
         far = grid('land-far', -3200, 3200, -1600, 5200, 50.0, self.ground, (hills,),
@@ -187,10 +190,16 @@ class Town:
                 k += 1
                 src = lib.get(('kerb', sump), lod, lambda lod, sump=sump: T.kerb(lod, sump=sump,
                                                                                  name='kerb-sump' if sump else 'kerb-footpath'))
+                # each 4 m piece tilted to the road's grade, so its ends meet
+                # the next piece's instead of stepping (the pieces have no
+                # end faces: a step shows the void under the kerb)
+                rise = math.atan2(self.z(y + 4.0) - self.z(y), 4.0)
                 if side < 0:
-                    place(src, (-3.6, y, self.z(y)), 0.0, shadow=d.length < 250)
+                    o = place(src, (-3.6, y, self.z(y)), 0.0, shadow=d.length < 250)
+                    o.rotation_euler = (rise, 0, 0)
                 else:
-                    place(src, (3.6, y + 4.0, self.z(y + 4.0)), math.pi, shadow=d.length < 250)
+                    o = place(src, (3.6, y + 4.0, self.z(y + 4.0)), math.pi, shadow=d.length < 250)
+                    o.rotation_euler = (-rise, 0, math.pi)
                 y += 4.0
 
         # power poles down the left, lights down the right
