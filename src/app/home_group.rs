@@ -1,14 +1,15 @@
 //! Home: Ride now, Join a friend, Start a workout, and Ride with others (who
 //! is riding where). Joining is the opt-in: a ride connects to a room only
 //! when the rider presses Join (or starts Ride now on a road with people
-//! on it). While Home shows and a server is set, `group::lobby` asks the
-//! relay how many are riding where; that is the only traffic otherwise.
+//! on it). While Home shows and riding with others is on, `group::lobby`
+//! asks the server (PedalMate's own unless the rider typed another) how
+//! many are riding where; that is the only traffic otherwise.
 
 use super::group_settings::name_problem;
 use super::home_screen::one_line;
 use super::*;
 use crate::group::discovery::{self, Featured, Loadable};
-use crate::group::{net, Status as LinkStatus};
+use crate::group::{self, net, Status as LinkStatus};
 use crate::workout::Segment;
 use chrono::{Timelike, Utc};
 use std::collections::HashMap;
@@ -17,7 +18,6 @@ use std::sync::Arc;
 /// What Home keeps between frames.
 #[derive(Default)]
 pub(super) struct HomeGroup {
-    server: String,
     name: String,
     loaded: bool,
     pub(super) code: String,
@@ -108,21 +108,21 @@ struct View {
 enum Act {
     Join(String),
     RideNow(Road, Kind),
-    SaveServer,
     ConfirmName,
     CancelName,
     Workout(Option<String>, Option<NaiveDate>),
 }
 
 impl App {
-    /// Once a frame: look at the room counts while Home shows and a server
-    /// is set, and let go the moment it does not. A solo ride starts when
-    /// Home is showing and nothing is under way.
+    /// Once a frame: look at the room counts while Home shows and riding
+    /// with others is on, and let go the moment it is not. A solo ride starts
+    /// when Home is showing and nothing is under way.
     pub(super) fn pump_lobby(&mut self) {
         let home = self.tab == Tab::Home;
         let want = (home && self.relay_arg.is_none() && !self.group.active())
-            .then(|| net::parse_server(&self.store.settings.group_server).ok())
-            .flatten();
+            .then(|| group::server_for(&self.store.settings))
+            .flatten()
+            .and_then(|s| net::parse_server(s).ok());
         if want.is_none() && !self.lobby.active() {
             if home && !self.ride_active() {
                 self.join_group = false;
@@ -217,7 +217,6 @@ impl App {
     ) {
         if !self.home.loaded {
             self.home.loaded = true;
-            self.home.server = self.store.settings.group_server.clone();
             self.home.name = self.store.settings.rider_name.clone();
         }
         if self.friend_showing() {
@@ -287,14 +286,6 @@ impl App {
                     self.home.picked = false;
                     self.load_ride(None, None);
                     self.go_ride();
-                }
-            }
-            Some(Act::SaveServer) => {
-                let text = self.home.server.trim().to_string();
-                if text != self.store.settings.group_server {
-                    self.store.settings.group_server = text;
-                    self.group_edit.loaded = false;
-                    self.mark_dirty();
                 }
             }
             Some(Act::ConfirmName) => {
@@ -545,7 +536,7 @@ impl App {
     /// Ride with others: how many are riding, and where.
     fn panel_others(&mut self, ui: &mut egui::Ui, view: &View, act: &mut Option<Act>) {
         let ride_active = self.ride_active();
-        let server_set = !self.store.settings.group_server.trim().is_empty();
+        let server = group::server_for(&self.store.settings).map(str::to_string);
         egui::Frame::new()
             .fill(CARD)
             .corner_radius(12)
@@ -562,17 +553,25 @@ impl App {
                     ui.label(RichText::new("A ride is under way.").color(theme::TEXT_DIM));
                     return;
                 }
-                if !server_set {
-                    ui.label(RichText::new("Riding together").font(theme::semibold(20.0)));
+                let Some(server) = server else {
+                    ui.label(RichText::new("Riding with others is off").font(theme::semibold(20.0)));
                     ui.label(
                         RichText::new(
-                            "No public PedalMate server is listed yet. Enter the address of one \
-                             (a friend's, or your own) to see who is riding.",
+                            "Turn it on in Settings > Connections > Group riding to see who is riding.",
                         )
                         .color(theme::TEXT_DIM),
                     );
-                    ui.add_space(6.0);
-                    self.server_field(ui, act);
+                    return;
+                };
+                if let Err(e) = net::parse_server(&server) {
+                    ui.label(RichText::new("Riding together").font(theme::semibold(20.0)));
+                    ui.colored_label(
+                        theme::WARN,
+                        format!(
+                            "{} Fix the server address in Settings > Connections > Group riding.",
+                            e.message()
+                        ),
+                    );
                     return;
                 }
                 if let Some(id) = self.home.pending.clone() {
@@ -677,7 +676,7 @@ impl App {
                     ui.label(
                         RichText::new(format!(
                             "Server: {}{}",
-                            self.store.settings.group_server.trim(),
+                            server,
                             match self.lobby.operator() {
                                 "" => String::new(),
                                 o => format!(" · run by {o}"),
@@ -687,8 +686,11 @@ impl App {
                     );
                 });
                 ui.label(
-                    RichText::new("You only connect to a ride when you press Join.")
-                        .color(theme::TEXT_FAINT),
+                    RichText::new(
+                        "While Home shows, it asks the server who is riding (counts only, no \
+                         room joined). You only join a ride when you press Join.",
+                    )
+                    .color(theme::TEXT_FAINT),
                 );
             });
     }
@@ -710,26 +712,6 @@ impl App {
                 }
             });
         });
-    }
-
-    /// The server address, typed on Home.
-    fn server_field(&mut self, ui: &mut egui::Ui, act: &mut Option<Act>) {
-        ui.horizontal(|ui| {
-            ui.label("Server");
-            let r = ui.add(
-                egui::TextEdit::singleline(&mut self.home.server)
-                    .hint_text("wss://rides.example.com")
-                    .desired_width(320.0),
-            );
-            if r.lost_focus() {
-                *act = Some(Act::SaveServer);
-            }
-        });
-        if let Err(e) = net::parse_server(&self.home.server) {
-            if e != net::UrlError::Empty {
-                ui.colored_label(theme::WARN, e.message());
-            }
-        }
     }
 }
 

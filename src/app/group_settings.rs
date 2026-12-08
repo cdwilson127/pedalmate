@@ -1,10 +1,10 @@
 //! Riding with others: Settings › Connections › Group riding, and what the
 //! app does each frame to keep the connection what the settings say.
 //!
-//! A ride connects only when the rider pressed Join on Home, and there is no
-//! server built in: the address is empty until the rider types one. A solo
-//! ride, or no address, and nothing connects (`group::Link` never starts its
-//! thread).
+//! A ride connects only when the rider pressed Join on Home. The server is
+//! PedalMate's own unless the rider typed another (`group::server_for`). A
+//! solo ride, or riding with others switched off, and nothing connects
+//! (`group::Link` never starts its thread).
 
 use super::settings_ui::{card, row};
 use super::*;
@@ -54,7 +54,7 @@ impl App {
             (self.friend.ask.is_some() || self.near_finding()) && self.ride.mode == Mode::Route;
         let target = group::target(
             self.join_group || private,
-            &s.group_server,
+            group::server_for(s),
             self.relay_arg.as_deref(),
             self.riding_route() || private,
         );
@@ -141,12 +141,33 @@ impl App {
             };
         }
         card(ui, "", |ui| {
-            ui.label(
-                RichText::new("You ride with others only when you press Join on Home.").size(15.0),
+            row(
+                ui,
+                "Ride with others online",
+                "On: Home shows how many are riding, and you can join them. Off: the app \
+                 never connects to the group-ride server.",
+                |ui| {
+                    if ui
+                        .checkbox(&mut self.store.settings.group_online, "On")
+                        .changed()
+                    {
+                        if !self.store.settings.group_online {
+                            // A pending Join goes too: turning it back on
+                            // does not rejoin without a new press.
+                            self.join_group = false;
+                            self.friend_clear();
+                        }
+                        self.mark_dirty();
+                    }
+                },
             );
             ui.label(
                 RichText::new(
-                    "Until then, and on every solo ride, the app makes no connection to                      anyone. Home asks the server how many are riding while it is showing.",
+                    "While this is on, Home connects to the server whenever it is showing, to \
+                     count who is riding. That sends your name, your kit and a number made for \
+                     this installation, and no room is joined. You join a ride only when you \
+                     press Join; riding sends what is listed under \"What the server is sent\" \
+                     below. On solo rides nothing is sent.",
                 )
                 .color(theme::TEXT_DIM),
             );
@@ -159,36 +180,44 @@ impl App {
         });
         let mut commit_name = false;
         let mut commit_server = false;
+        let online = self.store.settings.group_online;
         card(ui, "Server", |ui| {
-            row(
-                ui,
-                "Address",
-                "The PedalMate server to ride with, like wss://rides.example.com. \
-                 Leave it empty until a PedalMate server is listed.",
-                |ui| {
-                    let r = ui.add(
-                        egui::TextEdit::singleline(&mut self.group_edit.server)
-                            .hint_text("Leave empty until a PedalMate server is listed")
-                            .desired_width(340.0),
-                    );
-                    commit_server = r.lost_focus();
-                },
-            );
-            match net::parse_server(&self.group_edit.server) {
-                Ok(_) => {}
-                Err(net::UrlError::Empty) => {
+            ui.add_enabled_ui(online, |ui| {
+                row(
+                    ui,
+                    "Address",
+                    "Leave it empty to use the PedalMate server. To use another one, type its \
+                 address, like wss://rides.example.com. Clear it to go back.",
+                    |ui| {
+                        let r = ui.add(
+                            egui::TextEdit::singleline(&mut self.group_edit.server)
+                                .hint_text(group::DEFAULT_SERVER)
+                                .desired_width(340.0),
+                        );
+                        commit_server = r.lost_focus();
+                    },
+                );
+                match net::parse_server(&self.group_edit.server) {
+                    Ok(_) => {}
+                    Err(net::UrlError::Empty) => {
+                        ui.label(
+                            RichText::new("Using the PedalMate server.").color(theme::TEXT_DIM),
+                        );
+                    }
+                    Err(e) => {
+                        ui.colored_label(theme::WARN, e.message());
+                    }
+                }
+                if !self.group.operator().is_empty() {
                     ui.label(
-                        RichText::new("No server set, so nothing will connect.")
+                        RichText::new(format!("Run by {}", self.group.operator()))
                             .color(theme::TEXT_DIM),
                     );
                 }
-                Err(e) => {
-                    ui.colored_label(theme::WARN, e.message());
-                }
-            }
-            if !self.group.operator().is_empty() {
+            });
+            if !online {
                 ui.label(
-                    RichText::new(format!("Run by {}", self.group.operator()))
+                    RichText::new("Riding with others is off, so no server is used.")
                         .color(theme::TEXT_DIM),
                 );
             }
@@ -230,7 +259,8 @@ impl App {
             row(
                 ui,
                 "Names over riders",
-                "Show each rider's name over them in the 3D view. The riders list                  has the same button.",
+                "Show each rider's name over them in the 3D view. The riders list \
+                 has the same button.",
                 |ui| {
                     if ui
                         .checkbox(&mut self.store.settings.show_names, "Show names")
@@ -279,7 +309,10 @@ impl App {
             row(
                 ui,
                 "Draft behind other riders",
-                "Riding close behind another rider takes some of the effort off, as it does                  behind the pacer. It counts riders ahead of you going your way, within 15 m,                  and the virtual riders too; never riders you hid or who have gone quiet.                  The saving shows on your screen and makes the trainer a little easier.",
+                "Riding close behind another rider takes some of the effort off, as it does \
+                 behind the pacer. It counts riders ahead of you going your way, within 15 m, \
+                 and the virtual riders too; never riders you hid or who have gone quiet. \
+                 The saving shows on your screen and makes the trainer a little easier.",
                 |ui| {
                     if ui
                         .checkbox(&mut self.store.settings.draft_others, "Draft behind others")
@@ -292,7 +325,8 @@ impl App {
             row(
                 ui,
                 "Keep to the",
-                "Which side of the road you ride on, and so which side riders coming                  the other way are on. Starts as your region's.",
+                "Which side of the road you ride on, and so which side riders coming \
+                 the other way are on. Starts as your region's.",
                 |ui| {
                     let mut left = self.store.settings.side() == Side::Left;
                     let mut changed = ui.radio_value(&mut left, true, "Left").changed();
@@ -315,7 +349,8 @@ impl App {
                     "A number made once for this installation, which only the server \
                      sees; your name; the colours of your kit and bike; a code for the \
                      road you are on; and, twice a second, where you are on it, your \
-                     speed and power, whether you are paused and whether you are riding the                      road the other way. Nothing else: not \
+                     speed and power, whether you are paused and whether you are riding the \
+                     road the other way. Nothing else: not \
                      your heart rate, weight, FTP or past rides.",
                 )
                 .color(theme::TEXT_DIM),

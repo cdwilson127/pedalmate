@@ -395,13 +395,15 @@ impl App {
                 theme::regular(12.5),
                 theme::TEXT_DIM,
             );
-            let b = Rect::from_min_size(
-                Pos2::new(inner.left(), inner.bottom() - 22.0),
-                Vec2::new(70.0, 22.0),
+            // The buttons share the heading's row, at the right, so they
+            // never sit over the line of text below it.
+            let b2 = Rect::from_min_size(
+                Pos2::new(inner.right() - 130.0, inner.top() + 24.0),
+                Vec2::new(130.0, 22.0),
             );
+            let b =
+                Rect::from_min_size(b2.left_top() - Vec2::new(88.0, 0.0), Vec2::new(80.0, 22.0));
             let set = ui.put(b, egui::Button::new("Set goal"));
-            let b2 =
-                Rect::from_min_size(b.right_top() + Vec2::new(8.0, 0.0), Vec2::new(130.0, 22.0));
             let no = ui.put(b2, egui::Button::new("Don't ask again"));
             if set.clicked() {
                 self.set_goal(Some(WeeklyGoal::START));
@@ -535,29 +537,47 @@ impl App {
         let prompt = self.store.settings.goal_history.is_empty()
             && !self.store.settings.goal_prompt_dismissed;
         let has_goal = self.weekly_goal().is_some();
+        if prompt || has_goal {
+            self.goal_and_challenge(ui, prompt);
+        } else {
+            self.challenge_card(ui, ui.available_width());
+        }
+    }
+
+    /// The goal card and the challenge card: side by side, or one above the
+    /// other when there is not room for the goal's text in half the width.
+    /// Each card gets its own area, because the goal card puts buttons at
+    /// fixed places and a button put into a row moves the row's cursor.
+    fn goal_and_challenge(&mut self, ui: &mut egui::Ui, prompt: bool) {
+        const H: f32 = 104.0;
         let gap = 12.0;
-        let w = (ui.available_width() - gap) / 2.0;
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = gap;
-            if prompt || has_goal {
-                self.goal_card(ui, w, prompt);
-                self.challenge_card(ui, w);
-            } else {
-                self.challenge_card(ui, ui.available_width());
-            }
-        });
+        let full = ui.available_width();
+        let side_by_side = full >= 900.0;
+        let w = if side_by_side {
+            (full - gap) / 2.0
+        } else {
+            full
+        };
+        let rows = if side_by_side { 1.0 } else { 2.0 };
+        let (area, _) = ui.allocate_exact_size(
+            Vec2::new(full, H * rows + gap * (rows - 1.0)),
+            Sense::hover(),
+        );
+        let first = Rect::from_min_size(area.min, Vec2::new(w, H));
+        let second = if side_by_side {
+            first.translate(Vec2::new(w + gap, 0.0))
+        } else {
+            first.translate(Vec2::new(0.0, H + gap))
+        };
+        let mut left = ui.new_child(egui::UiBuilder::new().max_rect(first));
+        self.goal_card(&mut left, w, prompt);
+        let mut right = ui.new_child(egui::UiBuilder::new().max_rect(second));
+        self.challenge_card(&mut right, w);
     }
 
     /// Progress → Overview: the goal and its controls.
     pub(super) fn overview_goal(&mut self, ui: &mut egui::Ui) {
-        let w = ui.available_width();
-        let gap = 12.0;
-        let half = (w - gap) / 2.0;
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = gap;
-            self.goal_card(ui, half, true);
-            self.challenge_card(ui, half);
-        });
+        self.goal_and_challenge(ui, true);
         ui.add_space(6.0);
         ui.horizontal(|ui| {
             ui.label(RichText::new("Goal").color(theme::TEXT_DIM));

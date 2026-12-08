@@ -2,7 +2,7 @@
 //! to show how many riders are on which roads. It says Hello and asks for
 //! the room counts (ListRooms); it never joins a room, so nobody sees the
 //! rider and nothing about the ride leaves the computer. It exists only
-//! while Home is showing and a server is set.
+//! while Home is showing and riding with others is on.
 
 use super::me::Me;
 use super::net::{Event, Handle, Params, Phase, RoomAsk, ServerUrl, Wake};
@@ -33,7 +33,7 @@ pub struct Lobby {
 }
 
 impl Lobby {
-    /// Connect to `want` (Home is showing and a server is set), or let go
+    /// Connect to `want` (Home is showing and riding with others is on), or let go
     /// (`None`). Called every frame; it does work only when that changes.
     pub fn sync(
         &mut self,

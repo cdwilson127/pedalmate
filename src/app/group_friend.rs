@@ -10,7 +10,7 @@ use super::*;
 use crate::group::bots::Bots;
 use crate::group::join::{self, HaveRoute, Next, Road};
 use crate::group::lobby::Reply;
-use crate::group::{net, RoomAsk, Status as LinkStatus};
+use crate::group::{self, net, RoomAsk, Status as LinkStatus};
 use std::time::Duration;
 
 /// How long to wait for the server's answer to a code.
@@ -128,7 +128,18 @@ impl App {
     }
 
     fn server_set(&self) -> bool {
-        net::parse_server(&self.store.settings.group_server).is_ok()
+        group::server_for(&self.store.settings).is_some_and(|s| net::parse_server(s).is_ok())
+    }
+
+    /// Why Join a friend is greyed out.
+    fn friend_off_reason(&self) -> &'static str {
+        match group::server_for(&self.store.settings) {
+            None => "Riding with others is off. Turn it on in Settings > Connections",
+            Some(s) if net::parse_server(s).is_err() => {
+                "The server address in Settings isn't valid"
+            }
+            Some(_) => "Not available right now",
+        }
     }
 
     /// What a friend's code is, if the app is in a private ride: for the
@@ -637,7 +648,7 @@ impl App {
                 .on_disabled_hover_text(if server {
                     "Type the six letters and digits first"
                 } else {
-                    "Set a server on Home first"
+                    self.friend_off_reason()
                 });
             if (join.clicked() || (enter && ok)) && ok {
                 if let Some(code) = code {
@@ -647,14 +658,14 @@ impl App {
             if ui
                 .add_enabled(server && !looking, egui::Button::new("Ride with a friend"))
                 .on_hover_text("Start a private ride and get a code to give your friend")
-                .on_disabled_hover_text("Set a server on Home first")
+                .on_disabled_hover_text(self.friend_off_reason())
                 .clicked()
             {
                 self.friend_new();
             }
         });
         if !server {
-            ui.label(RichText::new("Needs a server (below)").color(theme::TEXT_FAINT));
+            ui.label(RichText::new(self.friend_off_reason()).color(theme::TEXT_FAINT));
         }
     }
 

@@ -459,25 +459,88 @@ fn the_words_never_say_riders_when_nothing_is_connected() {
 #[test]
 fn off_means_off_for_every_way_of_asking() {
     // Not joined (a solo ride): nothing, whatever the server and the ride.
-    assert_eq!(target(false, "wss://a.example", None, true), Target::Off);
+    assert_eq!(
+        target(false, Some("wss://a.example"), None, true),
+        Target::Off
+    );
     // Joined but no ride on a road.
-    assert_eq!(target(true, "wss://a.example", None, false), Target::Off);
-    // Joined, riding, but no server: no connection, and Home says so.
-    assert_eq!(target(true, "", None, true), Target::NoServer);
-    assert_eq!(target(true, "   ", None, true), Target::NoServer);
+    assert_eq!(
+        target(true, Some("wss://a.example"), None, false),
+        Target::Off
+    );
+    // The switch is off: no server to use, so no connection.
+    assert_eq!(target(true, None, None, true), Target::Off);
     assert!(matches!(
-        target(true, "http://x", None, true),
+        target(true, Some("http://x"), None, true),
         Target::BadServer(_)
     ));
     assert!(matches!(
-        target(true, "relay.example.com", None, true),
+        target(true, Some("relay.example.com"), None, true),
         Target::Ride(_)
     ));
-    // The benchmark's flag stands in for joining for one run.
+    // The benchmark's flag stands in for joining for one run, and for the
+    // switch too.
     assert!(matches!(
-        target(false, "", Some("ws://127.0.0.1:9100/v1"), true),
+        target(false, None, Some("ws://127.0.0.1:9100/v1"), true),
         Target::Ride(_)
     ));
+}
+
+#[test]
+fn an_empty_server_field_means_the_pedalmate_server() {
+    let mut s = Settings::default();
+    assert!(s.group_online);
+    assert_eq!(server_for(&s), Some(DEFAULT_SERVER));
+    assert!(net::parse_server(DEFAULT_SERVER).is_ok());
+    s.group_server = "   ".into();
+    assert_eq!(server_for(&s), Some(DEFAULT_SERVER));
+    // A typed address wins; clearing it goes back to the default.
+    s.group_server = " wss://rides.example.com ".into();
+    assert_eq!(server_for(&s), Some("wss://rides.example.com"));
+    s.group_server.clear();
+    assert_eq!(server_for(&s), Some(DEFAULT_SERVER));
+    // Both the lobby's and the ride's target follow it.
+    match target(true, server_for(&s), None, true) {
+        Target::Ride(u) => assert_eq!(Ok(u), net::parse_server(DEFAULT_SERVER)),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn the_switch_off_means_no_server_for_anyone() {
+    let s = Settings {
+        group_online: false,
+        group_server: "wss://rides.example.com".into(),
+        ..Settings::default()
+    };
+    assert_eq!(server_for(&s), None);
+    assert_eq!(target(true, server_for(&s), None, true), Target::Off);
+    // --relay is for testing and still wins.
+    assert!(matches!(
+        target(false, server_for(&s), Some("ws://127.0.0.1:9100/v1"), true),
+        Target::Ride(_)
+    ));
+}
+
+#[test]
+fn an_old_state_file_gets_the_default_server_with_the_switch_on() {
+    let old = r#"{"group_server": "", "rider_name": "Sam"}"#;
+    let s: Settings = serde_json::from_str(old).unwrap();
+    assert!(s.group_online);
+    assert_eq!(server_for(&s), Some(DEFAULT_SERVER));
+    // Neither field at all.
+    let s: Settings = serde_json::from_str("{}").unwrap();
+    assert!(s.group_online);
+    assert_eq!(server_for(&s), Some(DEFAULT_SERVER));
+    // A round trip keeps both.
+    let own = Settings {
+        group_online: false,
+        group_server: "wss://rides.example.com".into(),
+        ..Settings::default()
+    };
+    let back: Settings = serde_json::from_str(&serde_json::to_string(&own).unwrap()).unwrap();
+    assert!(!back.group_online);
+    assert_eq!(back.group_server, "wss://rides.example.com");
 }
 
 #[test]
@@ -495,7 +558,7 @@ fn a_solo_ride_never_starts_or_dials_anything() {
     let mut link = Link::default();
     // A ride, many frames, the server set and written down: still off.
     for _ in 0..300 {
-        let t = target(false, &settings.group_server, None, true);
+        let t = target(false, server_for(&settings), None, true);
         link.sync(&t, &routes[0], || true, &settings, &dir, None, noop_wake);
         std::thread::sleep(Duration::from_millis(1));
     }
@@ -506,10 +569,13 @@ fn a_solo_ride_never_starts_or_dials_anything() {
         matches!(listener.accept(), Err(e) if e.kind() == std::io::ErrorKind::WouldBlock),
         "something connected"
     );
-    // The same joined but with no server set.
-    let on = Settings::default();
+    // The same joined but with riding with others switched off.
+    let on = Settings {
+        group_online: false,
+        ..Settings::default()
+    };
     for _ in 0..50 {
-        let t = target(true, &on.group_server, None, true);
+        let t = target(true, server_for(&on), None, true);
         link.sync(&t, &routes[0], || true, &on, &dir, None, noop_wake);
     }
     assert_eq!(link.threads_started, 0);
@@ -687,7 +753,7 @@ impl App {
 
     /// One frame: tell the link where we are, take in what arrived.
     fn frame(&mut self, server: &str) {
-        let t = target(true, server, None, true);
+        let t = target(true, Some(server), None, true);
         let road = self.route.is_reversed();
         let sample = sample_for(
             two_way::forward_pos(self.pos, self.route.length, road),
@@ -971,7 +1037,7 @@ fn the_ride_going_on_means_the_link_leaving_and_riders_going() {
         .names()
         == ["Blake"]));
     // Alex finishes the ride (no longer riding a route): disconnects.
-    let t = target(true, &server, None, false);
+    let t = target(true, Some(&server), None, false);
     a.link
         .sync(&t, &a.route, || true, &a.settings, &a.dir, None, noop_wake);
     assert!(!a.link.active());
