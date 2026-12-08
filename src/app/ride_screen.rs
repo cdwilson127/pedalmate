@@ -767,7 +767,11 @@ impl App {
         }
         // The same tuck behind the rider you draft, if it saves more than
         // the pacer does.
-        if let Some(pack) = self.pack.filter(|_| self.store.settings.draft_others) {
+        // A workout takes no shelter, so no tuck either.
+        if let Some(pack) = self
+            .pack
+            .filter(|_| self.store.settings.draft_others && self.ride.mode != Mode::Workout)
+        {
             let behind = self
                 .ride
                 .companion_gap()
@@ -782,6 +786,8 @@ impl App {
                 mine += (pack.lateral - mine) * tuck;
             }
         }
+        // Others see a workout marker on you; so do you, on your own tag.
+        let shared_workout = self.group.active() && self.ride.on_workout();
         let mut riders = vec![Figure {
             key: crate::world::YOU,
             d: self.ride.route_pos(),
@@ -796,9 +802,10 @@ impl App {
             paint: Some(worn.frame),
             bike: Some(crate::group::bike_of(worn.bike)),
             look: crate::group::look_of(&worn),
-            tag: None,
+            tag: shared_workout.then(|| "You".to_string()),
             tag_alpha: None,
             bubble: None,
+            workout: shared_workout,
         }];
         if let Some(gap) = self.ride.companion_gap() {
             let (jersey, tag) = match &self.ride.companion {
@@ -831,6 +838,7 @@ impl App {
                 tag: Some(tag),
                 tag_alpha: None,
                 bubble: None,
+                workout: false,
             });
         }
         // The phone remote's Show/Hide riders button hides the others; your
@@ -1293,8 +1301,25 @@ impl App {
                         small.clone(),
                         Color32::from_gray(210),
                     );
+                    // The XP so far shares the line with the time left (the
+                    // notes about what is to come are on the HUD).
+                    let mut edge = right;
+                    if let Some(xp) = self.live_xp() {
+                        let said = painter.text(
+                            right + Vec2::new(0.0, h2 * 0.1),
+                            Align2::RIGHT_CENTER,
+                            if xp.earns {
+                                format!("Ride XP so far {}", crate::xp::fmt_xp(xp.earned))
+                            } else {
+                                "No XP on demo".to_string()
+                            },
+                            small.clone(),
+                            theme::ACCENT,
+                        );
+                        edge = Pos2::new(said.left() - 14.0, right.y);
+                    }
                     painter.text(
-                        right + Vec2::new(0.0, h2 * 0.1),
+                        edge + Vec2::new(0.0, h2 * 0.1),
                         Align2::RIGHT_CENTER,
                         format!("Workout left {}", fmt_dur(w.duration() - t)),
                         small.clone(),

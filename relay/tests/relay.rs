@@ -923,6 +923,36 @@ async fn kit_changes_are_limited_to_one_in_ten_seconds() {
     );
 }
 
+/// The "riding a workout" flag is the kit's last byte: the relay hands it on
+/// untouched, in the roster a late joiner gets and in a kit change.
+#[tokio::test]
+async fn the_workout_flag_in_a_kit_reaches_the_others() {
+    let addr = start(base()).await;
+    let mut a = Rider::connect(addr, "10.18.0.1").await;
+    // Ann says she is in a workout as she says hello.
+    let in_workout = Kit {
+        workout: true,
+        ..kit()
+    };
+    a.send(&Client::Hello(Hello::new(1, "Test A", Some(in_workout))))
+        .await;
+    assert!(matches!(a.next(5).await, Some(Server::Welcome(_))));
+    joined(a.join(open(91)).await);
+    let mut b = Rider::connect(addr, "10.18.0.2").await;
+    b.welcome(2, "Test B").await;
+    let roster = joined(b.join(open(91)).await);
+    let ann = roster.riders.iter().find(|r| r.name == "Test A").unwrap();
+    assert!(ann.kit.unwrap().workout, "the roster lost the flag");
+    // Her workout ends: she sends her kit without the flag.
+    a.send(&Client::SetKit(Some(kit()))).await;
+    let Server::KitChanged { kit: got, .. } =
+        b.until(|s| matches!(s, Server::KitChanged { .. })).await
+    else {
+        unreachable!()
+    };
+    assert!(!got.unwrap().workout);
+}
+
 #[tokio::test]
 async fn only_v1_is_served_and_health_answers_on_both_ports() {
     let addr = start(Config {

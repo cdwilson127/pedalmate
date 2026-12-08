@@ -51,6 +51,13 @@ button.on { background: var(--accent-soft); border-color: var(--accent); color: 
 .club canvas { width: 100%; aspect-ratio: 11 / 14; border-radius: 8px; display: block; }
 .club .views figure { margin: 0; }
 .club figcaption { font-size: 11px; color: var(--dim); margin-top: 3px; text-align: center; }
+.mlist { margin-top: 8px; width: 300px; background: #191c24cc; border-radius: 8px; padding: 4px 8px; font: 13px system-ui, sans-serif; color: #e8eaef; }
+.mrow { display: flex; align-items: center; gap: 8px; height: 22px; }
+.mrow i { width: 10px; height: 10px; border-radius: 3px; background: #1f4f9c; border: 1px solid #ffffff5a; }
+.mrow b { font-weight: 600; flex: 0 1 auto; }
+.mrow .mpill { font-size: 11px; color: #9ea5b2; border: 1px solid #9ea5b299; border-radius: 4px; padding: 0 4px; }
+.mrow em { margin-left: auto; font-style: normal; color: #9ea5b2; font-size: 12px; }
+.mrow u { text-decoration: none; font-weight: 600; width: 44px; text-align: right; }
 .club .chips { display: flex; gap: 4px; margin-top: 6px; }
 .club .chips i { width: 18px; height: 18px; border-radius: 4px; border: 1px solid #ffffff44; display: block; }
 .ugrid { grid-template-columns: 1fr; }
@@ -103,6 +110,7 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
       <button id="tab-mountains" role="tab">Mountains</button>
       <button id="tab-clubs" role="tab">Club kits</button>
       <button id="tab-unlocks" role="tab">Unlocks</button>
+      <button id="tab-marker" role="tab">Workout marker</button>
     </div>
 
     <div id="unlocks" hidden>
@@ -113,6 +121,13 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
         <div class="row"><label for="u-second">Second colour</label><input id="u-second" type="color" value="#f2f2f2"><output></output></div>
         <div class="row"><label for="u-frame">Frame paint</label><input id="u-frame" type="color" value="#c8322d"><output></output></div>
         <p class="note" id="u-note"></p>
+      </section>
+    </div>
+
+    <div id="marker" hidden>
+      <section>
+        <h2>Workout marker</h2>
+        <p class="note">How others see that a rider is in a workout: a marker on the name tag over the rider, and the same word in the riders list. Each option is drawn the app's way (type 12 px, black tag at 150/255 with 9 px corners) at 2x, over the rider from 6 m. The app uses the first option, the plainest.</p>
       </section>
     </div>
 
@@ -837,14 +852,16 @@ for (const b of document.querySelectorAll(".models button")) {
 $("scale-rider").addEventListener("change", (e) => { rig.visible = e.target.checked; });
 function setMode(m) {
   if (mode === "clubs" && m !== "clubs") clubsLeave();
-  if (mode === "unlocks" && m !== "unlocks") unlocksLeave();
+  if ((mode === "unlocks" || mode === "marker") && m !== mode) unlocksLeave();
   mode = m;
   $("tab-unlocks").classList.toggle("on", m === "unlocks");
+  $("tab-marker").classList.toggle("on", m === "marker");
   $("unlocks").hidden = m !== "unlocks";
-  $("unlockgrid").hidden = m !== "unlocks";
+  $("marker").hidden = m !== "marker";
+  $("unlockgrid").hidden = m !== "unlocks" && m !== "marker";
   $("tab-clubs").classList.toggle("on", m === "clubs");
   $("clubs").hidden = m !== "clubs";
-  $("wind-section").hidden = m === "clubs" || m === "unlocks";
+  $("wind-section").hidden = m === "clubs" || m === "unlocks" || m === "marker";
   $("clubgrid").hidden = m !== "clubs";
   $("tab-rider").classList.toggle("on", m === "rider");
   $("tab-scenery").classList.toggle("on", m === "scenery");
@@ -859,7 +876,7 @@ function setMode(m) {
     mtnOpen();
     return;
   }
-  if (m === "unlocks") {
+  if (m === "unlocks" || m === "marker") {
     for (const id of ["ride", "rider", "scenery", "mountains", "clubs"]) $(id).hidden = true;
     $("mgl").hidden = true; $("cams").hidden = true; $("gl").style.visibility = "hidden";
     unlocksOpen();
@@ -899,6 +916,7 @@ $("tab-scenery").addEventListener("click", () => setMode("scenery"));
 $("tab-mountains").addEventListener("click", () => setMode("mountains"));
 $("tab-clubs").addEventListener("click", () => setMode("clubs"));
 $("tab-unlocks").addEventListener("click", () => setMode("unlocks"));
+$("tab-marker").addEventListener("click", () => setMode("marker"));
 
 // ---- club kits: each club on a rider from behind and from the side ------
 let clubList = null, clubSaved = null;
@@ -966,6 +984,93 @@ function clubsLeave() {
   clubFloor.visible = false; controls.enabled = true;
   $("gl").style.visibility = "";
   camera.fov = 40; camera.updateProjectionMatrix();
+}
+
+
+// ---- workout marker: the options for showing a rider is in a workout -----
+// The name tag is drawn by the app over the 3D view (`world::name_tag`), so
+// here it is drawn over the rider's picture the same way: the app's 12 px
+// type, black at 150/255 on a rounded tag, 9 px corners. Orange is the app's
+// accent (240, 112, 40). Shown at 2x so the marker can be judged.
+const MARKER_OPTIONS = [
+  { id: "word", name: "Word on the tag", note: "The tag reads the name, then the word workout in the accent colour. Nothing new to learn, and the riders list says the same word." },
+  { id: "pill", name: "Pill beside the tag", note: "A small filled accent pill with the word workout, hugging the tag's right edge." },
+  { id: "bars", name: "Drawn bars", note: "Three small rising bars (like intervals) in the accent colour at the tag's left. No words, so it is less obvious to a new rider." },
+  { id: "ring", name: "Accent ring", note: "The tag gets an accent outline and nothing else. Quietest, and the least clear." },
+];
+const ACC = "rgb(240,112,40)";
+function roundRect(c, x, y, w, h, r) {
+  c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r);
+  c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath();
+}
+// Draw a name tag centred on (cx, cy) at `z` times the app's size.
+function markerTag(c, cx, cy, z, name, opt) {
+  c.font = `${12 * z}px system-ui, sans-serif`; c.textBaseline = "middle";
+  const nameW = c.measureText(name).width, word = "workout";
+  const wordW = c.measureText(word).width, gap = 5 * z;
+  let inner = nameW;
+  if (opt === "word") inner = nameW + gap + wordW;
+  if (opt === "bars") inner = nameW + gap + 11 * z;
+  const h = 12 * z * 1.2 + 6 * z, w = inner + 14 * z;
+  let x = cx - w / 2;
+  const y = cy - h / 2;
+  c.fillStyle = "rgba(0,0,0,0.588)"; roundRect(c, x, y, w, h, 9 * z); c.fill();
+  if (opt === "ring") { c.strokeStyle = ACC; c.lineWidth = 1.5 * z; roundRect(c, x + 0.75 * z, y + 0.75 * z, w - 1.5 * z, h - 1.5 * z, 9 * z); c.stroke(); }
+  let tx = x + 7 * z;
+  c.fillStyle = "#fff"; c.textAlign = "left"; c.fillText(name, tx, cy);
+  tx += nameW + gap;
+  if (opt === "word") { c.fillStyle = ACC; c.fillText(word, tx, cy); }
+  if (opt === "bars") {
+    c.fillStyle = ACC;
+    for (let i = 0; i < 3; i++) { const bh = (4 + i * 2.5) * z; c.fillRect(tx + i * 4 * z, cy + 5 * z - bh, 3 * z, bh); }
+  }
+  if (opt === "pill") {
+    c.font = `${10 * z}px system-ui, sans-serif`;
+    const pw = c.measureText(word).width + 10 * z, ph = 15 * z, px = x + w + 3 * z;
+    c.fillStyle = ACC; roundRect(c, px, cy - ph / 2, pw, ph, 7.5 * z); c.fill();
+    c.fillStyle = "#14161c"; c.fillText(word, px + 5 * z, cy + 0.5 * z);
+  }
+}
+// A little taller than the Unlocks crop, so the tag over the head is in it.
+const markerViews = () => ({ behind6: { ...VIEWS.behind6, aim: [0.05, 1.2, 0], h: 440 }, side6: { ...VIEWS.side6, aim: [0.1, 1.2, 0], h: 440 } });
+function markerRender() {
+  const grid = $("unlockgrid");
+  grid.innerHTML = "";
+  Object.assign(P, { cad: 0, crank: 90, tuck: 0, stand: 0, effort: 1, lean: 0, grade: 0 });
+  jersey = rgbOf("#1f4f9c"); paint = rgbOf("#c8322d");
+  patU.uJersey.value.set(...jersey); patU.uSecond.value.set(...rgbOf("#f2f2f2"));
+  const shots = [["behind6", "Ann", "From behind, 6 m (2x)"], ["side6", "Ben", "From the side, 6 m (2x)"]];
+  const options = [{ id: "none", name: "Today (no marker)", note: "The name tag as it is now, for comparison." }, ...MARKER_OPTIONS];
+  for (const o of options) {
+    const el = document.createElement("div"); el.className = "ucard";
+    el.innerHTML = `<h3>${o.name}<span class="why">${o.note}</span></h3><div class="urow"></div>`;
+    const row = el.querySelector(".urow");
+    for (const [k, nm, cap] of shots) {
+      const v = markerViews()[k];
+      const fig = document.createElement("figure"); const cv = document.createElement("canvas");
+      fig.appendChild(cv); fig.insertAdjacentHTML("beforeend", `<figcaption>${cap}</figcaption>`);
+      row.appendChild(fig);
+      unlockView(cv, v, [1, 2], 0);
+      // Where the rider's head tag goes: 2 m above the ground, as the app puts it.
+      const p = new THREE.Vector3(0.05, 2.0, 0).project(camera);
+      // The shot was cut at zoom v.z; draw it again at twice that.
+      const w = v.w, h = v.h, big = document.createElement("canvas"); big.width = w * 2; big.height = h * 2;
+      const bc = big.getContext("2d"); bc.imageSmoothingEnabled = false;
+      bc.drawImage(cv, 0, 0, cv.width, cv.height, 0, 0, w * 2, h * 2);
+      cv.width = w * 2; cv.height = h * 2;
+      const c = cv.getContext("2d"); c.drawImage(big, 0, 0);
+      const cx = (p.x + 1) / 2 * w * 2, cy = (1 - p.y) / 2 * h * 2 - 6;
+      markerTag(c, cx, cy, 2, nm, o.id);
+    }
+    // The riders list's row, as the app's list shows it.
+    const list = document.createElement("div"); list.className = "mlist";
+    const rowHtml = (name, gap, w, workout) => `<div class="mrow"><i></i><b>${name}</b>${workout ? `<span class="mpill">${o.id === "none" ? "" : "workout"}</span>` : ""}<em>${w} W</em><u>${gap}</u></div>`;
+    list.innerHTML = rowHtml("You", "&#9654;", 210, false) + rowHtml("Ann", "+12 m", 195, o.id !== "none") + rowHtml("Ben", "-8 m", 240, false);
+    el.appendChild(list);
+    grid.appendChild(el);
+  }
+  wasm.set_bike_look(255, 0, 0); patU.uDesign.value = 0;
+  bodyMesh.visible = true; coarseMesh.visible = false;
 }
 
 // ---- unlocks: jersey designs, frames and wheels ---------------------------
@@ -1058,6 +1163,7 @@ function triText(frame, wheels) {
 }
 function unlocksRender() {
   clearTimeout(unlockTimer);
+  if (mode === "marker") { markerRender(); return; }
   const grid = $("unlockgrid");
   grid.innerHTML = "";
   Object.assign(P, { cad: 0, crank: 90, tuck: 0, stand: 0, effort: 1, lean: 0, grade: 0 });
@@ -1127,7 +1233,7 @@ function loop() {
   const dt = Math.min(0.05, (now - last) / 1000); last = now;
   time += dt;
   windU.uT.value = time;
-  if (mode === "clubs" || mode === "unlocks") return;
+  if (mode === "clubs" || mode === "unlocks" || mode === "marker") return;
   if (mode === "ride") rideTick(dt);
   if (P.cad > 0) { P.crank = (P.crank + P.cad / 60 * 360 * dt) % 360; $("crank").value = P.crank; $("crank-o").textContent = fmt.crank(P.crank); }
   resize();

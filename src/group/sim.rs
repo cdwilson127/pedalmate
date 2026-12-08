@@ -160,6 +160,7 @@ impl Crowd {
                             bike: Some(bike),
                             look,
                             club: 0,
+                            workout: false,
                         };
                         // About a third wear a club's kit, as they would
                         // arrive from the relay.

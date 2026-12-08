@@ -1318,6 +1318,43 @@ impl App {
     const AUTO_FINISH_SECS: f32 = 10.0;
 }
 
+/// A workout's XP so far and what is still to come (`App::live_xp`).
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+struct LiveXp {
+    /// False on a ride that earns nothing (the demo trainer).
+    earns: bool,
+    /// The ride's own lines so far, as `xp::ride_breakdown` adds them up.
+    earned: u64,
+    /// The XP for finishing the workout, while it is still to come.
+    finish_bonus: Option<u64>,
+    /// The "With others" bonus is in `earned` already.
+    with_others: bool,
+    /// Riding with others, and not yet near them long enough for the bonus.
+    others_pending: bool,
+}
+
+impl LiveXp {
+    /// What is still to come, in the rider's words (the XP so far is shown
+    /// apart).
+    fn notes(&self) -> Vec<String> {
+        if !self.earns {
+            return vec!["No XP on the demo trainer".to_string()];
+        }
+        let mut notes = Vec::new();
+        if let Some(xp) = self.finish_bonus {
+            notes.push(format!("+{xp} at the finish"));
+        }
+        let share = (crate::xp::WITH_OTHERS_SHARE * 100.0).round();
+        if self.with_others {
+            notes.push(format!("Includes +{share}% with others"));
+        } else if self.others_pending {
+            let mins = (crate::xp::WITH_OTHERS_SECS / 60.0).round();
+            notes.push(format!("+{share}% with others after {mins} min"));
+        }
+        notes
+    }
+}
+
 /// What a ride in progress adds up to for the awards, kept with the ride and
 /// saved in its summary.
 #[derive(Debug, Default, Clone, Copy)]

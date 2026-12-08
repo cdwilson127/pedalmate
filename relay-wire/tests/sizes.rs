@@ -47,7 +47,7 @@ fn snapshot_entry_is_17_bytes_and_says_so() {
 }
 
 #[test]
-fn the_longest_roster_entry_is_106_bytes() {
+fn the_longest_roster_entry_is_107_bytes() {
     // A name of 24 three-byte letters is the longest: 72 bytes.
     let name = "ก".repeat(24);
     assert_eq!(check_name(&name), Ok(()));
@@ -61,27 +61,27 @@ fn the_longest_roster_entry_is_106_bytes() {
         }))
     };
     let base = joined(vec![]);
-    assert_eq!(joined(vec![entry(1, &name)]) - base, 106);
-    assert_eq!(joined(vec![entry(1, &name), entry(2, &name)]) - base, 212);
+    assert_eq!(joined(vec![entry(1, &name)]) - base, 107);
+    assert_eq!(joined(vec![entry(1, &name), entry(2, &name)]) - base, 214);
     // RiderJoined is the type byte and the same entry.
-    assert_eq!(slen(&Server::RiderJoined(entry(1, &name))), 1 + 106);
-    // Without a kit: the full kit's 29 bytes less.
+    assert_eq!(slen(&Server::RiderJoined(entry(1, &name))), 1 + 107);
+    // Without a kit: the full kit's 30 bytes less.
     let bare = RosterEntry {
         kit: None,
         ..entry(1, &name)
     };
-    assert_eq!(slen(&Server::RiderJoined(bare)), 1 + 106 - 29);
-    // A full room of 100 at the longest is about 10 kB, sent once.
+    assert_eq!(slen(&Server::RiderJoined(bare)), 1 + 107 - 30);
+    // A full room of 100 at the longest is about 10.7 kB, sent once.
     let full: Vec<_> = (0..100).map(|i| entry(i, &name)).collect();
-    assert_eq!(joined(full) - base, 10_600);
+    assert_eq!(joined(full) - base, 10_700);
 }
 
 #[test]
-fn hello_is_at_most_121_bytes() {
+fn hello_fits_the_client_limit_with_8_to_spare() {
     let name = "ก".repeat(24);
     let longest = Client::Hello(Hello::new(u64::MAX, &name, Some(kit())));
-    assert_eq!(len(&longest), 119);
-    assert!(len(&longest) <= 121);
+    assert_eq!(len(&longest), 120);
+    assert_eq!(MAX_CLIENT_MSG - len(&longest), 8);
     assert_eq!(len(&Client::Hello(Hello::new(1, "Al", None))), 20);
 }
 
@@ -115,7 +115,7 @@ fn join_and_other_messages_stay_small() {
     });
     assert_eq!(len(&long_key), 70);
     assert!(join(ROUTE_ID_MAX + 1).encode().is_err());
-    assert_eq!(len(&Client::SetKit(Some(kit()))), 1 + 30);
+    assert_eq!(len(&Client::SetKit(Some(kit()))), 1 + 31);
     // 64 open-road rooms: about a kilobyte.
     let counts = Server::RoomCounts {
         open: (0..64)
@@ -133,10 +133,10 @@ fn join_and_other_messages_stay_small() {
 }
 
 #[test]
-fn the_kit_block_is_30_bytes() {
+fn the_kit_block_is_31_bytes() {
     assert_eq!(
         len(&Client::SetKit(Some(kit()))) - len(&Client::SetKit(None)),
-        29
+        30
     );
 }
 
@@ -177,5 +177,5 @@ fn joined_ends_with_the_room_code() {
     // The most a Joined is today: a full private room of 100 at the longest
     // names, with no place: 1 type + 2 slot + 2 riders + 1 place length +
     // 1 count, 10,600 of roster, 1 + 6 for the code.
-    assert_eq!(joined("k7m4px", 100), 1 + 2 + 2 + 1 + 1 + 10_600 + 1 + 6);
+    assert_eq!(joined("k7m4px", 100), 1 + 2 + 2 + 1 + 1 + 10_700 + 1 + 6);
 }

@@ -4,7 +4,7 @@
 use crate::reader::{put_block, put_str, Reader};
 use crate::{route_ref as rr, DecodeError, EncodeError, ROUTE_ID_MAX};
 
-/// How a rider looks. 30 bytes on the wire today (length byte included).
+/// How a rider looks. 31 bytes on the wire today (length byte included).
 /// Helmets and anything else added later go at the end.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Kit {
@@ -29,7 +29,14 @@ pub struct Kit {
     /// this app does not know is drawn deep). None: the sender did not say
     /// (an older app), so the wheels the frame has always had.
     pub wheels: Option<u8>,
+    /// The rider is riding a workout now (a set of intervals on the road,
+    /// not a free ride). Sent as a flags byte, bit 0, after the wheels: an
+    /// older app skips it, and a kit without it reads as not in a workout.
+    pub workout: bool,
 }
+
+/// The flags byte's bits.
+const FLAG_WORKOUT: u8 = 1;
 
 impl Kit {
     /// A kit block: length 0 is no kit.
@@ -48,6 +55,7 @@ impl Kit {
                 out.push(k.design);
                 out.extend_from_slice(&k.second);
                 out.push(k.wheels.unwrap_or(crate::WHEELS_FRAME_DEFAULT));
+                out.push(if k.workout { FLAG_WORKOUT } else { 0 });
             }
             Ok(())
         })
@@ -86,6 +94,9 @@ impl Kit {
             kit.second = b.rgb()?;
             let wheels = b.u8()?;
             kit.wheels = (wheels != crate::WHEELS_FRAME_DEFAULT).then_some(wheels);
+        }
+        if b.remaining() >= 1 {
+            kit.workout = b.u8()? & FLAG_WORKOUT != 0;
         }
         Ok(Some(kit))
     }

@@ -133,6 +133,7 @@ fn a_snapshot_puts_named_riders_with_their_kit_on_the_road() {
         tag: None,
         tag_alpha: None,
         bubble: None,
+        workout: false,
     };
     let figs = r.figures(250.0, &like, true);
     let by_key = |k: u32| {
@@ -559,7 +560,16 @@ fn a_solo_ride_never_starts_or_dials_anything() {
     // A ride, many frames, the server set and written down: still off.
     for _ in 0..300 {
         let t = target(false, server_for(&settings), None, true);
-        link.sync(&t, &routes[0], || true, &settings, &dir, None, noop_wake);
+        link.sync(
+            &t,
+            &routes[0],
+            || true,
+            &settings,
+            &dir,
+            None,
+            false,
+            noop_wake,
+        );
         std::thread::sleep(Duration::from_millis(1));
     }
     assert_eq!(link.threads_started, 0);
@@ -576,7 +586,7 @@ fn a_solo_ride_never_starts_or_dials_anything() {
     };
     for _ in 0..50 {
         let t = target(true, server_for(&on), None, true);
-        link.sync(&t, &routes[0], || true, &on, &dir, None, noop_wake);
+        link.sync(&t, &routes[0], || true, &on, &dir, None, false, noop_wake);
     }
     assert_eq!(link.threads_started, 0);
     // No install id was even made: nothing about the rider was touched.
@@ -734,6 +744,8 @@ struct App {
     /// position within a metre holds the riders still (0) and does not depend
     /// on how promptly the samples arrive.
     speed: f64,
+    /// Riding a workout (sent in the kit).
+    workout: bool,
 }
 
 impl App {
@@ -754,6 +766,7 @@ impl App {
             pos,
             back: false,
             speed: 8.0,
+            workout: false,
         }
     }
 
@@ -777,6 +790,7 @@ impl App {
             &self.settings,
             &self.dir,
             Some(sample),
+            self.workout,
             noop_wake,
         );
         self.link
@@ -830,6 +844,113 @@ fn two_apps_on_the_same_road_see_each_other() {
     assert_eq!(a.link.operator(), "test relay");
     // One thread each, each started once.
     assert_eq!((a.link.threads_started, b.link.threads_started), (1, 1));
+}
+
+#[test]
+fn a_joined_workout_sends_samples_and_is_marked_for_the_others() {
+    let relay = start_relay();
+    let server = format!("ws://{}/v1", relay.addr);
+    let mut a = App::new("Test A", 1000.0);
+    let mut b = App::new("Test B", 1030.0);
+    (a.speed, b.speed) = (0.0, 0.0);
+    // A rides a workout, B a free ride, on the same road.
+    a.workout = true;
+    let seen = |apps: &[&mut App]| {
+        let in_a = apps[0].riders.listing();
+        let in_b = apps[1].riders.listing();
+        (in_a.len() == 1 && in_b.len() == 1).then(|| (in_a[0].workout, in_b[0].workout))
+    };
+    let mut flags = None;
+    let met = run_until(&mut [&mut a, &mut b], &server, 15, |apps| {
+        flags = seen(apps);
+        flags.is_some()
+    });
+    assert!(met, "A sees {:?}, B sees {:?}", a.names(), b.names());
+    // B sees A in a workout; A sees B on a free ride.
+    assert_eq!(flags, Some((false, true)));
+    // The workout's samples arrived: A is where A is, 30 m from B.
+    let gap_b = b.riders.listing()[0].d - 1030.0;
+    assert!((gap_b + 30.0).abs() < 1.0, "{gap_b}");
+    // The figure the renderer draws carries the mark too.
+    let like = crate::world::Figure {
+        key: 0,
+        d: 0.0,
+        back: false,
+        lateral: 0.0,
+        crank: 0.0,
+        speed: 0.0,
+        effort: 0.0,
+        pedalling: true,
+        jersey: eframe::egui::Color32::BLACK,
+        kit: None,
+        paint: None,
+        bike: None,
+        look: Default::default(),
+        tag: None,
+        tag_alpha: None,
+        bubble: None,
+        workout: false,
+    };
+    let figs = b.riders.figures(250.0, &like, true);
+    assert_eq!(figs.len(), 1);
+    assert!(figs[0].workout);
+    // The workout ends: the mark goes (the kit is resent after a pause).
+    a.workout = false;
+    let cleared = run_until(&mut [&mut a, &mut b], &server, 20, |apps| {
+        apps[1].riders.listing().iter().all(|l| !l.workout)
+    });
+    assert!(cleared, "the mark stayed after the workout");
+}
+
+#[test]
+fn only_a_route_ride_or_a_workout_joins_a_road_and_a_solo_workout_opens_no_socket() {
+    use crate::ride::Mode;
+    for (mode, begun, joins) in [
+        (Mode::Route, true, true),
+        (Mode::Workout, true, true),
+        (Mode::Route, false, false),
+        (Mode::Workout, false, false),
+        (Mode::Slope, true, false),
+        (Mode::HeartRate, true, false),
+    ] {
+        assert_eq!(rides_a_road(mode, begun), joins, "{mode:?} begun {begun}");
+    }
+    // A workout that was not joined on Home asks for no connection, however
+    // long it is ridden, and a listener nearby is never touched.
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let server = format!("ws://{}/v1", listener.local_addr().unwrap());
+    let settings = Settings {
+        group_server: server,
+        group_online: true,
+        ..Settings::default()
+    };
+    let routes = route::builtin();
+    let dir = scratch("solo-workout");
+    let mut link = Link::default();
+    for _ in 0..300 {
+        let t = target(
+            false,
+            server_for(&settings),
+            None,
+            rides_a_road(Mode::Workout, true),
+        );
+        assert_eq!(t, Target::Off);
+        link.sync(
+            &t,
+            &routes[0],
+            || true,
+            &settings,
+            &dir,
+            None,
+            true,
+            noop_wake,
+        );
+    }
+    assert_eq!(link.threads_started, 0);
+    assert!(!link.active());
+    assert!(matches!(listener.accept(), Err(e) if e.kind() == std::io::ErrorKind::WouldBlock));
+    assert!(!dir.join("install_id").exists());
 }
 
 #[test]
@@ -1046,8 +1167,16 @@ fn the_ride_going_on_means_the_link_leaving_and_riders_going() {
         == ["Blake"]));
     // Alex finishes the ride (no longer riding a route): disconnects.
     let t = target(true, Some(&server), None, false);
-    a.link
-        .sync(&t, &a.route, || true, &a.settings, &a.dir, None, noop_wake);
+    a.link.sync(
+        &t,
+        &a.route,
+        || true,
+        &a.settings,
+        &a.dir,
+        None,
+        false,
+        noop_wake,
+    );
     assert!(!a.link.active());
     assert_eq!(a.link.status(), Status::Off);
     // Blake is told Alex has gone.
@@ -1588,6 +1717,7 @@ fn like_figure() -> crate::world::Figure {
         tag: None,
         tag_alpha: None,
         bubble: None,
+        workout: false,
     }
 }
 

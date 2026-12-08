@@ -122,9 +122,13 @@ fn the_new_bytes_come_last_so_an_older_reader_finds_what_it_knows() {
     let mut old = vec![ty::SET_KIT, 24];
     old.extend(kit_bytes(k));
     assert_eq!(new[0], ty::SET_KIT);
-    assert_eq!(new[1] as usize, 24 + 5);
+    assert_eq!(new[1] as usize, 24 + 5 + 1);
     assert_eq!(&new[2..2 + 24], &old[2..], "the known bytes are unchanged");
-    assert_eq!(&new[26..], &[3, 22, 23, 24, 1], "design, second, wheels");
+    assert_eq!(
+        &new[26..],
+        &[3, 22, 23, 24, 1, 0],
+        "design, second, wheels, flags"
+    );
 }
 
 #[test]
@@ -368,6 +372,38 @@ fn a_reader_that_predates_the_room_code_ignores_it() {
     later.extend_from_slice(&[9, 9, 9]);
     match Server::decode(&later).unwrap() {
         Server::Joined(j) => assert_eq!(j.room_key, "k7m4px"),
+        m => panic!("{m:?}"),
+    }
+}
+
+/// The workout flag is the last byte of the kit block: an app from before it
+/// reads the same kit it always did, and a kit without it is not a workout.
+#[test]
+fn the_workout_flag_is_last_and_an_older_kit_is_not_a_workout() {
+    let k = Kit {
+        workout: true,
+        ..kit_with_design()
+    };
+    let new = Client::SetKit(Some(k)).encode().unwrap();
+    assert_eq!(new[1] as usize, 24 + 5 + 1);
+    assert_eq!(*new.last().unwrap(), 1, "flags, bit 0");
+    // Without the flags byte (a 29-byte block from the last release).
+    let mut old = vec![ty::SET_KIT, 29];
+    old.extend_from_slice(&new[2..2 + 29]);
+    match Client::decode(&old).unwrap() {
+        Client::SetKit(Some(got)) => {
+            assert!(!got.workout);
+            assert_eq!((got.design, got.wheels), (3, Some(1)));
+        }
+        m => panic!("{m:?}"),
+    }
+    // And the flag survives a round trip, with other bits ignored.
+    let back = Client::decode(&new).unwrap();
+    assert_eq!(back, Client::SetKit(Some(k)));
+    let mut odd = new.clone();
+    *odd.last_mut().unwrap() = 0b1111_1110;
+    match Client::decode(&odd).unwrap() {
+        Client::SetKit(Some(got)) => assert!(!got.workout),
         m => panic!("{m:?}"),
     }
 }

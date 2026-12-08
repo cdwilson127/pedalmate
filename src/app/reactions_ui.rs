@@ -130,7 +130,12 @@ impl App {
         let open = self.react.open && rule.is_ok();
         let resp = ui
             .add_enabled_ui(rule.is_ok(), |ui| {
-                ui.add(egui::Button::new("React").selected(open))
+                // Never wrap the word letter by letter when the row is full.
+                ui.add(
+                    egui::Button::new("React")
+                        .wrap_mode(egui::TextWrapMode::Extend)
+                        .selected(open),
+                )
             })
             .inner;
         let resp = match rule {

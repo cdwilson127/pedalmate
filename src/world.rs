@@ -467,6 +467,8 @@ pub struct Figure {
     /// A reaction showing over this rider: its words and how strongly
     /// (0 to 1), already worked out for time and distance.
     pub bubble: Option<(&'static str, f32)>,
+    /// Riding a workout: the tag says so (and shows even on your own rider).
+    pub workout: bool,
 }
 
 /// A rider's own kind of bike (`Figure::bike`).
@@ -904,7 +906,7 @@ impl World {
                         cv.flush();
                         let at = Pos2::new(g.x, g.y - 1.75 * s);
                         if let Some(tag) = &r.tag {
-                            name_tag(cv.painter, at, tag, c[2], r.tag_alpha);
+                            name_tag(cv.painter, at, tag, c[2], r.tag_alpha, r.workout);
                         }
                         let tag_alpha = if r.tag.is_some() {
                             r.tag_alpha.unwrap_or(1.0)
@@ -1078,8 +1080,16 @@ impl World {
 }
 
 /// A small rounded label over a rider's head. It fades with distance, or
-/// shows at `alpha` if the rider's list worked that out.
-pub fn name_tag(painter: &Painter, at: Pos2, text: &str, dist: f64, alpha: Option<f32>) {
+/// shows at `alpha` if the rider's list worked that out. A rider in a
+/// workout has the word "workout" after the name, in the accent colour.
+pub fn name_tag(
+    painter: &Painter,
+    at: Pos2,
+    text: &str,
+    dist: f64,
+    alpha: Option<f32>,
+    workout: bool,
+) {
     let fade = alpha
         .map(|a| a.clamp(0.0, 1.0))
         .unwrap_or_else(|| (1.0 - (dist as f32 - 60.0) / 120.0).clamp(0.0, 1.0));
@@ -1092,13 +1102,34 @@ pub fn name_tag(painter: &Painter, at: Pos2, text: &str, dist: f64, alpha: Optio
         font,
         Color32::from_white_alpha((240.0 * fade) as u8),
     );
-    let r = Rect::from_center_size(at, galley.size() + Vec2::new(14.0, 6.0));
+    let word = workout.then(|| {
+        painter.layout_no_wrap(
+            "workout".to_string(),
+            FontId::proportional(12.0),
+            crate::theme::ACCENT.gamma_multiply(fade),
+        )
+    });
+    let gap = 5.0;
+    let inner = galley.size()
+        + word
+            .as_ref()
+            .map_or(Vec2::ZERO, |w| Vec2::new(gap + w.size().x, 0.0));
+    let r = Rect::from_center_size(at, inner + Vec2::new(14.0, 6.0));
     painter.rect_filled(
         r,
         eframe::egui::CornerRadius::same(9),
         Color32::from_black_alpha((150.0 * fade) as u8),
     );
-    painter.galley(r.center() - galley.size() / 2.0, galley, Color32::WHITE);
+    let top_left = r.center() - inner / 2.0;
+    let name_w = galley.size().x;
+    painter.galley(top_left, galley, Color32::WHITE);
+    if let Some(w) = word {
+        painter.galley(
+            top_left + Vec2::new(name_w + gap, 0.0),
+            w,
+            crate::theme::ACCENT,
+        );
+    }
 }
 
 /// A reaction over a rider (`Figure::bubble`): a light rounded bubble with
