@@ -1,0 +1,20 @@
+[package]
+name = "bevy-road"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "GPU mode spike: the same stretch of road drawn with Bevy"
+
+# Its own workspace: not part of the app's build.
+[workspace]
+
+[dependencies]
+bevy = { version = "0.20.1", default-features = false, features = ["3d", "png"] }
+# For the shared scene and art loader (../wgpu-road/src/{scene,assets}.rs).
+glam = { version = "0.30", features = ["bytemuck"] }
+bytemuck = { version = "1", features = ["derive"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+gltf = { version = "1.4", default-features = false, features = ["import", "utils", "KHR_texture_transform"] }
+
+[profile.release]
+debug = 1
