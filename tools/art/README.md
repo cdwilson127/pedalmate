@@ -74,7 +74,16 @@ towns can be built from map data rather than modelled by hand.
     green a phase per frond or strand so they don't move together, blue
     leaf flutter (0 at the stem).
   - `python check_glb.py <out>/glb` lists each file's nodes, triangles,
-    materials and wind ranges, and fails on what a strict loader refuses.
+    materials and wind ranges, and checks it against the GPU renderer's
+    asset spec v1 (8 Dec 2026): ERROR for what the renderer won't load
+    (names `<kit>-<piece>.glb`, the LOD nodes, the sidecar
+    `<kit>-<piece>.json`, the triangle budget of the sidecar's kind,
+    textures as external 8-bit power-of-two PNGs by relative URI, COLOR_0
+    on every foliage LOD, more than 4 materials on a LOD), NOTE for the
+    spec's advice (2 materials a LOD, the origin at the base centre,
+    0.3 to 0.5 m sunk into slopes, the sidecar's size against the model).
+    The kits exported before the spec fail it: their textures are embedded
+    and they have no sidecars yet.
 - `blender/town.py`: `house(footprint, levels, style, seed, lod, front)`
   takes a map footprint (a polygon in metres), a level count and a style
   (`nz` weatherboard and corrugated iron, `brick`, `stone`) and returns the
