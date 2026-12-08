@@ -476,6 +476,12 @@ fn shadow_cascades(eye: V3, fwd: V3, sun: V3, res: f32) -> ([M4; 2], [f32; 2]) {
 /// Along the rays it reaches 40 m each way, for the long shadows of a low
 /// sun.
 const CLOSE_RADIUS: f32 = 1.8;
+/// How far along the sun's rays the close-up map reaches, each way (metres).
+const CLOSE_DEPTH: f32 = 40.0;
+/// How much wider a shadow's soft edge grows per metre from what casts it:
+/// the sun's own width (half a degree) and a little more, to sit with the
+/// softer shadows of the rest of the view.
+const SUN_SOFTNESS: f32 = 0.016;
 
 /// The sun's view of the few metres around `centre` (the middle of your
 /// rider), for the close-up shadow map, and the size of one of its texels.
@@ -488,7 +494,7 @@ fn close_cascade(centre: V3, sun: V3, res: f32) -> (M4, f32) {
     let view = look_at(add(centre, sun), centre, up);
     let r = CLOSE_RADIUS;
     (
-        mul(&ortho(-r, r, -r, r, -40.0, 40.0), &view),
+        mul(&ortho(-r, r, -r, r, -CLOSE_DEPTH, CLOSE_DEPTH), &view),
         2.0 * r / res.max(1.0),
     )
 }
@@ -1792,6 +1798,8 @@ struct GlState {
     /// Off-screen rendering is not possible here: draw straight to the screen.
     direct: bool,
     shadow_maps: Option<ShadowMaps>,
+    /// Reads a shadow map's depths rather than comparing them.
+    depth_sampler: Option<glow::Sampler>,
     /// Cloud shadows for the deck above the view, made once per frame.
     cloud_map: Option<Target>,
     cloud_map_failed: bool,
@@ -2198,6 +2206,9 @@ const UNIT_CARD_NORMAL: u32 = 10;
 const UNIT_CARD_DEPTH: u32 = 11;
 const UNIT_NOISE: u32 = 12;
 const UNIT_SM2: u32 = 13;
+/// The close-up map again, read as depths (through `depth_sampler`) to find
+/// how far a shadow lies from what casts it.
+const UNIT_SM2_DEPTH: u32 = 14;
 /// Width and height of the noise texture (texels): its pattern repeats
 /// every this many cells of the finest noise, 24 m of tarmac grain.
 const NOISE_SIZE: usize = 1024;
@@ -3819,6 +3830,7 @@ impl GlState {
             p.i1(gl, "u_sm0", UNIT_SM0 as i32);
             p.i1(gl, "u_sm1", UNIT_SM1 as i32);
             p.i1(gl, "u_sm2", UNIT_SM2 as i32);
+            p.i1(gl, "u_sm2_depth", UNIT_SM2_DEPTH as i32);
             p.i1(gl, "u_cloud_map", UNIT_CLOUD as i32);
             p.v3(gl, "u_cloud_box", self.cloud_box);
             p.i1(gl, "u_ground", UNIT_GROUND as i32);
@@ -3840,7 +3852,10 @@ impl GlState {
             match f.close_vp.filter(|_| strength > 0.0 && close > 4) {
                 Some((vp, texel)) => {
                     p.m4(gl, "u_lvp2", &vp);
-                    gl.uniform_4_f32(p.loc(gl, "u_sm2c"), 1.0, texel, 1.0 / close as f32, 0.0);
+                    // How much wider a shadow's soft edge grows per metre
+                    // from what casts it, as a share of the map's width.
+                    let spread = SUN_SOFTNESS / (2.0 * CLOSE_RADIUS);
+                    gl.uniform_4_f32(p.loc(gl, "u_sm2c"), 1.0, texel, 1.0 / close as f32, spread);
                 }
                 None => gl.uniform_4_f32(p.loc(gl, "u_sm2c"), 0.0, 0.0, 1.0, 0.0),
             }
@@ -4520,10 +4535,26 @@ impl GlState {
                     (UNIT_SM0, maps.tex[0]),
                     (UNIT_SM1, maps.tex[1]),
                     (UNIT_SM2, maps.tex[2]),
+                    (UNIT_SM2_DEPTH, maps.tex[2]),
                 ] {
                     gl.active_texture(glow::TEXTURE0 + unit);
                     gl.bind_texture(glow::TEXTURE_2D, Some(tex));
                 }
+                if self.depth_sampler.is_none() {
+                    if let Ok(smp) = gl.create_sampler() {
+                        for (k, v) in [
+                            (glow::TEXTURE_COMPARE_MODE, glow::NONE),
+                            (glow::TEXTURE_MIN_FILTER, glow::NEAREST),
+                            (glow::TEXTURE_MAG_FILTER, glow::NEAREST),
+                            (glow::TEXTURE_WRAP_S, glow::CLAMP_TO_EDGE),
+                            (glow::TEXTURE_WRAP_T, glow::CLAMP_TO_EDGE),
+                        ] {
+                            gl.sampler_parameter_i32(smp, k, v as i32);
+                        }
+                        self.depth_sampler = Some(smp);
+                    }
+                }
+                gl.bind_sampler(UNIT_SM2_DEPTH, self.depth_sampler);
             }
             gl.active_texture(glow::TEXTURE0 + UNIT_HEIGHT);
             gl.bind_texture(glow::TEXTURE_2D, self.height_tex);
@@ -4843,11 +4874,13 @@ impl GlState {
                 UNIT_SM0,
                 UNIT_SM1,
                 UNIT_SM2,
+                UNIT_SM2_DEPTH,
                 UNIT_CLOUD,
             ] {
                 gl.active_texture(glow::TEXTURE0 + unit);
                 gl.bind_texture(glow::TEXTURE_2D, None);
             }
+            gl.bind_sampler(UNIT_SM2_DEPTH, None);
             gl.active_texture(glow::TEXTURE0);
             gl.bind_texture(glow::TEXTURE_2D, None);
             gl.depth_mask(true);

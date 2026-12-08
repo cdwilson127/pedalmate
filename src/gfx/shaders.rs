@@ -157,8 +157,10 @@ uniform sampler2DShadow u_sm1;
 uniform mat4 u_lvp0;
 uniform mat4 u_lvp1;
 // The close-up map around your rider: on (0 or 1), texel size, 1 / its
-// size in texels.
+// size in texels, and how much a soft edge widens per metre from what casts
+// it (as a share of the map); and its depths, read as they are.
 uniform sampler2DShadow u_sm2;
+uniform sampler2D u_sm2_depth;
 uniform mat4 u_lvp2;
 uniform vec4 u_sm2c;
 // Shadow strength, world size of a texel in each cascade, 1 / resolution.
@@ -250,7 +252,24 @@ float sm_close(vec3 p, vec3 n) {
     vec4 c = u_lvp2 * vec4(p + n * u_sm2c.y * k, 1.0);
     if (max(abs(c.x), abs(c.y)) >= 1.0 || abs(c.z) >= 1.0) return 1.0;
     vec3 s = c.xyz * 0.5 + 0.5;
-    return sm_pcf(u_sm2, vec3(s.xy, s.z - 0.00005), 1.5 * u_sm2c.z);
+    // How far, along the rays, what casts the shadow is: the soft edge
+    // widens with it, as the sun's does (sharp where the tyres touch, soft
+    // round the shadow of the head).
+    const vec2 SEARCH[8] = vec2[8](vec2(-0.94, -0.4), vec2(0.94, 0.34), vec2(-0.3, 0.95),
+        vec2(0.34, -0.9), vec2(-0.7, 0.55), vec2(0.7, -0.5), vec2(0.55, 0.8), vec2(-0.5, -0.8));
+    float reach = 0.05 * u_sm2c.w / 0.016;   // 5 cm, as a share of the map
+    float sum = 0.0, found = 0.0;
+    float d0 = texture(u_sm2_depth, s.xy).r;
+    if (d0 < s.z - 0.00005) { sum += d0; found += 1.0; }
+    for (int i = 0; i < 8; i++) {
+        float d = texture(u_sm2_depth, s.xy + SEARCH[i] * reach).r;
+        if (d < s.z - 0.00005) { sum += d; found += 1.0; }
+    }
+    if (found == 0.0) return 1.0;
+    // Depths span the map's 80 m along the rays (`CLOSE_DEPTH` each way).
+    float metres = (s.z - sum / found) * 80.0;
+    float r = max(metres * u_sm2c.w, 1.5 * u_sm2c.z);
+    return sm_pcf(u_sm2, vec3(s.xy, s.z - 0.00005), r);
 }
 // Sunlight reaching `p` (0 in shadow): two cascades around the camera,
 // and the close-up map around your rider.
