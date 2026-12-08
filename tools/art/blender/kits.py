@@ -593,4 +593,5 @@ def main():
      'jungle-scene': jungle_scene, 'town-map': town_map, 'trees-close': trees_close}[L.WHAT]()
 
 
-main()
+if __name__ == '__main__':  # blender -P runs it as __main__; try_pieces.py imports its lists
+    main()
