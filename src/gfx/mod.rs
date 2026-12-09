@@ -1618,6 +1618,9 @@ struct Targets {
     w: i32,
     h: i32,
     samples: i32,
+    /// The samples asked for when these were made (`samples` may be fewer:
+    /// the driver could not do more).
+    asked: i32,
     /// Floating point colour; otherwise the scene shaders encode for the
     /// screen themselves.
     hdr: bool,
@@ -3825,6 +3828,7 @@ impl GlState {
                 w,
                 h,
                 samples,
+                asked: samples,
                 hdr,
                 scene_fbo,
                 resolve_fbo: resolved.fbo,
@@ -3890,8 +3894,9 @@ impl GlState {
         unsafe {
             let samples = g.msaa().min(gl.get_parameter_i32(glow::MAX_SAMPLES).max(0));
             if let Some(t) = &self.targets {
-                // Fewer samples than asked for means the driver could not do more.
-                if t.w == w && t.h == h && t.samples <= samples {
+                // Made for this size and these samples (even if the driver
+                // could not do as many, which trying again would not change).
+                if t.w == w && t.h == h && t.asked == samples {
                     return;
                 }
             }
@@ -3907,7 +3912,8 @@ impl GlState {
                 }
                 // Drain errors from failed attempts so they are not blamed on egui.
                 Self::drain_errors(gl);
-                if let Ok(t) = Self::make_targets(gl, w, h, s, hdr) {
+                if let Ok(mut t) = Self::make_targets(gl, w, h, s, hdr) {
+                    t.asked = samples;
                     self.targets = Some(t);
                     break;
                 }
