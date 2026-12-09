@@ -853,6 +853,17 @@ impl App {
                         .changed()
                 },
             );
+            changed |= row(
+                ui,
+                "Frame rate counter",
+                "Frames a second and the time each frame takes, measured on this \
+                 computer, under the panel on the left of the 3D view. Press F while riding \
+                 to switch it on or off.",
+                |ui| {
+                    ui.checkbox(&mut s.show_fps, "Show it over the 3D view")
+                        .changed()
+                },
+            );
         });
         card(ui, "Sky", |ui| {
             changed |= row(ui, "Time of day", "", |ui| {

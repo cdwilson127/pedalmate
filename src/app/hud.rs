@@ -13,6 +13,9 @@ const RADIUS: f32 = 14.0;
 /// Height of the strip with the map and the profile.
 const STRIP_H: f32 = 98.0;
 
+/// The size of the frame rate counter.
+const FPS_SIZE: Vec2 = Vec2::new(186.0, 46.0);
+
 /// One line of the banner in the middle: text, size, colour, emphasised.
 type Line = (String, f32, Color32, bool);
 
@@ -27,6 +30,8 @@ pub(super) struct HudPlan {
     profile: Rect,
     banner: Option<Rect>,
     warning: Option<Rect>,
+    /// The frame rate counter, when it is switched on.
+    fps: Option<Rect>,
 }
 
 impl HudPlan {
@@ -40,6 +45,7 @@ impl HudPlan {
         ];
         g.extend(self.banner.map(|b| (b, RADIUS)));
         g.extend(self.warning.map(|w| (w, 10.0)));
+        g.extend(self.fps.map(|f| (f, 10.0)));
         g
     }
 }
@@ -298,7 +304,14 @@ impl App {
                 Vec2::new(w, h),
             )
         });
+        // The frame rate counter, under the panel on the left (over its
+        // foot on a window too short for both).
+        let fps = self.store.settings.show_fps.then(|| {
+            let y = (left.bottom() + 8.0).min(strip_top - 8.0 - FPS_SIZE.y);
+            Rect::from_min_size(Pos2::new(left.left(), y), FPS_SIZE)
+        });
         HudPlan {
+            fps,
             controls,
             left,
             right,
@@ -357,6 +370,39 @@ impl App {
         if let Some(r) = plan.warning {
             self.trainer_warning(&painter, r);
         }
+        if let Some(r) = plan.fps {
+            self.hud_fps(&painter, r);
+        }
+    }
+
+    /// The frame rate counter: frames a second, then the average and the
+    /// slowest frame time over the last half second.
+    fn hud_fps(&self, painter: &egui::Painter, r: Rect) {
+        let Some(m) = self.frame_rate.shown else {
+            return;
+        };
+        let x = r.left() + 12.0;
+        painter.text(
+            Pos2::new(x, r.center().y),
+            Align2::LEFT_CENTER,
+            format!("{:.0}", m.fps),
+            theme::bold(22.0),
+            Color32::WHITE,
+        );
+        painter.text(
+            Pos2::new(x + 44.0, r.top() + 8.0),
+            Align2::LEFT_TOP,
+            "fps",
+            theme::medium(12.0),
+            theme::TEXT_DIM,
+        );
+        painter.text(
+            Pos2::new(x + 44.0, r.bottom() - 8.0),
+            Align2::LEFT_BOTTOM,
+            format!("{:.1} ms · slowest {:.1}", m.avg_ms, m.worst_ms),
+            theme::regular(11.5),
+            theme::TEXT_DIM,
+        );
     }
 
     /// Left panel: power with its zone, target, cadence and heart rate.
@@ -752,5 +798,115 @@ fn banner_font(size: f32, strong: bool) -> FontId {
         theme::semibold(size)
     } else {
         theme::regular(size)
+    }
+}
+
+/// What the frame rate counter shows, worked out every half second.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct FrameReading {
+    pub(super) fps: f32,
+    pub(super) avg_ms: f32,
+    pub(super) worst_ms: f32,
+}
+
+/// Frame times gathered for the frame rate counter. A frame more than a
+/// second after the last (the window hidden, or the app idle on another tab)
+/// starts afresh, so the wait is not counted as a slow frame.
+#[derive(Debug, Default)]
+pub(super) struct FrameRate {
+    last: Option<std::time::Instant>,
+    frames: u32,
+    secs: f32,
+    worst: f32,
+    pub(super) shown: Option<FrameReading>,
+}
+
+impl FrameRate {
+    /// How often the reading changes, in seconds: often enough to follow,
+    /// slow enough to read.
+    const EVERY: f32 = 0.5;
+
+    /// A frame began at `now`.
+    pub(super) fn frame(&mut self, now: std::time::Instant) {
+        let Some(last) = self.last.replace(now) else {
+            return;
+        };
+        let dt = now.duration_since(last).as_secs_f32();
+        if dt > 1.0 {
+            *self = FrameRate {
+                last: Some(now),
+                ..Default::default()
+            };
+            return;
+        }
+        self.frames += 1;
+        self.secs += dt;
+        self.worst = self.worst.max(dt);
+        if self.secs >= Self::EVERY {
+            self.shown = Some(FrameReading {
+                fps: self.frames as f32 / self.secs,
+                avg_ms: self.secs * 1000.0 / self.frames as f32,
+                worst_ms: self.worst * 1000.0,
+            });
+            (self.frames, self.secs, self.worst) = (0, 0.0, 0.0);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    /// Frames `ms` apart from `t`, `n` of them; gives the last one's time.
+    fn feed(f: &mut FrameRate, mut t: Instant, ms: &[u64]) -> Instant {
+        for &m in ms {
+            t += Duration::from_millis(m);
+            f.frame(t);
+        }
+        t
+    }
+
+    #[test]
+    fn counts_frames_a_second_every_half_second() {
+        let mut f = FrameRate::default();
+        let t = Instant::now();
+        f.frame(t);
+        // 20 ms frames: nothing until half a second has gone by.
+        let t = feed(&mut f, t, &[20; 24]);
+        assert_eq!(f.shown, None);
+        feed(&mut f, t, &[20]);
+        let m = f.shown.unwrap();
+        assert!((m.fps - 50.0).abs() < 0.01, "{m:?}");
+        assert!((m.avg_ms - 20.0).abs() < 0.01);
+        assert!((m.worst_ms - 20.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn shows_the_slowest_frame() {
+        let mut f = FrameRate::default();
+        let t = Instant::now();
+        f.frame(t);
+        let mut gaps = vec![16; 30];
+        gaps[10] = 60;
+        feed(&mut f, t, &gaps);
+        let m = f.shown.unwrap();
+        assert!((m.worst_ms - 60.0).abs() < 0.01, "{m:?}");
+        // Shown when half a second is up: 29 frames in 0.508 s.
+        assert!((m.fps - 29.0 / 0.508).abs() < 0.01, "{m:?}");
+    }
+
+    #[test]
+    fn a_long_wait_is_not_a_slow_frame() {
+        let mut f = FrameRate::default();
+        let t = Instant::now();
+        f.frame(t);
+        let t = feed(&mut f, t, &[16; 10]);
+        // Away on another tab for 3 s, then back to 60 a second.
+        let t = feed(&mut f, t, &[3000]);
+        feed(&mut f, t, &[16; 32]);
+        let m = f.shown.unwrap();
+        assert!(m.worst_ms < 17.0, "{m:?}");
+        assert!((m.fps - 62.5).abs() < 0.01, "{m:?}");
     }
 }
