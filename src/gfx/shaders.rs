@@ -182,11 +182,31 @@ vec3 sky_color(vec3 d) {
     return c;
 }
 
-// Cloud cover (0..1) at a world position on the cloud deck.
+// Cloud cover (0..1) at a world position on the cloud deck: the large
+// noise `fbm(q * 0.0009)` with finer noise added, through a smoothstep.
+// The large noise is summed octave by octave, as `fbm` does; the octaves
+// still to come and the finer noise can move it only so far, so once it is
+// sure to be clear sky (or solid cloud) the rest is skipped. The answer is
+// the same, for less work over most of the sky.
 float cloud_cover(vec2 q) {
     q += u_time * vec2(6.0, 2.0);
-    float v = fbm(q * 0.0009) + 0.26 * (fbm3(q * 0.0042 + 7.3) - 0.5);
-    return smoothstep(0.57 - u_clouds * 0.43, 0.8 - u_clouds * 0.33, v);
+    float lo = 0.57 - u_clouds * 0.43;
+    float hi = 0.8 - u_clouds * 0.33;
+    vec2 p = q * 0.0009;
+    float s = 0.0;
+    float a = 0.5;
+    float left = 0.96875;   // the weight of the octaves still to come
+    for (int i = 0; i < 5; i++) {
+        s += a * vnoise(p);
+        p = p * 2.03 + vec2(17.1, 9.2);
+        left -= a;
+        a *= 0.5;
+        // The finer noise adds at most 0.13 either way.
+        if ((s + left) / 0.96875 + 0.131 < lo) return 0.0;
+        if (s / 0.96875 - 0.131 > hi) return 1.0;
+    }
+    float v = s / 0.96875 + 0.26 * (fbm3(q * 0.0042 + 7.3) - 0.5);
+    return smoothstep(lo, hi, v);
 }
 // How much sun gets through the cloud deck at `q` (from `cloud_q`).
 float cloud_light(vec2 q) {
@@ -1514,15 +1534,23 @@ void main() {
         vec3 rbed = behind(ruv);
         if (rbed.y > v_pos.y) { ruv = uv; rbed = bed; }
         float thick = length(rbed - v_pos);
-        vec3 seen = texture(u_scene, ruv).rgb;
-        // Shallows are clear and turquoise; depth swallows the light.
-        vec3 shallow = seen * mix(vec3(1.0), vec3(0.55, 0.9, 0.85), clamp(thick * 0.5, 0.0, 1.0));
-        body = mix(shallow, body, 1.0 - exp(-thick * mix(0.35, 0.22, u_sea)));
-        // Foam where waves meet the shore.
-        float lap = sin(depth * 5.0 - u_time * 1.6 + fbm3(w * 0.2) * 6.0) * 0.5 + 0.5;
-        foam = (1.0 - smoothstep(0.0, 0.5 + 0.9 * u_sea, depth)) * (0.35 + 0.65 * lap);
-        foam += u_sea * (1.0 - smoothstep(0.0, 2.6, depth)) * smoothstep(0.55, 0.8, vnoise(w * 0.9 + u_time * 0.3)) * 0.6;
-        foam = clamp(foam, 0.0, 1.0) * smoothstep(0.0, 0.06, depth);
+        // Shallows are clear and turquoise; depth swallows the light. Where
+        // less than a ten-thousandth of what lies beneath gets through
+        // (most of the water seen), it is not read.
+        float murk = 1.0 - exp(-thick * mix(0.35, 0.22, u_sea));
+        if (murk < 0.9999) {
+            vec3 seen = texture(u_scene, ruv).rgb;
+            vec3 shallow = seen * mix(vec3(1.0), vec3(0.55, 0.9, 0.85), clamp(thick * 0.5, 0.0, 1.0));
+            body = mix(shallow, body, murk);
+        }
+        // Foam where waves meet the shore: none further out than it reaches
+        // (1.4 m deep on a lake, 2.6 m on the sea), so nothing to work out.
+        if (depth < max(0.5 + 0.9 * u_sea, 2.6 * u_sea)) {
+            float lap = sin(depth * 5.0 - u_time * 1.6 + fbm3(w * 0.2) * 6.0) * 0.5 + 0.5;
+            foam = (1.0 - smoothstep(0.0, 0.5 + 0.9 * u_sea, depth)) * (0.35 + 0.65 * lap);
+            foam += u_sea * (1.0 - smoothstep(0.0, 2.6, depth)) * smoothstep(0.55, 0.8, vnoise(w * 0.9 + u_time * 0.3)) * 0.6;
+            foam = clamp(foam, 0.0, 1.0) * smoothstep(0.0, 0.06, depth);
+        }
     }
     vec3 r = reflect(vdir, n);
     r.y = abs(r.y);
