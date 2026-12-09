@@ -532,6 +532,23 @@ impl Ride {
         matches!(self.mode, Mode::Route | Mode::Slope) || self.ascent >= 0.5
     }
 
+    /// What comes after workout step `i`, for the screens and the phone:
+    /// "Next: 3 min at 150 W, 90 rpm" or "Next: 5 min free ride". None
+    /// after the last step.
+    pub fn next_step(&self, i: usize, ftp: f32) -> Option<String> {
+        let n = self.segs.get(i + 1)?;
+        let text = if n.free {
+            format!("Next: {} free ride", workout::fmt_dur(n.secs))
+        } else {
+            format!(
+                "Next: {} at {:.0} W",
+                workout::fmt_dur(n.secs),
+                n.from * self.intensity * ftp
+            )
+        };
+        Some(n.with_cadence(text, ", "))
+    }
+
     pub fn target_watts(&self, ftp: f32) -> Option<f32> {
         if self.mode == Mode::HeartRate {
             return self.hr_control.power.map(f32::round);
@@ -1424,6 +1441,24 @@ mod tests {
         // Every sample survives being read back.
         let back = crate::activity::parse_tcx(xml).unwrap();
         assert_eq!(back.samples.len(), ride.samples.len());
+    }
+
+    #[test]
+    fn next_step_reads_the_same_everywhere() {
+        let mut ride = Ride::new(Mode::Workout, Some(lap_workout()), None);
+        // After the ramp: the first effort, with its cadence.
+        assert_eq!(
+            ride.next_step(0, 200.0).as_deref(),
+            Some("Next: 30s at 240 W, 100 rpm")
+        );
+        // Harder or easier rides the watts with it.
+        ride.intensity = 1.1;
+        assert_eq!(
+            ride.next_step(4, 200.0).as_deref(),
+            Some("Next: 1 min at 132 W")
+        );
+        // Nothing after the last step.
+        assert_eq!(ride.next_step(5, 200.0), None);
     }
 
     #[test]
