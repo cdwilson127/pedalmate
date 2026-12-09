@@ -803,11 +803,11 @@ impl App {
             changed |= row(
                 ui,
                 "Frame rate",
-                "30 fps is smooth enough for riding and halves the work.",
+                "30 FPS is smooth enough for riding and halves the work.",
                 |ui| {
                     ui.horizontal(|ui| {
                         let mut c = false;
-                        for (fps, label) in [(30, "30 fps"), (60, "60 fps"), (0, "Screen rate")] {
+                        for (fps, label) in [(30, "30 FPS"), (60, "60 FPS"), (0, "Screen rate")] {
                             c |= ui.radio_value(&mut s.fps_limit, fps, label).changed();
                         }
                         c
@@ -845,11 +845,18 @@ impl App {
             changed |= row(
                 ui,
                 "Screen",
-                "Pedalling isn't keyboard or mouse input, so without this the screen can \
-                 dim or lock mid-ride. Pausing, finishing or ten minutes without pedalling \
-                 lets it sleep as usual.",
+                "Pausing, finishing or ten minutes without pedalling lets it sleep as usual.",
                 |ui| {
                     ui.checkbox(&mut s.keep_awake, "Keep the screen awake while riding")
+                        .changed()
+                },
+            );
+            changed |= row(
+                ui,
+                "Frame rate counter",
+                "Press F while riding to switch it on or off.",
+                |ui| {
+                    ui.checkbox(&mut s.show_fps, "Show it over the 3D view")
                         .changed()
                 },
             );

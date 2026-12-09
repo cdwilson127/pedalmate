@@ -267,6 +267,8 @@ pub struct App {
     last_route_pos: f64,
     /// When this frame's `logic` started and the last `ui` ended.
     frame_marks: (Option<Instant>, Option<Instant>),
+    /// Frames a second and frame times, for the counter over the 3D view.
+    frame_rate: hud::FrameRate,
     /// How much the card over the 3D view while its land is built still
     /// covers it (1 while building, fading to 0 once the land is there).
     land_cover: f32,
@@ -433,6 +435,7 @@ impl App {
             last_route_pos: 0.0,
             land_cover: 1.0,
             frame_marks: (None, None),
+            frame_rate: Default::default(),
             still: std::env::var("VELOFORGE_STILL")
                 .ok()
                 .and_then(|v| v.parse().ok()),
@@ -1191,6 +1194,7 @@ impl eframe::App for App {
             }
         }
         self.frame_marks.0 = Some(now);
+        self.frame_rate.frame(now);
         self.pump_events();
         self.auto_start();
         self.tick_ride();
@@ -1286,7 +1290,7 @@ impl App {
         // Keyboard shortcuts while riding.
         if self.tab == Tab::Ride && !ctx.egui_wants_keyboard_input() {
             // Consume the keys so a focused button is not activated as well.
-            let (space, up, down, v, n, c) = ctx.input_mut(|i| {
+            let (space, up, down, v, n, c, f) = ctx.input_mut(|i| {
                 let none = egui::Modifiers::NONE;
                 (
                     i.consume_key(none, egui::Key::Space),
@@ -1295,8 +1299,14 @@ impl App {
                     i.consume_key(none, egui::Key::V),
                     i.consume_key(none, egui::Key::N),
                     i.consume_key(none, egui::Key::C),
+                    i.consume_key(none, egui::Key::F),
                 )
             });
+            // F: the frame rate counter on or off.
+            if f {
+                self.store.settings.show_fps = !self.store.settings.show_fps;
+                self.mark_dirty();
+            }
             // Shifting: + (or =, the same key without Shift) or ], and - or [;
             // the number pad's + and - too.
             let (shift_up, shift_down) = ctx.input_mut(|i| {

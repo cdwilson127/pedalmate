@@ -102,7 +102,7 @@ impl Step {
         }
     }
 
-    /// The step in a line ("5m @ 60% · 95 rpm"); Workouts shows steps as a
+    /// The step in a line ("5 min @ 60% · 95 rpm"); Workouts shows steps as a
     /// table now.
     #[cfg(test)]
     pub fn describe(&self) -> String {
@@ -379,7 +379,7 @@ pub fn fmt_dur(secs: f32) -> String {
     if s >= 3600 {
         format!("{}:{:02}:{:02}", s / 3600, (s / 60) % 60, s % 60)
     } else if s.is_multiple_of(60) && s >= 60 {
-        format!("{}m", s / 60)
+        format!("{} min", s / 60)
     } else if s >= 60 {
         format!("{}:{:02}", s / 60, s % 60)
     } else {
@@ -912,10 +912,10 @@ mod tests {
         assert_eq!(cadence_at(&segs, 10.0), Some(95.0));
         assert_eq!(cadence_at(&segs, 300.0 + 120.0 + 31.0), Some(85.0));
         assert_eq!(cadence_at(&segs, 10_000.0), None);
-        assert_eq!(wk.steps[0].describe(), "5m @ 60% · 95 rpm");
+        assert_eq!(wk.steps[0].describe(), "5 min @ 60% · 95 rpm");
         assert_eq!(
             wk.steps[2].describe(),
-            "2× (30s @ 120% · 110 rpm / 1m @ 50% · 85 rpm)"
+            "2× (30s @ 120% · 110 rpm / 1 min @ 50% · 85 rpm)"
         );
         assert_eq!(
             segs[0].with_cadence("150 W".into(), " · "),

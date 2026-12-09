@@ -69,6 +69,8 @@ pub struct Settings {
     /// Most frames per second on the ride screen; 0 = as often as the
     /// screen refreshes.
     pub fps_limit: u32,
+    /// Show the frame rate over the ride's 3D view.
+    pub show_fps: bool,
     /// On Linux, how the window reaches the screen (`window::AUTOMATIC`,
     /// `WAYLAND` or `X11`), from the next start.
     pub window_system: u8,
@@ -178,6 +180,7 @@ impl Default for Settings {
             gfx_custom: None,
             resolution: 0,
             fps_limit: 60,
+            show_fps: false,
             window_system: crate::window::AUTOMATIC,
             onboarded: false,
             icu_sync_plan: true,
