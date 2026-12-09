@@ -173,24 +173,8 @@ impl App {
                     true,
                 ),
             ];
-            if let Some(n) = self.ride.segs.get(i + 1) {
-                lines.push((
-                    n.with_cadence(
-                        if n.free {
-                            format!("Next: {} free ride", fmt_dur(n.secs))
-                        } else {
-                            format!(
-                                "Next: {} at {:.0} W",
-                                fmt_dur(n.secs),
-                                n.from * self.ride.intensity * ftp
-                            )
-                        },
-                        ", ",
-                    ),
-                    12.5,
-                    dim,
-                    false,
-                ));
+            if let Some(next) = self.ride.next_step(i, ftp) {
+                lines.push((next, 12.5, dim, false));
             }
             if ready {
                 lines.push(hint(

@@ -1176,20 +1176,7 @@ impl App {
                         big.clone(),
                         Color32::WHITE,
                     );
-                    let next = self.ride.segs.get(i + 1).map(|n| {
-                        n.with_cadence(
-                            if n.free {
-                                format!("Next: {} free ride", fmt_dur(n.secs))
-                            } else {
-                                format!(
-                                    "Next: {} @ {:.0} W",
-                                    fmt_dur(n.secs),
-                                    n.from * self.ride.intensity * ftp
-                                )
-                            },
-                            ", ",
-                        )
-                    });
+                    let next = self.ride.next_step(i, ftp);
                     painter.text(
                         right - Vec2::new(0.0, h2 * 0.18),
                         Align2::RIGHT_CENTER,

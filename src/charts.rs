@@ -394,6 +394,49 @@ pub fn zone_name(frac: f32) -> &'static str {
     }
 }
 
+/// The watt lines and labels at half, one and one and a half times FTP
+/// (those under `pmax`, on the left) and the heart rate labels at 100 and
+/// 150 bpm (on the right), for the live and the whole-ride chart: `yp` and
+/// `yh` place watts and bpm.
+fn power_hr_axes(
+    painter: &Painter,
+    inner: Rect,
+    ftp: f32,
+    pmax: f32,
+    grid: Color32,
+    yp: &dyn Fn(f32) -> f32,
+    yh: &dyn Fn(f32) -> f32,
+) {
+    let label = |p: Pos2, a: Align2, t: String, c: Color32| {
+        painter.text(p, a, t, FontId::proportional(11.0), c);
+    };
+    for w in [ftp * 0.5, ftp, ftp * 1.5] {
+        if w < pmax {
+            painter.line_segment(
+                [
+                    Pos2::new(inner.left(), yp(w)),
+                    Pos2::new(inner.right(), yp(w)),
+                ],
+                Stroke::new(1.0, grid),
+            );
+            label(
+                Pos2::new(inner.left() - 6.0, yp(w)),
+                Align2::RIGHT_CENTER,
+                format!("{w:.0}"),
+                crate::theme::measure::POWER.gamma_multiply(0.8),
+            );
+        }
+    }
+    for h in [100.0, 150.0] {
+        label(
+            Pos2::new(inner.right() + 6.0, yh(h)),
+            Align2::LEFT_CENTER,
+            format!("{h:.0}"),
+            crate::theme::measure::HEART,
+        );
+    }
+}
+
 /// Rolling chart of the last `window` seconds: power (white), target
 /// (zone-coloured steps) and heart rate (red, right axis).
 #[allow(clippy::too_many_arguments)]
@@ -436,31 +479,7 @@ pub fn live_chart(
     let yh = |h: f32| inner.bottom() - ((h - 50.0) / 150.0).clamp(0.0, 1.0) * inner.height();
     // Grid: FTP line and watt labels.
     let grid = Color32::from_white_alpha(25);
-    for w in [ftp * 0.5, ftp, ftp * 1.5] {
-        if w < pmax {
-            painter.line_segment(
-                [
-                    Pos2::new(inner.left(), yp(w)),
-                    Pos2::new(inner.right(), yp(w)),
-                ],
-                Stroke::new(1.0, grid),
-            );
-            label(
-                Pos2::new(inner.left() - 6.0, yp(w)),
-                Align2::RIGHT_CENTER,
-                format!("{w:.0}"),
-                crate::theme::measure::POWER.gamma_multiply(0.8),
-            );
-        }
-    }
-    for h in [100.0, 150.0] {
-        label(
-            Pos2::new(inner.right() + 6.0, yh(h)),
-            Align2::LEFT_CENTER,
-            format!("{h:.0}"),
-            crate::theme::measure::HEART,
-        );
-    }
+    power_hr_axes(painter, inner, ftp, pmax, grid, &yp, &yh);
     // Target steps.
     let mut i = from;
     while i < n {
@@ -722,31 +741,7 @@ pub fn ride_chart(
     let label = |p: Pos2, a: Align2, t: String, c: Color32| {
         painter.text(p, a, t, FontId::proportional(11.0), c);
     };
-    for w in [ftp * 0.5, ftp, ftp * 1.5] {
-        if w < pmax {
-            painter.line_segment(
-                [
-                    Pos2::new(inner.left(), yp(w)),
-                    Pos2::new(inner.right(), yp(w)),
-                ],
-                Stroke::new(1.0, grid),
-            );
-            label(
-                Pos2::new(inner.left() - 6.0, yp(w)),
-                Align2::RIGHT_CENTER,
-                format!("{w:.0}"),
-                crate::theme::measure::POWER.gamma_multiply(0.8),
-            );
-        }
-    }
-    for h in [100.0, 150.0] {
-        label(
-            Pos2::new(inner.right() + 6.0, yh(h)),
-            Align2::LEFT_CENTER,
-            format!("{h:.0}"),
-            crate::theme::measure::HEART,
-        );
-    }
+    power_hr_axes(painter, inner, ftp, pmax, grid, &yp, &yh);
     // Time axis every 10 or 30 minutes.
     let tick = if n > 3 * 3600 {
         1800

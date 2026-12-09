@@ -81,20 +81,7 @@ impl App {
                 } else {
                     format!("{:.0} W", seg.at(t) * self.ride.intensity * ftp)
                 };
-                let next = self.ride.segs.get(i + 1).map(|n| {
-                    n.with_cadence(
-                        if n.free {
-                            format!("Next: {} free ride", fmt_dur(n.secs))
-                        } else {
-                            format!(
-                                "Next: {} @ {:.0} W",
-                                fmt_dur(n.secs),
-                                n.from * self.ride.intensity * ftp
-                            )
-                        },
-                        ", ",
-                    )
-                });
+                let next = self.ride.next_step(i, ftp);
                 let col = if seg.free {
                     Color32::GRAY
                 } else {
