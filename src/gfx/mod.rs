@@ -1595,6 +1595,9 @@ struct Buffers {
     /// Instance buffer, if instanced.
     ibo: Option<glow::Buffer>,
     ebo: Option<glow::Buffer>,
+    /// The type of the indices in `ebo` (`UNSIGNED_SHORT` or `UNSIGNED_INT`).
+    index_type: u32,
+    /// Vertices, or with `ebo` indices, to draw.
     count: i32,
     instances: i32,
     /// How many of the instances (nearest first) cast a shadow into each
@@ -1946,10 +1949,10 @@ struct Timers {
     q: Vec<[glow::Query; STAGES]>,
     /// Counting queries alongside (none if the driver has none), one for
     /// each of `targets`.
-    counted: Option<Vec<[[glow::Query; 3]; STAGES]>>,
+    counted: Option<Vec<[[glow::Query; 4]; STAGES]>>,
     /// What is counted: triangles sent to be drawn, pixel samples that
     /// passed the depth test, and (where the driver has pipeline
-    /// statistics) fragment shader runs.
+    /// statistics) fragment and vertex shader runs.
     targets: Vec<u32>,
     used: Vec<bool>,
     frame: usize,
@@ -1959,7 +1962,7 @@ struct Timers {
 /// samples that passed the depth test (including ones later drawn over;
 /// with multisampling, each sample counts), and how many times the
 /// fragment shader ran (each pixel worked out, whether it was kept, drawn
-/// over later or thrown away). Unlike the times, these are the same on any
+/// over later or thrown away) and the vertex shader ran. Unlike the times, these are the same on any
 /// graphics card.
 #[derive(Clone, Copy, Default, Debug)]
 pub struct StageCounts {
@@ -1967,6 +1970,9 @@ pub struct StageCounts {
     pub samples: u64,
     /// None where the driver has no pipeline statistics.
     pub fragments: Option<u64>,
+    /// Vertex shader runs (None as for `fragments`): a vertex shared by
+    /// several triangles of an indexed mesh may run once for them all.
+    pub vertices: Option<u64>,
 }
 
 /// Index runs of the terrain tiles that `vp` can see, merged where they
@@ -2030,6 +2036,27 @@ fn bytes(v: &[f32]) -> &[u8] {
 fn bytes_u32(v: &[u32]) -> &[u8] {
     // SAFETY: as above.
     unsafe { std::slice::from_raw_parts(v.as_ptr() as *const u8, std::mem::size_of_val(v)) }
+}
+
+/// A model's triangles (`mesh::VERTEX_STRIDE` floats a vertex, three
+/// vertices a triangle) as each different vertex once, in the order first
+/// met, and the triangles as indices into them. A vertex shared by several
+/// triangles (most of a tree's are) is then worked out once for them all
+/// rather than once for each; the triangles and their order are unchanged.
+fn weld(v: &[f32]) -> (Vec<f32>, Vec<u32>) {
+    let mut seen: HashMap<[u32; mesh::VERTEX_STRIDE], u32> = HashMap::new();
+    let mut unique = Vec::new();
+    let mut indices = Vec::with_capacity(v.len() / mesh::VERTEX_STRIDE);
+    for vert in v.as_chunks::<{ mesh::VERTEX_STRIDE }>().0 {
+        let key = vert.map(f32::to_bits);
+        let next = seen.len() as u32;
+        let i = *seen.entry(key).or_insert_with(|| {
+            unique.extend_from_slice(vert);
+            next
+        });
+        indices.push(i);
+    }
+    (unique, indices)
 }
 
 // The first `KINDS` objects are the scattered kinds in `terrain`
@@ -2602,14 +2629,46 @@ impl GlState {
                 } else {
                     &[(4, 0), (2, 4), (3, 6)]
                 };
+                // Indexed, but for the riders' bikes, rebuilt every frame
+                // and drawn a range of vertices at a time.
+                if i == OBJ_RIDER {
+                    let mut b = Self::buffers(
+                        gl,
+                        &[(3, 0), (3, 3), (3, 6), (1, 9)],
+                        mesh::VERTEX_STRIDE as i32,
+                        &m.v,
+                        Some(instance),
+                    )?;
+                    b.count = m.vertex_count();
+                    self.objects.push(b);
+                    continue;
+                }
+                let (unique, indices) = weld(&m.v);
                 let mut b = Self::buffers(
                     gl,
                     &[(3, 0), (3, 3), (3, 6), (1, 9)],
                     mesh::VERTEX_STRIDE as i32,
-                    &m.v,
+                    &unique,
                     Some(instance),
                 )?;
-                b.count = m.vertex_count();
+                let ebo = gl.create_buffer()?;
+                gl.bind_vertex_array(Some(b.vao));
+                gl.bind_buffer(glow::ELEMENT_ARRAY_BUFFER, Some(ebo));
+                if unique.len() / mesh::VERTEX_STRIDE <= u16::MAX as usize + 1 {
+                    let short: Vec<u16> = indices.iter().map(|&i| i as u16).collect();
+                    let raw: Vec<u8> = short.iter().flat_map(|i| i.to_ne_bytes()).collect();
+                    gl.buffer_data_u8_slice(glow::ELEMENT_ARRAY_BUFFER, &raw, glow::STATIC_DRAW);
+                    b.index_type = glow::UNSIGNED_SHORT;
+                } else {
+                    gl.buffer_data_u8_slice(
+                        glow::ELEMENT_ARRAY_BUFFER,
+                        bytes_u32(&indices),
+                        glow::STATIC_DRAW,
+                    );
+                }
+                gl.bind_vertex_array(None);
+                b.ebo = Some(ebo);
+                b.count = indices.len() as i32;
                 self.objects.push(b);
             }
             // The rider is drawn once with an identity instance.
@@ -2791,6 +2850,7 @@ impl GlState {
                 vbo,
                 ibo,
                 ebo: None,
+                index_type: glow::UNSIGNED_INT,
                 count: (data.len() as i32) / stride,
                 instances: 0,
                 shadowed: [0; 2],
@@ -4127,6 +4187,7 @@ impl GlState {
                         .contains("GL_ARB_pipeline_statistics_query")
                 {
                     targets.push(glow::FRAGMENT_SHADER_INVOCATIONS);
+                    targets.push(glow::VERTEX_SHADER_INVOCATIONS);
                 }
                 // Only when asked: counting can hold the card up.
                 let counted = if self.counting {
@@ -4164,11 +4225,13 @@ impl GlState {
                         self.gpu_ms = Some(ms);
                         let stats = t.targets.len() > 2;
                         self.counts = t.counted.as_ref().map(|c| {
-                            c[slot].map(|[tri, smp, frag]| StageCounts {
+                            c[slot].map(|[tri, smp, frag, vtx]| StageCounts {
                                 triangles: gl.get_query_parameter_u64(tri, glow::QUERY_RESULT),
                                 samples: gl.get_query_parameter_u64(smp, glow::QUERY_RESULT),
                                 fragments: stats
                                     .then(|| gl.get_query_parameter_u64(frag, glow::QUERY_RESULT)),
+                                vertices: stats
+                                    .then(|| gl.get_query_parameter_u64(vtx, glow::QUERY_RESULT)),
                             })
                         });
                     }
@@ -4190,15 +4253,15 @@ impl GlState {
     unsafe fn counting_queries(
         gl: &glow::Context,
         frames: usize,
-    ) -> Option<Vec<[[glow::Query; 3]; STAGES]>> {
+    ) -> Option<Vec<[[glow::Query; 4]; STAGES]>> {
         let mut counted = Vec::new();
         for _ in 0..frames {
             let mut set = Vec::new();
-            for _ in 0..STAGES * 3 {
+            for _ in 0..STAGES * 4 {
                 set.push(unsafe { gl.create_query() }.ok()?);
             }
             counted.push(std::array::from_fn(|i| {
-                [set[3 * i], set[3 * i + 1], set[3 * i + 2]]
+                [set[4 * i], set[4 * i + 1], set[4 * i + 2], set[4 * i + 3]]
             }));
         }
         Some(counted)
@@ -4223,11 +4286,22 @@ impl GlState {
     unsafe fn draw_instanced(&self, gl: &glow::Context, which: &[usize]) {
         unsafe {
             for &i in which {
-                let b = &self.objects[i];
-                if b.instances > 0 && b.count > 0 {
-                    gl.bind_vertex_array(Some(b.vao));
-                    gl.draw_arrays_instanced(glow::TRIANGLES, 0, b.count, b.instances);
-                }
+                Self::draw_object(gl, &self.objects[i], self.objects[i].instances);
+            }
+        }
+    }
+
+    /// Draw `n` instances of object `b`, from its indices where it has them.
+    unsafe fn draw_object(gl: &glow::Context, b: &Buffers, n: i32) {
+        if n <= 0 || b.count <= 0 {
+            return;
+        }
+        unsafe {
+            gl.bind_vertex_array(Some(b.vao));
+            if b.ebo.is_some() {
+                gl.draw_elements_instanced(glow::TRIANGLES, b.count, b.index_type, 0, n);
+            } else {
+                gl.draw_arrays_instanced(glow::TRIANGLES, 0, b.count, n);
             }
         }
     }
@@ -4251,11 +4325,7 @@ impl GlState {
         unsafe {
             for &i in which {
                 let b = &self.objects[i];
-                let n = b.shadowed[k].min(b.instances);
-                if n > 0 && b.count > 0 {
-                    gl.bind_vertex_array(Some(b.vao));
-                    gl.draw_arrays_instanced(glow::TRIANGLES, 0, b.count, n);
-                }
+                Self::draw_object(gl, b, b.shadowed[k].min(b.instances));
             }
         }
     }
@@ -5477,6 +5547,26 @@ mod tests {
         }
         // Too far to keep any of it.
         assert!(ground_map_todo(old, [old[0] + size, old[1]]).is_none());
+    }
+
+    #[test]
+    fn welded_models_draw_the_same_triangles_from_fewer_vertices() {
+        let mut before = 0;
+        let mut after = 0;
+        for kind in &terrain::OBJECTS {
+            let m = (kind.model)();
+            let (unique, indices) = weld(&m.v);
+            let s = mesh::VERTEX_STRIDE;
+            let again: Vec<f32> = indices
+                .iter()
+                .flat_map(|&i| unique[i as usize * s..(i as usize + 1) * s].to_vec())
+                .collect();
+            assert_eq!(again, m.v);
+            before += m.v.len() / s;
+            after += unique.len() / s;
+        }
+        // Most of a tree's vertices are shared by several triangles.
+        assert!(after * 2 < before, "{after} of {before}");
     }
 
     #[test]
