@@ -689,8 +689,14 @@ impl App {
     }
 
     /// A saved workout ride's target steps in watts, with the FTP the ride
-    /// was done at (worked out from its stored training load).
-    fn ride_targets(&self, s: &Summary) -> Option<Vec<charts::TargetBlock>> {
+    /// was done at (worked out from its stored training load), laid on the
+    /// time ridden: a step skipped partway ends where it was skipped, and
+    /// the next one starts where the ride really reached it.
+    fn ride_targets(
+        &self,
+        s: &Summary,
+        a: &crate::activity::Activity,
+    ) -> Option<Vec<charts::TargetBlock>> {
         let w = self.find_workout(s.workout_id.as_deref()?)?;
         let ifac = (s.tss * 36.0 / s.secs.max(1.0)).sqrt();
         let ftp = if ifac > 0.05 {
@@ -698,8 +704,17 @@ impl App {
         } else {
             self.store.settings.ftp
         };
+        let segs = w.segments();
+        let n = a.samples.len();
+        // Rides saved before skips were kept: rebuild them from the laps,
+        // or, where those don't fit the steps, draw the plan as it was.
+        let skips = s
+            .skips
+            .clone()
+            .or_else(|| workout::skips_from_laps(&segs, &a.laps, n))
+            .unwrap_or_default();
         Some(
-            w.segments()
+            workout::ridden_segments(&segs, &skips, n as f32)
                 .iter()
                 .map(|g| charts::TargetBlock {
                     start: g.start,

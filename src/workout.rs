@@ -291,6 +291,126 @@ pub fn segment_index(segs: &[Segment], t: f32) -> Option<usize> {
     (i < segs.len()).then_some(i)
 }
 
+/// A workout's steps laid on the time actually ridden: `skips` holds
+/// (ride second, workout second) at each "skip step", where the workout
+/// clock jumped; between skips it runs with the ride. Each step is cut to
+/// the time it was ridden (a ramp keeps the targets of the part ridden),
+/// steps skipped whole drop out, and nothing reaches past the workout's end
+/// or `ride_secs`. The steps keep their order; `start` is in ride seconds.
+pub fn ridden_segments(segs: &[Segment], skips: &[(f32, f32)], ride_secs: f32) -> Vec<Segment> {
+    // Stretches of the ride with a steady offset between the two clocks.
+    let mut runs: Vec<(f32, f32)> = vec![(0.0, 0.0)];
+    for &(r, w) in skips {
+        let r = r.clamp(0.0, ride_secs);
+        runs.retain(|run| run.0 < r);
+        runs.push((r, w));
+    }
+    let mut out = Vec::new();
+    for (k, &(r0, w0)) in runs.iter().enumerate() {
+        let r1 = runs.get(k + 1).map_or(ride_secs, |n| n.0);
+        let w1 = w0 + (r1 - r0);
+        for g in segs {
+            let a = g.start.max(w0);
+            let b = g.end().min(w1);
+            if b - a < 1e-3 {
+                continue;
+            }
+            out.push(Segment {
+                start: r0 + (a - w0),
+                secs: b - a,
+                from: g.at(a),
+                to: g.at(b),
+                free: g.free,
+                cadence: g.cadence,
+            });
+        }
+    }
+    out
+}
+
+/// Where a saved ride's steps were skipped, rebuilt from its laps (the
+/// sample index where each lap starts, `n` samples in all): the ride starts
+/// a lap at every step it reaches, so laps are matched to the steps in
+/// order by length. A lap shorter than its step was cut short by "skip
+/// step" (or, the last one, by the end of the ride); the next lap starts
+/// whichever later step fits it, steps skipped before they began leaving no
+/// lap. A last lap past the end of the workout is the riding after it. None
+/// where the laps don't fit the steps.
+pub fn skips_from_laps(segs: &[Segment], laps: &[usize], n: usize) -> Option<Vec<(f32, f32)>> {
+    // Lap lengths come from 1 Hz samples, so allow a second or so either way.
+    const SLACK: f32 = 1.5;
+    let lens: Vec<f32> = laps
+        .iter()
+        .enumerate()
+        .map(|(k, &a)| (laps.get(k + 1).copied().unwrap_or(n).max(a) - a) as f32)
+        .collect();
+    if lens.is_empty() || laps[0] != 0 {
+        return None;
+    }
+
+    /// Match laps `k..` with lap `k` starting at the start of step `j`.
+    /// `failed` remembers the (k, j) that can't fit, so the search stays
+    /// small however many laps were cut short.
+    struct Fit<'a> {
+        segs: &'a [Segment],
+        laps: &'a [usize],
+        lens: &'a [f32],
+        failed: std::collections::HashSet<(usize, usize)>,
+    }
+    impl Fit<'_> {
+        fn from(&mut self, k: usize, j: usize) -> Option<Vec<(f32, f32)>> {
+            let Some(&len) = self.lens.get(k) else {
+                return Some(Vec::new());
+            };
+            if self.failed.contains(&(k, j)) {
+                return None;
+            }
+            let found = self.try_from(k, j, len);
+            if found.is_none() {
+                self.failed.insert((k, j));
+            }
+            found
+        }
+
+        fn try_from(&mut self, k: usize, j: usize, len: f32) -> Option<Vec<(f32, f32)>> {
+            let last = k + 1 == self.lens.len();
+            let Some(g) = self.segs.get(j) else {
+                // Past the workout's end: only the last lap can be.
+                return last.then(Vec::new);
+            };
+            if len > g.secs + SLACK {
+                return None;
+            }
+            if (len - g.secs).abs() <= SLACK {
+                return self.from(k + 1, j + 1);
+            }
+            if last {
+                // The ride ended partway through the step.
+                return Some(Vec::new());
+            }
+            // Skipped partway: the next lap starts a later step.
+            for next in j + 1..=self.segs.len() {
+                if let Some(mut rest) = self.from(k + 1, next) {
+                    let w = self
+                        .segs
+                        .get(next)
+                        .map_or_else(|| self.segs[self.segs.len() - 1].end(), |s| s.start);
+                    rest.insert(0, (self.laps[k + 1] as f32, w));
+                    return Some(rest);
+                }
+            }
+            None
+        }
+    }
+    Fit {
+        segs,
+        laps,
+        lens: &lens,
+        failed: Default::default(),
+    }
+    .from(0, 0)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Beep {
     /// 3, 2, 1 seconds before a change.
@@ -966,5 +1086,180 @@ mod tests {
         ids.sort();
         ids.dedup();
         assert_eq!(ids.len(), lib.len());
+    }
+
+    /// The steps of a VO2 Max 5 × 3 like the one in the history chart's
+    /// bug: 12 min warm-up, 5 × (3 min hard, 3 min easy), 10 min cool-down.
+    fn vo2_steps() -> Vec<Segment> {
+        let mut segs = Vec::new();
+        let mut t = 0.0;
+        let mut push = |secs: f32, p: f32| {
+            segs.push(Segment {
+                start: t,
+                secs,
+                from: p,
+                to: p,
+                free: false,
+                cadence: None,
+            });
+            t += secs;
+        };
+        push(720.0, 0.55);
+        for _ in 0..5 {
+            push(180.0, 1.15);
+            push(180.0, 0.5);
+        }
+        push(600.0, 0.5);
+        segs
+    }
+
+    /// (start, end, power) of each step as drawn on ride time.
+    fn drawn(segs: &[Segment]) -> Vec<(f32, f32, f32)> {
+        segs.iter().map(|g| (g.start, g.end(), g.from)).collect()
+    }
+
+    #[test]
+    fn ridden_steps_without_skips_are_the_plan_cut_at_the_ride_end() {
+        let plan = vo2_steps();
+        let all = ridden_segments(&plan, &[], 3120.0 + 30.0);
+        assert_eq!(drawn(&all), drawn(&plan));
+        // Stopped a minute into the third effort: nothing after it.
+        let part = ridden_segments(&plan, &[], 1500.0);
+        assert_eq!(part.len(), 6);
+        assert_eq!((part[5].start, part[5].end()), (1440.0, 1500.0));
+    }
+
+    #[test]
+    fn a_step_skipped_partway_ends_there() {
+        // The ride in the bug: the last recovery (2340-2520 on the workout
+        // clock) skipped 3 s in, the cool-down ridden whole, 10 s after.
+        let plan = vo2_steps();
+        let got = ridden_segments(&plan, &[(2343.0, 2520.0)], 2953.0);
+        assert_eq!(got.len(), plan.len());
+        let n = got.len();
+        assert_eq!((got[n - 2].start, got[n - 2].end()), (2340.0, 2343.0));
+        // The cool-down starts where it was reached and is drawn whole.
+        assert_eq!((got[n - 1].start, got[n - 1].end()), (2343.0, 2943.0));
+        // Nothing for the riding after the workout, so the hover finds no
+        // target there.
+        assert!(got.iter().all(|g| g.end() <= 2943.0));
+    }
+
+    #[test]
+    fn a_step_skipped_whole_is_not_drawn() {
+        let plan = vo2_steps();
+        // 30 s into the first effort, skipped to the end of its recovery:
+        // two skips at once, the recovery never ridden.
+        let got = ridden_segments(&plan, &[(750.0, 900.0), (750.0, 1080.0)], 1200.0);
+        assert_eq!(
+            drawn(&got),
+            vec![
+                (0.0, 720.0, 0.55),
+                (720.0, 750.0, 1.15),
+                (750.0, 930.0, 1.15),
+                (930.0, 1110.0, 0.5),
+                (1110.0, 1200.0, 1.15),
+            ]
+        );
+    }
+
+    #[test]
+    fn two_skips_each_move_the_steps_after_them() {
+        let plan = vo2_steps();
+        // The warm-up cut at 5 min, then the second effort (1080-1260 on
+        // the workout clock) cut 1 min in.
+        let got = ridden_segments(&plan, &[(300.0, 720.0), (720.0, 1260.0)], 900.0);
+        assert_eq!(
+            drawn(&got),
+            vec![
+                (0.0, 300.0, 0.55),
+                (300.0, 480.0, 1.15),
+                (480.0, 660.0, 0.5),
+                (660.0, 720.0, 1.15),
+                (720.0, 900.0, 0.5),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_ramp_skipped_partway_keeps_the_targets_ridden() {
+        let plan = vec![Segment {
+            start: 0.0,
+            secs: 100.0,
+            from: 0.5,
+            to: 1.0,
+            free: false,
+            cadence: None,
+        }];
+        let got = ridden_segments(&plan, &[], 40.0);
+        assert!((got[0].to - 0.7).abs() < 1e-6);
+        // Started 20 s in with --demo: the ramp from where it was.
+        let got = ridden_segments(&plan, &[(0.0, 20.0)], 200.0);
+        assert_eq!((got[0].start, got[0].end()), (0.0, 80.0));
+        assert!((got[0].from - 0.6).abs() < 1e-6);
+        assert!((got[0].to - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn old_rides_get_their_skips_back_from_the_laps() {
+        let plan = vo2_steps();
+        // The laps of the ride in the bug (lap lengths from 1 Hz samples).
+        let mut laps = vec![0];
+        let mut lens = vec![720];
+        lens.extend([180; 9]);
+        lens.extend([3, 600, 10]);
+        for l in &lens[..lens.len() - 1] {
+            laps.push(laps.last().unwrap() + l);
+        }
+        let n = laps.last().unwrap() + lens.last().unwrap();
+        assert_eq!(n, 2953);
+        let skips = skips_from_laps(&plan, &laps, n).unwrap();
+        assert_eq!(skips, vec![(2343.0, 2520.0)]);
+        // The same steps as from the skips the ride keeps now.
+        assert_eq!(
+            drawn(&ridden_segments(&plan, &skips, n as f32)),
+            drawn(&ridden_segments(&plan, &[(2343.0, 2520.0)], n as f32))
+        );
+        // Laps that ran their steps' length mean no skips, a second off
+        // here and there or not.
+        let laps = [0, 721, 900, 1081];
+        assert_eq!(skips_from_laps(&plan, &laps, 1200), Some(vec![]));
+        // A whole step skipped: the lap after the cut short one fits a
+        // later step (the 10 min cool-down after a cut 3 min effort).
+        let laps = [0, 720, 800];
+        assert_eq!(
+            skips_from_laps(&plan, &laps, 1400),
+            Some(vec![(800.0, 2520.0)])
+        );
+    }
+
+    #[test]
+    fn laps_that_dont_fit_the_steps_leave_the_plan() {
+        let plan = vo2_steps();
+        // A first lap longer than the warm-up.
+        assert_eq!(skips_from_laps(&plan, &[0, 900], 1200), None);
+        // A file without laps.
+        assert_eq!(skips_from_laps(&plan, &[], 1200), None);
+        // After a cut short effort, a 5 min lap can only be the cool-down
+        // cut short too, and then two laps after the workout can't be.
+        assert_eq!(
+            skips_from_laps(&plan, &[0, 720, 800, 1100], 1300),
+            Some(vec![(800.0, 2520.0), (1100.0, 3120.0)])
+        );
+        assert_eq!(
+            skips_from_laps(&plan, &[0, 720, 800, 1100, 1200], 1300),
+            None
+        );
+    }
+
+    #[test]
+    fn the_last_step_runs_to_the_end_of_the_ride() {
+        let plan = vo2_steps();
+        // Skipped into the cool-down and stopped partway through it.
+        let laps = [0, 100];
+        let skips = skips_from_laps(&plan, &laps, 400).unwrap();
+        assert_eq!(skips, vec![(100.0, 2520.0)]);
+        let got = ridden_segments(&plan, &skips, 400.0);
+        assert_eq!(drawn(&got), vec![(0.0, 100.0, 0.55), (100.0, 400.0, 0.5)]);
     }
 }
