@@ -160,16 +160,24 @@ pub fn workout_profile(
         );
     }
     if !actual.is_empty() && ftp > 0.0 {
-        let pts: Vec<Pos2> = actual
-            .iter()
-            .step_by((actual.len() / 600).max(1))
-            .map(|&(t, p)| Pos2::new(x(t), y(p / ftp)))
-            .collect();
-        painter.add(Shape::line(
-            pts.clone(),
-            Stroke::new(3.5, Color32::from_black_alpha(90)),
-        ));
-        painter.add(Shape::line(pts, Stroke::new(1.5, Color32::WHITE)));
+        let step = (actual.len() / 600).max(1);
+        // "Skip step" jumps the workout clock: the line breaks there rather
+        // than joining across the time skipped.
+        for run in power_runs(actual) {
+            let mut pts: Vec<Pos2> = run
+                .iter()
+                .step_by(step)
+                .map(|&(t, p)| Pos2::new(x(t), y(p / ftp)))
+                .collect();
+            if let Some(&(t, p)) = run.last().filter(|_| (run.len() - 1) % step != 0) {
+                pts.push(Pos2::new(x(t), y(p / ftp)));
+            }
+            painter.add(Shape::line(
+                pts.clone(),
+                Stroke::new(3.5, Color32::from_black_alpha(90)),
+            ));
+            painter.add(Shape::line(pts, Stroke::new(1.5, Color32::WHITE)));
+        }
     }
     if let Some(p) = progress {
         let px = x(p.min(total));
@@ -181,6 +189,12 @@ pub fn workout_profile(
             Stroke::new(2.0, Color32::WHITE),
         );
     }
+}
+
+/// Power samples (workout second, watts), one a second, split wherever the
+/// workout clock jumps ahead ("skip step").
+fn power_runs(actual: &[(f32, f32)]) -> impl Iterator<Item = &[(f32, f32)]> {
+    actual.chunk_by(|a, b| b.0 - a.0 < 1.5)
 }
 
 /// The route's elevation, coloured by gradient, with the rider's position.
@@ -1269,6 +1283,18 @@ pub fn cadence_colour(live: Option<f32>, target: f32) -> Color32 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_power_line_breaks_where_a_step_was_skipped() {
+        // Seconds 0-9, a skip from 10 s to 120 s, then 120-124 and another
+        // skip to 300 s.
+        let mut p: Vec<(f32, f32)> = (0..10).map(|t| (t as f32 + 0.02, 100.0)).collect();
+        p.extend((0..5).map(|t| (120.0 + t as f32, 150.0)));
+        p.push((300.0, 90.0));
+        let runs: Vec<_> = super::power_runs(&p).map(|r| r.len()).collect();
+        assert_eq!(runs, vec![10, 5, 1]);
+        assert_eq!(super::power_runs(&[]).count(), 0);
+    }
+
     #[test]
     fn axis_times_read_as_times() {
         assert_eq!(super::axis_time(600), "10 min");
