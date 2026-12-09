@@ -1220,9 +1220,13 @@ void main() {
 }
 "#;
 
-pub const GRASS_VS: &str = r#"
-in vec3 a_pos;
-in vec3 a_col;
+/// The tuft pass: once a frame, for each tuft (drawn as a point, nothing
+/// rasterised, the results captured by transform feedback), where it grows
+/// this frame, how big, its angle, how far the wind bends it and its
+/// colour. A tuft out of view, or too small to see, gets size 0 and
+/// `GRASS_VS` puts all its vertices outside the view. Before this pass,
+/// every one of a tuft's 54 to 84 vertices worked all this out again.
+pub const GRASS_TUFT_VS: &str = r#"
 in vec4 i_seed;   // position in the patch (2), rotation, random
 uniform mat4 u_vp;
 uniform vec3 u_cam;
@@ -1236,10 +1240,9 @@ uniform float u_gust;
 uniform vec2 u_shift;   // the terrain window's origin, modulo the patch
 uniform vec2 u_lap;     // ... and in whole patches
 uniform float u_outer;  // 0: the dense patch; 1: the sparse grass around and under it
-out vec3 v_col;
-out vec3 v_pos;
-out vec3 v_base;
-out float v_h;
+out vec4 t_base;   // the tuft's foot, and its size (0: not drawn)
+out vec4 t_turn;   // cosine and sine of its angle, its bend in the wind, random
+out vec4 t_blade;  // the colour of its blades
 
 vec4 ground(vec2 xz) {
     vec2 g = vec2(xz.x + u_hmap.x, u_hmap.x - xz.y) / u_hmap.y;
@@ -1251,6 +1254,13 @@ vec4 ground(vec2 xz) {
     vec4 c = texelFetch(u_height, i + ivec2(0, 1), 0);
     vec4 d = texelFetch(u_height, i + ivec2(1, 1), 0);
     return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+
+// Whether a sphere is at least partly inside the plane `row3 + k * row`
+// of the view (clip space: -w <= x, y, z and x, y <= w).
+bool inside(vec4 rowk, vec4 row3, float k, vec3 c, float r) {
+    vec4 pl = row3 + k * rowk;
+    return dot(pl, vec4(c, 1.0)) >= -r * length(pl.xyz);
 }
 
 void main() {
@@ -1294,8 +1304,7 @@ void main() {
     size *= 1.0 - 0.6 * smoothstep(0.2, 0.7, g.z);
     // Beside the road the ground rises to meet the tarmac.
     float y = g.x + 0.27 * (1.0 - smoothstep(4.6, 5.8, g.y)) - 0.03;
-    float c = cos(i_seed.z + again * 6.2832);
-    float s = sin(i_seed.z + again * 6.2832);
+    float turn = i_seed.z + again * 6.2832;
     vec2 w = vec2(xz.x + u_origin.x, -xz.y + u_origin.y);
     // The meadow's colour noise, from the ground map where there is one.
     vec3 gm;
@@ -1304,8 +1313,6 @@ void main() {
     size *= 1.0 - 0.93 * smoothstep(u_snow - 45.0, u_snow - 5.0, g.x + n1 * 90.0);
     // Little grows on the scree below the snow line.
     size *= 1.0 - 0.85 * smoothstep(u_snow - 210.0, u_snow - 110.0, g.x + n1 * 70.0);
-    vec3 p = a_pos * vec3(0.5, 0.42, 0.5) * vec3(1.0, size, 1.0);
-    p = vec3(c * p.x + s * p.z, p.y, -s * p.x + c * p.z);
     // Wind runs across the meadow in waves.
     // Gusts sweep across the meadow: the grass leans with them and waves
     // harder, then settles.
@@ -1314,7 +1321,63 @@ void main() {
         * (sin(u_time * 1.7 + w.x * 0.21 + w.y * 0.13 + 0.8 * sin(u_time * 0.11 + w.x * 0.05))
            + 0.6 * sin(u_time * 2.9 + w.x * 0.47 - w.y * 0.31 + rnd * 6.0))
         + 1.2 * gust;
-    float bend = a_pos.y * a_pos.y * (0.07 + 0.09 * u_gust) * wave;
+    float sway = (0.07 + 0.09 * u_gust) * wave;
+    vec3 base = vec3(xz.x, y, xz.y);
+    // Out of view? A tuft reaches at most 0.4 m sideways (`grass_tuft`'s
+    // 0.8 at most, halved) plus its bend (at most 1.9^2 times the sway,
+    // along (1, 0.6)), and up 0.42 times 1.9 times its size (see the test
+    // `grass_tufts_fit_their_bounds`).
+    float r = 0.5 + 0.8 * size + 4.3 * abs(sway);
+    vec4 r0 = vec4(u_vp[0][0], u_vp[1][0], u_vp[2][0], u_vp[3][0]);
+    vec4 r1 = vec4(u_vp[0][1], u_vp[1][1], u_vp[2][1], u_vp[3][1]);
+    vec4 r2 = vec4(u_vp[0][2], u_vp[1][2], u_vp[2][2], u_vp[3][2]);
+    vec4 r3 = vec4(u_vp[0][3], u_vp[1][3], u_vp[2][3], u_vp[3][3]);
+    bool seen = inside(r0, r3, 1.0, base, r) && inside(r0, r3, -1.0, base, r)
+        && inside(r1, r3, 1.0, base, r) && inside(r1, r3, -1.0, base, r)
+        && inside(r2, r3, 1.0, base, r);
+    t_base = vec4(base, seen && size > 0.01 ? size : 0.0);
+    t_turn = vec4(cos(turn), sin(turn), sway, rnd);
+    t_blade = vec4(grass_albedo(n1) * (0.8 + 0.4 * vnoise(w * 0.11)) * (0.82 + 0.36 * rnd), 0.0);
+}
+"#;
+
+/// Nothing is drawn in the tuft pass (`GRASS_TUFT_VS`).
+pub const GRASS_TUFT_FS: &str = r#"
+out vec4 frag;
+void main() {
+    frag = vec4(0.0);
+}
+"#;
+
+pub const GRASS_VS: &str = r#"
+in vec3 a_pos;
+in vec3 a_col;
+in vec4 i_base;   // from the tuft pass (`GRASS_TUFT_VS`)
+in vec4 i_turn;
+in vec4 i_blade;
+uniform mat4 u_vp;
+out vec3 v_col;
+out vec3 v_pos;
+out vec3 v_base;
+out float v_h;
+
+void main() {
+    float size = i_base.w;
+    if (size <= 0.0) {
+        // Out of view or too small to see: outside the view, so its
+        // triangles are dropped before anything is drawn.
+        v_col = vec3(0.0);
+        v_pos = vec3(0.0);
+        v_base = vec3(0.0);
+        v_h = 0.0;
+        gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+        return;
+    }
+    vec3 p = a_pos * vec3(0.5, 0.42, 0.5) * vec3(1.0, size, 1.0);
+    float c = i_turn.x;
+    float s = i_turn.y;
+    p = vec3(c * p.x + s * p.z, p.y, -s * p.x + c * p.z);
+    float bend = a_pos.y * a_pos.y * i_turn.z;
     p.x += bend;
     p.z += bend * 0.6;
     // A blade leaning over keeps its length, so its tip comes down rather
@@ -1322,11 +1385,12 @@ void main() {
     // seem to rise and fall as gusts passed).
     float lean = bend * 1.17;
     p.y /= sqrt(1.0 + lean * lean / max(p.y * p.y, 0.0004));
-    vec3 base = vec3(xz.x, y, xz.y);
+    vec3 base = i_base.xyz;
     v_base = base + vec3(0.0, 0.08, 0.0);
-    v_pos = base + (size > 0.01 ? p : vec3(0.0));
+    v_pos = base + p;
     v_h = a_pos.y;
-    vec3 blade = grass_albedo(n1) * (0.8 + 0.4 * vnoise(w * 0.11)) * (0.82 + 0.36 * rnd);
+    float rnd = i_turn.w;
+    vec3 blade = i_blade.rgb;
     if (a_col.r < -1.5) {
         // Flower heads: the kind is chosen per tuft.
         v_col = rnd < 0.3 ? vec3(0.6, 0.59, 0.55) : (rnd < 0.58 ? vec3(0.62, 0.43, 0.03) : (rnd < 0.82 ? vec3(0.33, 0.16, 0.5) : vec3(0.55, 0.05, 0.035)));
