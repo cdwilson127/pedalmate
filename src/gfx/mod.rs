@@ -1610,6 +1610,31 @@ struct Target {
     h: i32,
 }
 
+/// How the scene and its blurred copies keep their colour.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Colour {
+    /// Floating point red, green and blue packed in 32 bits (11, 11 and 10
+    /// bits, no alpha, which nothing reads): half the memory traffic of
+    /// `Half` for the same range, keeping 6 significant bits of red and
+    /// green and 5 of blue (seen through the tonemapping, no banding).
+    Packed,
+    /// Half floats, red, green, blue and an unused alpha: 64 bits.
+    Half,
+    /// 8 bits a channel, encoded for the screen by the scene shaders.
+    Bytes,
+}
+
+impl Colour {
+    /// Internal format, format and type for a texture of this colour.
+    fn texture(self) -> (u32, u32, u32) {
+        match self {
+            Colour::Packed => (glow::R11F_G11F_B10F, glow::RGB, glow::HALF_FLOAT),
+            Colour::Half => (glow::RGBA16F, glow::RGBA, glow::HALF_FLOAT),
+            Colour::Bytes => (glow::RGBA8, glow::RGBA, glow::UNSIGNED_BYTE),
+        }
+    }
+}
+
 /// Off-screen buffers the size of the view.
 struct Targets {
     w: i32,
@@ -3198,7 +3223,7 @@ impl GlState {
     unsafe fn touch(&mut self, gl: &glow::Context, tex: glow::Texture, levels: usize) {
         unsafe {
             if self.touch_target.is_none() {
-                self.touch_target = Self::target(gl, 1, 1, false).ok();
+                self.touch_target = Self::target(gl, 1, 1, Colour::Bytes).ok();
             }
             let Some(fbo) = self.touch_target.as_ref().map(|t| t.fbo) else {
                 return;
@@ -3587,13 +3612,9 @@ impl GlState {
     }
 
     /// A colour texture with a framebuffer to draw into it.
-    unsafe fn target(gl: &glow::Context, w: i32, h: i32, hdr: bool) -> Result<Target, String> {
-        let (internal, ty) = if hdr {
-            (glow::RGBA16F, glow::HALF_FLOAT)
-        } else {
-            (glow::RGBA8, glow::UNSIGNED_BYTE)
-        };
-        unsafe { Self::target_as(gl, w, h, internal, glow::RGBA, ty) }
+    unsafe fn target(gl: &glow::Context, w: i32, h: i32, c: Colour) -> Result<Target, String> {
+        let (internal, format, ty) = c.texture();
+        unsafe { Self::target_as(gl, w, h, internal, format, ty) }
     }
 
     unsafe fn target_as(
@@ -3629,11 +3650,11 @@ impl GlState {
         w: i32,
         h: i32,
         samples: i32,
-        hdr: bool,
+        colour: Colour,
     ) -> Result<Targets, String> {
         unsafe {
             // What later passes read: the scene's colour and depth as textures.
-            let resolved = Self::target(gl, w, h, hdr)?;
+            let resolved = Self::target(gl, w, h, colour)?;
             let depth_tex = match Self::texture(
                 gl,
                 w,
@@ -3670,7 +3691,7 @@ impl GlState {
             let (scene_fbo, water_copy) = if samples > 0 {
                 // Smoothed edges: drawn into multisampled buffers, resolved
                 // into the textures.
-                let color_format = if hdr { glow::RGBA16F } else { glow::RGBA8 };
+                let color_format = colour.texture().0;
                 let scene_color = gl.create_renderbuffer()?;
                 made.renderbuffers.push(scene_color);
                 gl.bind_renderbuffer(glow::RENDERBUFFER, Some(scene_color));
@@ -3715,7 +3736,7 @@ impl GlState {
                 // No smoothing: drawn straight into the textures, with no
                 // copy at the end; the water, which sees through to what
                 // lies beneath it, reads a copy of its own.
-                let copy = match Self::target(gl, w, h, hdr) {
+                let copy = match Self::target(gl, w, h, colour) {
                     Ok(c) => c,
                     Err(e) => {
                         made.delete(gl);
@@ -3765,7 +3786,7 @@ impl GlState {
                 w,
                 h,
                 samples,
-                hdr,
+                hdr: colour != Colour::Bytes,
                 scene_fbo,
                 resolve_fbo: resolved.fbo,
                 color_tex: resolved.tex,
@@ -3784,20 +3805,28 @@ impl GlState {
                 )?,
                 // Quarter size: the shafts are soft, and look the same as at
                 // half size for a quarter of the work.
-                rays: Self::target(gl, (w / 4).max(1), (h / 4).max(1), false)?,
+                // One channel: the composite reads only how much light.
+                rays: Self::target_as(
+                    gl,
+                    (w / 4).max(1),
+                    (h / 4).max(1),
+                    glow::R8,
+                    glow::RED,
+                    glow::UNSIGNED_BYTE,
+                )?,
             };
             // The blur pyramid: halve until it gets small.
             let (mut lw, mut lh) = (w, h);
             for _ in 0..6 {
                 lw = (lw / 2).max(1);
                 lh = (lh / 2).max(1);
-                t.down.push(Self::target(gl, lw, lh, hdr)?);
+                t.down.push(Self::target(gl, lw, lh, colour)?);
                 if lw.min(lh) <= 8 {
                     break;
                 }
             }
             for d in &t.down[..t.down.len() - 1] {
-                t.up.push(Self::target(gl, d.w, d.h, hdr)?);
+                t.up.push(Self::target(gl, d.w, d.h, colour)?);
             }
             Ok(t)
         }
@@ -3835,19 +3864,39 @@ impl GlState {
                     return;
                 }
             }
-            self.events.push(format!("the {w}x{h} drawing buffers"));
             if let Some(t) = self.targets.take() {
                 Self::delete_targets(gl, t);
             }
-            // Best first: floating point with anti-aliasing, down to plain 8 bit.
-            let no_hdr = std::env::var("VELOFORGE_HDR").is_ok_and(|v| v == "0");
-            for (s, hdr) in [(samples, true), (0, true), (samples, false), (0, false)] {
-                if hdr && no_hdr {
+            // Best first: floating point with anti-aliasing, down to plain 8
+            // bit. `VELOFORGE_HDR=0` skips floating point, `=16` the packed
+            // kind (to compare with the wider one).
+            let only = std::env::var("VELOFORGE_HDR").unwrap_or_default();
+            for (s, colour) in [
+                (samples, Colour::Packed),
+                (samples, Colour::Half),
+                (0, Colour::Packed),
+                (0, Colour::Half),
+                (samples, Colour::Bytes),
+                (0, Colour::Bytes),
+            ] {
+                let skip = match colour {
+                    Colour::Packed => only == "0" || only == "16",
+                    Colour::Half => only == "0",
+                    Colour::Bytes => false,
+                };
+                if skip {
                     continue;
                 }
                 // Drain errors from failed attempts so they are not blamed on egui.
                 Self::drain_errors(gl);
-                if let Ok(t) = Self::make_targets(gl, w, h, s, hdr) {
+                if let Ok(t) = Self::make_targets(gl, w, h, s, colour) {
+                    let kind = match colour {
+                        Colour::Packed => "packed floating point",
+                        Colour::Half => "half floats",
+                        Colour::Bytes => "8 bit",
+                    };
+                    self.events
+                        .push(format!("the {w}x{h} drawing buffers ({kind})"));
                     self.targets = Some(t);
                     break;
                 }
@@ -4366,7 +4415,7 @@ impl GlState {
         unsafe {
             if self.cloud_map.is_none() && !self.cloud_map_failed {
                 Self::drain_errors(gl);
-                match Self::target(gl, CLOUD_MAP_SIZE, CLOUD_MAP_SIZE, false) {
+                match Self::target(gl, CLOUD_MAP_SIZE, CLOUD_MAP_SIZE, Colour::Bytes) {
                     Ok(t) => self.cloud_map = Some(t),
                     Err(_) => self.cloud_map_failed = true,
                 }
@@ -4407,8 +4456,8 @@ impl GlState {
             if self.ground_map.is_none() && !self.ground_map_failed {
                 Self::drain_errors(gl);
                 // Half floats where they can be drawn to, bytes otherwise.
-                let made = Self::target(gl, GROUND_MAP_SIZE, GROUND_MAP_SIZE, true)
-                    .or_else(|_| Self::target(gl, GROUND_MAP_SIZE, GROUND_MAP_SIZE, false));
+                let made = Self::target(gl, GROUND_MAP_SIZE, GROUND_MAP_SIZE, Colour::Half)
+                    .or_else(|_| Self::target(gl, GROUND_MAP_SIZE, GROUND_MAP_SIZE, Colour::Bytes));
                 match made {
                     Ok(t) => {
                         gl.bind_texture(glow::TEXTURE_2D, Some(t.tex));
