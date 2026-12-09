@@ -1778,6 +1778,50 @@ impl ShadowMaps {
 
 /// How strong the shafts of light are this frame (0: none drawn), and where
 /// the sun is in the picture (0..1 across and up).
+/// How many rows of the scene, counted from the bottom of a picture `h`
+/// rows high, the water can see through to: those below the horizon, where
+/// all of the water lies (seen from above it), and enough above for its
+/// refraction to look up into (it looks at most 0.07 of the picture to the
+/// side). The rest need not be copied for it.
+fn water_rows(inv_vp: &M4, cam: V3, level: Option<f32>, h: i32) -> i32 {
+    // From below the water (never when riding), all of it.
+    if level.is_none_or(|l| cam[1] <= l) {
+        return h;
+    }
+    // How steeply the view looks up at screen point (x, y), from -1 to 1.
+    let up = |x: f32, y: f32| {
+        let at = |z: f32| {
+            let p = transform(inv_vp, [x, y, z, 1.0]);
+            [p[0] / p[3], p[1] / p[3], p[2] / p[3]]
+        };
+        let d = sub(at(0.0), at(-1.0));
+        d[1] / len(d).max(1e-9)
+    };
+    // The horizon's height at the left and right edges (a straight line
+    // between them): the highest point where the view turns from down to up.
+    let mut top = -1.0f32;
+    for x in [-1.0, 1.0] {
+        if up(x, 1.0) <= 0.0 {
+            return h; // looking down at the whole picture
+        }
+        if up(x, -1.0) > 0.0 {
+            continue; // all sky at this edge
+        }
+        let (mut lo, mut hi) = (-1.0f32, 1.0f32);
+        for _ in 0..24 {
+            let mid = 0.5 * (lo + hi);
+            if up(x, mid) > 0.0 {
+                hi = mid;
+            } else {
+                lo = mid;
+            }
+        }
+        top = top.max(hi);
+    }
+    let rows = ((top * 0.5 + 0.5 + 0.08) * h as f32).ceil() as i32 + 2;
+    rows.clamp(0, h)
+}
+
 fn sun_rays(f: &FrameData, hdr: bool) -> (f32, [f32; 2]) {
     let sun_clip = transform(
         &f.vp,
@@ -1914,6 +1958,8 @@ struct GlState {
     far_origin: (f64, f64),
     road: Option<Buffers>,
     water: Option<Buffers>,
+    /// The water's height, when there is water.
+    water_level: Option<f32>,
     /// The mountains beyond the distant land, from its centre (the
     /// triangles are the same for every mesh), and its sectors' boxes
     /// (`mountains::sectors`).
@@ -3737,6 +3783,7 @@ impl GlState {
 
             // Water plane covering the window.
             let w = self.water.as_mut().unwrap();
+            self.water_level = t.water_level.map(|l| l as f32);
             if let Some(level) = t.water_level {
                 let h = if t.sea {
                     14_000.0
@@ -4746,32 +4793,35 @@ impl GlState {
     }
 
     /// The scene so far, colour and depth, as textures the water can read
-    /// while it is drawn into the scene.
-    unsafe fn scene_for_water(gl: &glow::Context, t: &Targets) -> (glow::Texture, glow::Texture) {
+    /// while it is drawn into the scene: only its lowest `rows` (see
+    /// `water_rows`), the rest left as it was.
+    unsafe fn scene_for_water(
+        gl: &glow::Context,
+        t: &Targets,
+        rows: i32,
+    ) -> (glow::Texture, glow::Texture) {
+        let rows = rows.clamp(0, t.h);
         unsafe {
-            match &t.water_copy {
-                Some(c) => {
-                    gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(t.scene_fbo));
-                    gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, Some(c.fbo));
-                    gl.blit_framebuffer(
-                        0,
-                        0,
-                        t.w,
-                        t.h,
-                        0,
-                        0,
-                        t.w,
-                        t.h,
-                        glow::COLOR_BUFFER_BIT | glow::DEPTH_BUFFER_BIT,
-                        glow::NEAREST,
-                    );
-                    (c.color, c.depth)
-                }
-                None => {
-                    Self::resolve(gl, t, true);
-                    (t.color_tex, t.depth_tex)
-                }
-            }
+            let (fbo, color, depth) = match &t.water_copy {
+                Some(c) => (c.fbo, c.color, c.depth),
+                None if t.scene_fbo == t.resolve_fbo => return (t.color_tex, t.depth_tex),
+                None => (t.resolve_fbo, t.color_tex, t.depth_tex),
+            };
+            gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(t.scene_fbo));
+            gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, Some(fbo));
+            gl.blit_framebuffer(
+                0,
+                0,
+                t.w,
+                rows,
+                0,
+                0,
+                t.w,
+                rows,
+                glow::COLOR_BUFFER_BIT | glow::DEPTH_BUFFER_BIT,
+                glow::NEAREST,
+            );
+            (color, depth)
         }
     }
 
@@ -5241,7 +5291,8 @@ impl GlState {
                 .map(|w| (w.vao, w.count));
             if let Some((vao, count)) = water {
                 if let Some(t) = &self.targets {
-                    let (color, depth) = Self::scene_for_water(gl, t);
+                    let rows = water_rows(&f.inv_vp, f.cam, self.water_level, t.h);
+                    let (color, depth) = Self::scene_for_water(gl, t, rows);
                     gl.bind_framebuffer(glow::FRAMEBUFFER, Some(t.scene_fbo));
                     gl.active_texture(glow::TEXTURE0 + 1);
                     gl.bind_texture(glow::TEXTURE_2D, Some(depth));
@@ -5461,6 +5512,34 @@ impl GlState {
 mod tests {
     use super::*;
     use crate::world::{COMPANION, YOU};
+
+    /// The water's copy of the scene stops a little above the horizon,
+    /// which rises as the view tips down, and takes everything when the
+    /// view can't see the horizon or there is no water.
+    #[test]
+    fn water_copy_stops_above_the_horizon() {
+        let inv = |pitch: f32| {
+            let eye = [0.0, 10.0, 0.0];
+            let fwd = [0.0, pitch.sin(), -pitch.cos()];
+            let proj = perspective(55f32.to_radians(), 2.0, 0.25, 12000.0);
+            let vp = mul(&proj, &look_at(eye, add(eye, fwd), [0.0, 1.0, 0.0]));
+            invert(&vp).unwrap()
+        };
+        let h = 1000;
+        let rows = |pitch: f32, level| water_rows(&inv(pitch), [0.0, 10.0, 0.0], level, h);
+        // Level: the horizon across the middle, plus the refraction's reach.
+        let level = rows(0.0, Some(0.0));
+        assert!((580..=584).contains(&level), "{level}");
+        // Tipped down 10 degrees: the horizon rises.
+        let down = rows(-10f32.to_radians(), Some(0.0));
+        assert!(down > level + 100 && down < h, "{down}");
+        // Looking up: less to copy.
+        assert!(rows(10f32.to_radians(), Some(0.0)) < level - 100);
+        // Steeply down (horizon out of the picture), no water, under water.
+        assert_eq!(rows(-60f32.to_radians(), Some(0.0)), h);
+        assert_eq!(rows(0.0, None), h);
+        assert_eq!(rows(0.0, Some(20.0)), h);
+    }
 
     /// Your stance is yours: a pacer who appears, sprints out of the saddle
     /// and leaves doesn't change how you sit, and a ghost arriving in the
