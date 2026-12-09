@@ -191,6 +191,11 @@ pub struct Summary {
     /// Route the ride was on (for ghost rides).
     #[serde(default)]
     pub route_id: Option<String>,
+    /// Each "skip step" in a workout: (ride second, workout second the
+    /// workout jumped to). None for rides saved before skips were kept:
+    /// History rebuilds them from the laps.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skips: Option<Vec<(f32, f32)>>,
 }
 
 /// Rides start just past the start/finish arch.
@@ -357,6 +362,7 @@ pub fn summarize(
         strava_id: None,
         best: crate::progress::best_curve(samples),
         route_id: None,
+        skips: None,
     }
 }
 
@@ -373,6 +379,8 @@ pub struct Ride {
     /// Workout time skipped with "skip step" (the workout clock runs ahead
     /// of moving time by this much).
     pub skipped: f64,
+    /// Each jump of the workout clock: (moving time, workout time after it).
+    pub skips: Vec<(f32, f32)>,
     /// Where on the road the ride began, in metres along the route. Not
     /// ridden: `distance` counts only what was.
     pub start_pos: f64,
@@ -443,6 +451,7 @@ impl Ride {
             started: None,
             elapsed: 0.0,
             skipped: 0.0,
+            skips: Vec::new(),
             start_pos: START_OFFSET,
             distance: 0.0,
             speed: 0.0,
@@ -495,6 +504,8 @@ impl Ride {
         let t = self.workout_time() as f32;
         if let Some(i) = workout::segment_index(&self.segs, t) {
             self.skipped += (self.segs[i].end() - t) as f64;
+            self.skips
+                .push((self.elapsed as f32, self.workout_time() as f32));
         }
     }
 
@@ -531,6 +542,7 @@ impl Ride {
     /// Jump the workout clock (used by `--demo --workout`).
     pub fn skip_to(&mut self, t: f64) {
         self.skipped = t - self.elapsed;
+        self.skips.push((self.elapsed as f32, t as f32));
     }
 
     /// Position along the route (where the ride began plus distance ridden).
@@ -878,6 +890,9 @@ impl Ride {
         s.ascent_m = self.ascent;
         s.ftp_estimate = self.ftp_estimate();
         s.lthr_estimate = self.lthr_estimate();
+        if self.mode == Mode::Workout {
+            s.skips = Some(self.skips.clone());
+        }
         s
     }
 
@@ -1409,6 +1424,46 @@ mod tests {
         // Every sample survives being read back.
         let back = crate::activity::parse_tcx(xml).unwrap();
         assert_eq!(back.samples.len(), ride.samples.len());
+    }
+
+    #[test]
+    fn skips_are_kept_and_the_laps_tell_the_same() {
+        let r = &route::builtin()[1];
+        let mut ride = Ride::new(Mode::Workout, Some(lap_workout()), None);
+        ride.start();
+        // 20 s of the ramp, the first effort and 10 s of its recovery, then
+        // the second effort skipped whole; the rest ridden.
+        ride_seconds(&mut ride, r, 20);
+        ride.skip_step();
+        ride_seconds(&mut ride, r, 40);
+        ride.skip_step();
+        ride.skip_step();
+        ride_seconds(&mut ride, r, 130);
+        assert_eq!(ride.skips.len(), 3);
+        let segs = lap_workout().segments();
+        let kept = ride.summary(
+            200.0,
+            &crate::charts::HrZones::from_max(190.0),
+            String::new(),
+        );
+        let kept = kept.skips.unwrap();
+        assert_eq!(kept, ride.skips);
+        let back = crate::activity::parse_tcx(&ride.to_tcx()).unwrap();
+        let n = back.samples.len();
+        let rebuilt = workout::skips_from_laps(&segs, &back.laps, n).unwrap();
+        let a = workout::ridden_segments(&segs, &kept, n as f32);
+        let b = workout::ridden_segments(&segs, &rebuilt, n as f32);
+        assert_eq!(a.len(), 5, "{a:?}");
+        assert_eq!(a.len(), b.len());
+        for (a, b) in a.iter().zip(&b) {
+            assert!((a.start - b.start).abs() < 1.5, "{a:?} {b:?}");
+            assert!((a.end() - b.end()).abs() < 1.5, "{a:?} {b:?}");
+            assert_eq!(a.from, b.from);
+        }
+        // The recovery cut short and the last recovery where the ride got
+        // to them.
+        assert!((a[2].start - 50.0).abs() < 1.0 && (a[2].end() - 60.0).abs() < 1.0);
+        assert!((a[3].start - 60.0).abs() < 1.0 && (a[3].end() - 120.0).abs() < 1.0);
     }
 
     #[test]

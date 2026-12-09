@@ -181,6 +181,7 @@ mod tests {
             strava_id: None,
             route_id: None,
             best,
+            skips: None,
         }
     }
 

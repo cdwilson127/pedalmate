@@ -382,7 +382,7 @@ impl App {
                                         Vec2::new(ui.available_width(), 230.0),
                                         Sense::hover(),
                                     );
-                                    let targets = self.ride_targets(s);
+                                    let targets = self.ride_targets(s, a);
                                     charts::ride_chart(
                                         ui.painter(),
                                         r,
