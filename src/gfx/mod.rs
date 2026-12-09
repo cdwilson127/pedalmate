@@ -615,20 +615,57 @@ pub struct Stance {
     /// 0 seated .. 1 standing; 0 .. 1 crouched low.
     pub stand: f32,
     pub tuck: f32,
+    /// Effort (× FTP) smoothed over a couple of seconds: a trainer's power
+    /// swings from one reading to the next, a rider's pose does not.
+    pub effort: f32,
     /// Seconds of hard effort, and of steep climbing, so far.
     hard: f32,
     steep: f32,
+    /// Seconds since the effort fell below a sprint's, while `hard`.
+    easy: f32,
+    /// Whether `effort` has had a first reading to start from.
+    started: bool,
 }
+
+/// Smoothed effort (× FTP) that starts a sprint, and below which it ends.
+const SPRINT_START: f32 = 1.5;
+const SPRINT_END: f32 = 1.25;
+/// Seconds over which effort is smoothed, and that it must stay below
+/// `SPRINT_END` before the sprint is over (and another can start).
+const EFFORT_SMOOTHING: f32 = 1.5;
+const SPRINT_REST: f32 = 2.0;
 
 impl Stance {
     /// Move on `dt` seconds for a rider on a `grade` (a fraction) at
     /// `speed` m/s, riding at `effort` × FTP.
     pub fn update(&mut self, dt: f32, grade: f32, speed: f32, effort: f32, pedalling: bool) {
-        self.hard = if pedalling && effort >= 1.5 {
-            self.hard + dt
+        let raw = if pedalling { effort.max(0.0) } else { 0.0 };
+        if self.started {
+            self.effort += (raw - self.effort) * (1.0 - (-dt / EFFORT_SMOOTHING).exp());
         } else {
-            0.0
-        };
+            // A rider who appears (a pacer, a ghost) rides at their effort
+            // from the start.
+            self.effort = raw;
+            self.started = true;
+        }
+        // A sprint starts above `SPRINT_START` and lasts until the effort
+        // has stayed below `SPRINT_END` for `SPRINT_REST`: power going
+        // either side of one line neither ends it nor starts a new one.
+        if self.hard > 0.0 {
+            self.easy = if self.effort < SPRINT_END {
+                self.easy + dt
+            } else {
+                0.0
+            };
+            if self.easy >= SPRINT_REST {
+                self.hard = 0.0;
+                self.easy = 0.0;
+            } else {
+                self.hard += dt;
+            }
+        } else if self.effort >= SPRINT_START {
+            self.hard = dt;
+        }
         self.steep = if pedalling && grade >= 0.08 {
             self.steep + dt
         } else {
@@ -636,12 +673,13 @@ impl Stance {
         };
         // Out of the saddle to launch a sprint, and now and then on a steep
         // climb: 20 seconds up, then a minute and more seated.
-        let sprint = self.hard > 0.0 && self.hard < 15.0;
+        let sprint = self.hard > 0.0 && self.hard < 15.0 && self.easy == 0.0;
         let climb = self.steep > 0.0 && self.steep % 90.0 < 20.0;
         let stand_to = if sprint || climb { 1.0 } else { 0.0 };
-        // Low and narrow going fast downhill, or freewheeling fast.
+        // Low and narrow going fast downhill, or freewheeling fast; not
+        // while a sprint lasts, standing or (past its start) seated.
         let fast = smoothstep(10.0, 13.0, speed);
-        let tuck_to = if !pedalling || grade <= -0.03 {
+        let tuck_to = if (!pedalling || grade <= -0.03) && self.hard == 0.0 {
             fast * (1.0 - stand_to)
         } else {
             0.0
@@ -1144,7 +1182,7 @@ impl GpuWorld {
                 jersey: srgb(j.r(), j.g(), j.b()),
                 stand: stance.stand,
                 tuck: stance.tuck,
-                effort: fig.effort,
+                effort: stance.effort,
                 time: (self.time % 3600.0) as f32,
             };
             let joints = mesh::joints(&pose);
@@ -5673,6 +5711,70 @@ mod tests {
         // Holding a lot of power for long is done seated.
         hold(&mut s, 30.0, 0.0, 12.0, 2.2, true);
         assert!(s.stand < 0.1, "{}", s.stand);
+    }
+
+    /// How many times `f` (going 0 .. 1) crosses a half, after `s` has
+    /// been through `ticks` updates of `step(tick)`.
+    fn swings(
+        s: &mut Stance,
+        ticks: usize,
+        mut step: impl FnMut(&mut Stance, usize),
+        f: impl Fn(&Stance) -> f32,
+    ) -> usize {
+        let mut crossings = 0;
+        let mut above = f(s) > 0.5;
+        for t in 0..ticks {
+            step(s, t);
+            if (f(s) > 0.5) != above {
+                above = !above;
+                crossings += 1;
+            }
+        }
+        crossings
+    }
+
+    #[test]
+    fn a_sprint_with_power_going_up_and_down_holds_one_pose() {
+        // Sprinting down a descent at 60 readings a second, power swinging
+        // between 1.1 and 2 × FTP a few times a second, then easing off.
+        let wobble = |t: usize| 1.55 + 0.35 * (t as f32 * 0.4).sin() + 0.1 * (t as f32 * 1.7).sin();
+        let mut s = Stance::default();
+        hold(&mut s, 5.0, -0.05, 14.0, 0.8, true);
+        assert!(s.tuck > 0.9, "tucked before the sprint: {}", s.tuck);
+        let ride = |s: &mut Stance, t: usize| {
+            let effort = if t < 60 * 30 { wobble(t) } else { 0.8 };
+            s.update(1.0 / 60.0, -0.05, 14.0, effort, true);
+        };
+        let mut a = s;
+        let stand = swings(&mut a, 60 * 40, ride, |s| s.stand);
+        let mut b = s;
+        let tuck = swings(&mut b, 60 * 40, ride, |s| s.tuck);
+        // Up out of the saddle once and back down once; out of the tuck
+        // once and back into it once, after the sprint.
+        assert_eq!(stand, 2, "stood up and sat down {stand} times");
+        assert_eq!(tuck, 2, "left the tuck and went back {tuck} times");
+        assert!(b.tuck > 0.9, "tucked again after: {}", b.tuck);
+        // The hands follow the smoothed effort, not each reading.
+        let mut c = s;
+        hold(&mut c, 2.0, -0.05, 14.0, 1.6, true);
+        let sprint = |s: &Stance| s.stand * smoothstep(1.3, 1.6, s.effort);
+        let drops = swings(
+            &mut c,
+            60 * 10,
+            |s, t| s.update(1.0 / 60.0, -0.05, 14.0, wobble(t), true),
+            sprint,
+        );
+        assert!(
+            drops <= 1,
+            "the hands went to the drops and back {drops} times"
+        );
+        // Once a long sprint has sat down, a dip in power doesn't stand the
+        // rider up again.
+        let mut d = Stance::default();
+        hold(&mut d, 20.0, 0.0, 12.0, 1.8, true);
+        hold(&mut d, 0.5, 0.0, 12.0, 0.9, true);
+        hold(&mut d, 5.0, 0.0, 12.0, 1.8, true);
+        assert!(d.stand < 0.1, "stood up again: {}", d.stand);
     }
 
     #[test]
