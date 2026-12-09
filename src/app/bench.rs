@@ -257,12 +257,19 @@ impl Bench {
                 .iter()
                 .map(|p| p / 1e6)
                 .collect();
+            let vtx: Vec<f64> = avg(|c| c.vertices.unwrap_or(0))
+                .iter()
+                .map(|v| v / 1e6)
+                .collect();
             let mut rows = vec![
                 ("Triangles drawn per frame", "thousand", &tri),
                 ("Pixel samples drawn per frame", "million", &px),
             ];
             if self.counts.iter().any(|c| c[0].fragments.is_some()) {
                 rows.push(("Pixels worked out per frame", "million", &frag));
+            }
+            if self.counts.iter().any(|c| c[0].vertices.is_some()) {
+                rows.push(("Vertices worked out per frame", "million", &vtx));
             }
             let fin = crate::gfx::STAGE_FINISHING;
             let split = if frag[fin..].iter().sum::<f64>() > 0.0 {

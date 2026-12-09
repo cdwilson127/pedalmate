@@ -434,6 +434,60 @@ fn casts_into(light_vp: &M4, foot: V3, h: f32, r: f32, r_unit: f32) -> bool {
         && a[1].max(b[1]) >= -pad
 }
 
+/// Whether all of the shadow of something standing at `foot`, `h` tall and
+/// `r` across, falls well inside the cascade drawn with `light_vp`: within
+/// `lim` of its square's half-width, so no other cascade is read for it.
+fn casts_within(light_vp: &M4, foot: V3, h: f32, r: f32, r_unit: f32, lim: f32) -> bool {
+    let a = transform(light_vp, [foot[0], foot[1], foot[2], 1.0]);
+    let b = transform(light_vp, [foot[0], foot[1] + h, foot[2], 1.0]);
+    let edge = lim - r * r_unit;
+    [a[0], a[1], b[0], b[1]].iter().all(|v| v.abs() <= edge)
+}
+
+/// How many frames the far cascade's map is used for: it is drawn every
+/// other frame. Seen from the sun its square moves in whole texels, and the
+/// view reads it with the sun's view it was drawn with, so still things cast
+/// the same shadow either way; it only lags what moves, by a frame.
+const FAR_CASCADE_EVERY: u32 = 2;
+/// How far the far cascade's square may lag behind where it should be, as a
+/// share of its half-width (2% is 4.6 m), before it is drawn again at once:
+/// riding moves it a few tenths of a metre a frame, a jump or a new camera
+/// far more.
+const FAR_CASCADE_SLIP: f32 = 0.02;
+
+/// What the far cascade's map holds: the sun's view it was drawn with, the
+/// sun and world origin of that frame, and how many frames ago it was drawn.
+#[derive(Clone, Copy, Debug)]
+struct FarCascade {
+    vp: M4,
+    sun: V3,
+    origin: (f64, f64),
+    age: u32,
+}
+
+/// Whether the far cascade has to be drawn this frame, given what its map
+/// holds (`held`) and the sun's view it would be drawn with now (`vp`, around
+/// the camera at `cam`). `movers`: something that moves (a pacer or ghost)
+/// casts a shadow read from the far cascade, so a frame's lag would show.
+fn far_cascade_due(
+    held: Option<&FarCascade>,
+    vp: &M4,
+    cam: V3,
+    sun: V3,
+    origin: (f64, f64),
+    movers: bool,
+) -> bool {
+    let Some(h) = held else {
+        return true;
+    };
+    if movers || h.age + 1 >= FAR_CASCADE_EVERY || h.sun != sun || h.origin != origin {
+        return true;
+    }
+    let p = [cam[0], cam[1], cam[2], 1.0];
+    let (now, then) = (transform(vp, p), transform(&h.vp, p));
+    (now[0] - then[0]).abs() > FAR_CASCADE_SLIP || (now[1] - then[1]).abs() > FAR_CASCADE_SLIP
+}
+
 /// View-projection matrices of the two shadow cascades around the camera,
 /// and the world size of one shadow texel in each.
 fn shadow_cascades(eye: V3, fwd: V3, sun: V3, res: f32) -> ([M4; 2], [f32; 2]) {
@@ -537,6 +591,9 @@ struct FrameData {
     lamp_dir: V3,
     light_vp: [M4; 2],
     shadow_texels: [f32; 2],
+    /// Whether another rider's shadow falls where the far cascade is read
+    /// (`casts_within`): it is then drawn every frame.
+    far_movers: bool,
     /// The close-up shadow map around your rider (`close_cascade`), and
     /// its texel size, or none when you are not drawn.
     close_vp: Option<(M4, f32)>,
@@ -1140,6 +1197,8 @@ impl GpuWorld {
         let mut skins = Vec::new();
         let mut rider_shadow = Vec::new();
         let (mut own_bike, mut own_centre) = (0, None);
+        // Where the riders with you are (they cast into the cascades).
+        let mut companions = Vec::new();
         let mut tags = Vec::new();
         let (mut lamp_pos, mut lamp_dir) = ([0.0; 3], [0.0, 0.0, -1.0]);
         for (i, fig) in scene.riders.iter().enumerate() {
@@ -1209,6 +1268,8 @@ impl GpuWorld {
             if i == 0 {
                 own_bike = rider.len() / mesh::VERTEX_STRIDE;
                 own_centre = Some(add(pos, scale(up_r, 0.9)));
+            } else {
+                companions.push(pos);
             }
             // An oval along the bike: wheels 1 m apart, 0.66 m across.
             let along = norm([fwd_r[0], 0.0, fwd_r[2]]);
@@ -1476,9 +1537,14 @@ impl GpuWorld {
             shadow_cascades(eye, fwd, look.sun_dir, graphics.shadow_res() as f32);
         let close_vp =
             own_centre.map(|c| close_cascade(c, look.sun_dir, graphics.close_shadow_res() as f32));
+        // A rider and bike: 1.8 m tall, 1.7 m long.
+        let far_movers = companions
+            .iter()
+            .any(|&p| !casts_within(&light_vp[0], p, 1.8, 1.0, 1.0 / CASCADES[0].1, 0.88));
         let frame = FrameData {
             light_vp,
             shadow_texels,
+            far_movers,
             close_vp,
             own_bike,
             vp,
@@ -1595,12 +1661,30 @@ struct Buffers {
     /// Instance buffer, if instanced.
     ibo: Option<glow::Buffer>,
     ebo: Option<glow::Buffer>,
+    /// The type of the indices in `ebo` (`UNSIGNED_SHORT` or `UNSIGNED_INT`).
+    index_type: u32,
+    /// Vertices, or with `ebo` indices, to draw.
     count: i32,
     instances: i32,
     /// How many of the instances (nearest first) cast a shadow into each
     /// cascade, for trees (see `split_scattered`).
     shadowed: [i32; 2],
 }
+
+/// One variant of grass tuft and where its tufts grow. Each frame the tuft
+/// pass (`GRASS_TUFT_VS`) works out each tuft once from its seed, into
+/// `draw`'s instance buffer, which the tuft's vertices then read.
+struct Tufts {
+    draw: Buffers,
+    /// The seeds (position in the patch (2), rotation, random), as points
+    /// for the tuft pass.
+    seeds_vao: glow::VertexArray,
+    seeds: glow::Buffer,
+}
+
+/// Floats per tuft out of the tuft pass: foot and size, angle and bend,
+/// blade colour.
+const TUFT_FLOATS: usize = 12;
 
 /// A texture that can be drawn into.
 struct Target {
@@ -1640,6 +1724,9 @@ struct Targets {
     w: i32,
     h: i32,
     samples: i32,
+    /// The samples asked for when these were made (`samples` may be fewer:
+    /// the driver could not do more).
+    asked: i32,
     /// Floating point colour; otherwise the scene shaders encode for the
     /// screen themselves.
     hdr: bool,
@@ -1701,6 +1788,17 @@ struct ShadowMaps {
     fbo: [glow::Framebuffer; 3],
     tex: [glow::Texture; 3],
     close_res: i32,
+    /// What the far cascade's map holds, or none when it has to be drawn
+    /// afresh (new maps, new land, shadows turned back on).
+    far: Option<FarCascade>,
+}
+
+impl ShadowMaps {
+    /// The sun's view the view reads the far cascade with: the one its map
+    /// was drawn with.
+    fn far_vp(&self, f: &FrameData) -> M4 {
+        self.far.map_or(f.light_vp[1], |h| h.vp)
+    }
 }
 
 /// How strong the shafts of light are this frame (0: none drawn), and where
@@ -1875,9 +1973,9 @@ struct GlState {
     lod_frame: u64,
     lod_clock: Option<std::time::Instant>,
     /// Grass tuft variants, each with its own share of the instances.
-    grass: Vec<Buffers>,
+    grass: Vec<Tufts>,
     /// The sparse ring of grass around the dense patch.
-    grass_ring: Vec<Buffers>,
+    grass_ring: Vec<Tufts>,
     grass_for: Option<usize>,
     rain: Option<Buffers>,
     /// Terrain heights for placing grass: height, road distance, forest.
@@ -1971,10 +2069,10 @@ struct Timers {
     q: Vec<[glow::Query; STAGES]>,
     /// Counting queries alongside (none if the driver has none), one for
     /// each of `targets`.
-    counted: Option<Vec<[[glow::Query; 3]; STAGES]>>,
+    counted: Option<Vec<[[glow::Query; 4]; STAGES]>>,
     /// What is counted: triangles sent to be drawn, pixel samples that
     /// passed the depth test, and (where the driver has pipeline
-    /// statistics) fragment shader runs.
+    /// statistics) fragment and vertex shader runs.
     targets: Vec<u32>,
     used: Vec<bool>,
     frame: usize,
@@ -1984,7 +2082,7 @@ struct Timers {
 /// samples that passed the depth test (including ones later drawn over;
 /// with multisampling, each sample counts), and how many times the
 /// fragment shader ran (each pixel worked out, whether it was kept, drawn
-/// over later or thrown away). Unlike the times, these are the same on any
+/// over later or thrown away) and the vertex shader ran. Unlike the times, these are the same on any
 /// graphics card.
 #[derive(Clone, Copy, Default, Debug)]
 pub struct StageCounts {
@@ -1992,6 +2090,9 @@ pub struct StageCounts {
     pub samples: u64,
     /// None where the driver has no pipeline statistics.
     pub fragments: Option<u64>,
+    /// Vertex shader runs (None as for `fragments`): a vertex shared by
+    /// several triangles of an indexed mesh may run once for them all.
+    pub vertices: Option<u64>,
 }
 
 /// Index runs of the terrain tiles that `vp` can see, merged where they
@@ -2055,6 +2156,27 @@ fn bytes(v: &[f32]) -> &[u8] {
 fn bytes_u32(v: &[u32]) -> &[u8] {
     // SAFETY: as above.
     unsafe { std::slice::from_raw_parts(v.as_ptr() as *const u8, std::mem::size_of_val(v)) }
+}
+
+/// A model's triangles (`mesh::VERTEX_STRIDE` floats a vertex, three
+/// vertices a triangle) as each different vertex once, in the order first
+/// met, and the triangles as indices into them. A vertex shared by several
+/// triangles (most of a tree's are) is then worked out once for them all
+/// rather than once for each; the triangles and their order are unchanged.
+fn weld(v: &[f32]) -> (Vec<f32>, Vec<u32>) {
+    let mut seen: HashMap<[u32; mesh::VERTEX_STRIDE], u32> = HashMap::new();
+    let mut unique = Vec::new();
+    let mut indices = Vec::with_capacity(v.len() / mesh::VERTEX_STRIDE);
+    for vert in v.as_chunks::<{ mesh::VERTEX_STRIDE }>().0 {
+        let key = vert.map(f32::to_bits);
+        let next = seen.len() as u32;
+        let i = *seen.entry(key).or_insert_with(|| {
+            unique.extend_from_slice(vert);
+            next
+        });
+        indices.push(i);
+    }
+    (unique, indices)
 }
 
 // The first `KINDS` objects are the scattered kinds in `terrain`
@@ -2380,6 +2502,20 @@ impl GlState {
         fs: &[&str],
         attribs: &[&str],
     ) -> Result<(), String> {
+        unsafe { self.compile_feedback(gl, name, vs, fs, attribs, &[]) }
+    }
+
+    /// `compile`, capturing the vertex shader's `varyings` (interleaved)
+    /// by transform feedback.
+    unsafe fn compile_feedback(
+        &mut self,
+        gl: &glow::Context,
+        name: &'static str,
+        vs: &[&str],
+        fs: &[&str],
+        attribs: &[&str],
+        varyings: &[&str],
+    ) -> Result<(), String> {
         unsafe {
             let v = gl.version();
             let header = if v.is_embedded {
@@ -2405,6 +2541,9 @@ impl GlState {
             }
             for (i, a) in attribs.iter().enumerate() {
                 gl.bind_attrib_location(program, i as u32, a);
+            }
+            if !varyings.is_empty() {
+                gl.transform_feedback_varyings(program, varyings, glow::INTERLEAVED_ATTRIBS);
             }
             gl.link_program(program);
             if !gl.get_program_link_status(program) {
@@ -2538,9 +2677,17 @@ impl GlState {
             self.compile(
                 gl,
                 "grass",
-                &[NOISE, WIND, GROUND_MAP, GRASS_VS],
+                &[GRASS_VS],
                 &[NOISE, LIGHT, GRASS_FS],
-                &["a_pos", "a_col", "i_seed"],
+                &["a_pos", "a_col", "i_base", "i_turn", "i_blade"],
+            )?;
+            self.compile_feedback(
+                gl,
+                "grass_tufts",
+                &[NOISE, WIND, GROUND_MAP, GRASS_TUFT_VS],
+                &[GRASS_TUFT_FS],
+                &["i_seed"],
+                &["t_base", "t_turn", "t_blade"],
             )?;
             self.compile(
                 gl,
@@ -2627,14 +2774,46 @@ impl GlState {
                 } else {
                     &[(4, 0), (2, 4), (3, 6)]
                 };
+                // Indexed, but for the riders' bikes, rebuilt every frame
+                // and drawn a range of vertices at a time.
+                if i == OBJ_RIDER {
+                    let mut b = Self::buffers(
+                        gl,
+                        &[(3, 0), (3, 3), (3, 6), (1, 9)],
+                        mesh::VERTEX_STRIDE as i32,
+                        &m.v,
+                        Some(instance),
+                    )?;
+                    b.count = m.vertex_count();
+                    self.objects.push(b);
+                    continue;
+                }
+                let (unique, indices) = weld(&m.v);
                 let mut b = Self::buffers(
                     gl,
                     &[(3, 0), (3, 3), (3, 6), (1, 9)],
                     mesh::VERTEX_STRIDE as i32,
-                    &m.v,
+                    &unique,
                     Some(instance),
                 )?;
-                b.count = m.vertex_count();
+                let ebo = gl.create_buffer()?;
+                gl.bind_vertex_array(Some(b.vao));
+                gl.bind_buffer(glow::ELEMENT_ARRAY_BUFFER, Some(ebo));
+                if unique.len() / mesh::VERTEX_STRIDE <= u16::MAX as usize + 1 {
+                    let short: Vec<u16> = indices.iter().map(|&i| i as u16).collect();
+                    let raw: Vec<u8> = short.iter().flat_map(|i| i.to_ne_bytes()).collect();
+                    gl.buffer_data_u8_slice(glow::ELEMENT_ARRAY_BUFFER, &raw, glow::STATIC_DRAW);
+                    b.index_type = glow::UNSIGNED_SHORT;
+                } else {
+                    gl.buffer_data_u8_slice(
+                        glow::ELEMENT_ARRAY_BUFFER,
+                        bytes_u32(&indices),
+                        glow::STATIC_DRAW,
+                    );
+                }
+                gl.bind_vertex_array(None);
+                b.ebo = Some(ebo);
+                b.count = indices.len() as i32;
                 self.objects.push(b);
             }
             // The rider is drawn once with an identity instance.
@@ -2704,78 +2883,105 @@ impl GlState {
         }
         self.events.push("the grass".into());
         unsafe {
-            for b in self.grass.drain(..).chain(self.grass_ring.drain(..)) {
+            for t in self.grass.drain(..).chain(self.grass_ring.drain(..)) {
+                let b = t.draw;
                 gl.delete_vertex_array(b.vao);
                 gl.delete_buffer(b.vbo);
                 if let Some(i) = b.ibo {
                     gl.delete_buffer(i);
                 }
+                gl.delete_vertex_array(t.seeds_vao);
+                gl.delete_buffer(t.seeds);
             }
-            let variants = [
-                (mesh::grass_tuft(6, 0, false, 1), 0.46),
-                (mesh::grass_tuft(7, 0, false, 2), 0.3),
-                (mesh::grass_tuft(5, 0, true, 3), 0.14),
-                (mesh::grass_tuft(4, 2, false, 4), 0.1),
-            ];
             let mut next = noise_stream(4242);
-            for (verts, share) in variants {
-                let n = (total as f32 * GRASS_DENSE_SHARE * share) as usize;
-                if n == 0 {
-                    continue;
-                }
-                let mut b = Self::buffers(
-                    gl,
-                    &[(3, 0), (3, 3)],
-                    mesh::GRASS_STRIDE as i32,
-                    &verts,
-                    Some(&[(4, 0)]),
-                )?;
-                let mut seeds = Vec::with_capacity(n * 4);
-                for _ in 0..n {
-                    seeds.extend_from_slice(&[
-                        next() * GRASS_PATCH,
-                        next() * GRASS_PATCH,
-                        next() * std::f32::consts::TAU,
-                        next(),
-                    ]);
-                }
-                Self::set_instances(gl, &mut b, &seeds, 4);
-                self.grass.push(b);
-            }
-            // The sparse grass: fewer tufts of fewer blades, spread over a
-            // patch nearly twice the size, under and beyond the dense one.
+            // The dense patch, then the sparse grass: fewer tufts of fewer
+            // blades, spread over a patch nearly twice the size, under and
+            // beyond the dense one.
             let ring = (total as f32 * GRASS_RING_SHARE) as usize;
-            for (verts, share) in [
-                (mesh::grass_tuft(4, 0, false, 5), 0.65),
-                (mesh::grass_tuft(5, 0, true, 6), 0.35),
-            ] {
-                let n = (ring as f32 * share) as usize;
-                if n == 0 {
-                    continue;
+            let sets = [
+                (
+                    GRASS_PATCH,
+                    total as f32 * GRASS_DENSE_SHARE,
+                    vec![
+                        (mesh::grass_tuft(6, 0, false, 1), 0.46),
+                        (mesh::grass_tuft(7, 0, false, 2), 0.3),
+                        (mesh::grass_tuft(5, 0, true, 3), 0.14),
+                        (mesh::grass_tuft(4, 2, false, 4), 0.1),
+                    ],
+                ),
+                (
+                    GRASS_RING,
+                    ring as f32,
+                    vec![
+                        (mesh::grass_tuft(4, 0, false, 5), 0.65),
+                        (mesh::grass_tuft(5, 0, true, 6), 0.35),
+                    ],
+                ),
+            ];
+            for (k, (patch, count, variants)) in sets.into_iter().enumerate() {
+                for (verts, share) in variants {
+                    let n = (count * share) as usize;
+                    if n == 0 {
+                        continue;
+                    }
+                    let mut seeds = Vec::with_capacity(n * 4);
+                    for _ in 0..n {
+                        seeds.extend_from_slice(&[
+                            next() * patch,
+                            next() * patch,
+                            next() * std::f32::consts::TAU,
+                            next(),
+                        ]);
+                    }
+                    let tufts = Self::tufts(gl, &verts, &seeds)?;
+                    if k == 0 {
+                        self.grass.push(tufts);
+                    } else {
+                        self.grass_ring.push(tufts);
+                    }
                 }
-                let mut b = Self::buffers(
-                    gl,
-                    &[(3, 0), (3, 3)],
-                    mesh::GRASS_STRIDE as i32,
-                    &verts,
-                    Some(&[(4, 0)]),
-                )?;
-                let mut seeds = Vec::with_capacity(n * 4);
-                for _ in 0..n {
-                    seeds.extend_from_slice(&[
-                        next() * GRASS_RING,
-                        next() * GRASS_RING,
-                        next() * std::f32::consts::TAU,
-                        next(),
-                    ]);
-                }
-                Self::set_instances(gl, &mut b, &seeds, 4);
-                self.grass_ring.push(b);
             }
             gl.bind_vertex_array(None);
         }
         self.grass_for = Some(total);
         Ok(())
+    }
+
+    /// The buffers for one grass tuft variant (`Tufts`): its mesh, its
+    /// seeds, and room for what the tuft pass works out for each tuft.
+    unsafe fn tufts(gl: &glow::Context, verts: &[f32], seeds: &[f32]) -> Result<Tufts, String> {
+        unsafe {
+            let n = seeds.len() / 4;
+            let f = TUFT_FLOATS as i32;
+            let mut draw = Self::buffers(
+                gl,
+                &[(3, 0), (3, 3)],
+                mesh::GRASS_STRIDE as i32,
+                verts,
+                Some(&[(4, 0), (4, 4), (4, f - 4)]),
+            )?;
+            gl.bind_buffer(glow::ARRAY_BUFFER, draw.ibo);
+            gl.buffer_data_size(
+                glow::ARRAY_BUFFER,
+                (n * TUFT_FLOATS * 4) as i32,
+                glow::STREAM_COPY,
+            );
+            draw.instances = n as i32;
+            let seeds_vao = gl.create_vertex_array()?;
+            gl.bind_vertex_array(Some(seeds_vao));
+            let buf = gl.create_buffer()?;
+            gl.bind_buffer(glow::ARRAY_BUFFER, Some(buf));
+            gl.buffer_data_u8_slice(glow::ARRAY_BUFFER, bytes(seeds), glow::STATIC_DRAW);
+            gl.enable_vertex_attrib_array(0);
+            gl.vertex_attrib_pointer_f32(0, 4, glow::FLOAT, false, 16, 0);
+            gl.bind_vertex_array(None);
+            gl.bind_buffer(glow::ARRAY_BUFFER, None);
+            Ok(Tufts {
+                draw,
+                seeds_vao,
+                seeds: buf,
+            })
+        }
     }
 
     /// Create a VAO with a vertex buffer laid out as `(components, offset)`
@@ -2816,6 +3022,7 @@ impl GlState {
                 vbo,
                 ibo,
                 ebo: None,
+                index_type: glow::UNSIGNED_INT,
                 count: (data.len() as i32) / stride,
                 instances: 0,
                 shadowed: [0; 2],
@@ -3786,6 +3993,7 @@ impl GlState {
                 w,
                 h,
                 samples,
+                asked: samples,
                 hdr: colour != Colour::Bytes,
                 scene_fbo,
                 resolve_fbo: resolved.fbo,
@@ -3859,8 +4067,9 @@ impl GlState {
         unsafe {
             let samples = g.msaa().min(gl.get_parameter_i32(glow::MAX_SAMPLES).max(0));
             if let Some(t) = &self.targets {
-                // Fewer samples than asked for means the driver could not do more.
-                if t.w == w && t.h == h && t.samples <= samples {
+                // Made for this size and these samples (even if the driver
+                // could not do as many, which trying again would not change).
+                if t.w == w && t.h == h && t.asked == samples {
                     return;
                 }
             }
@@ -3889,7 +4098,8 @@ impl GlState {
                 }
                 // Drain errors from failed attempts so they are not blamed on egui.
                 Self::drain_errors(gl);
-                if let Ok(t) = Self::make_targets(gl, w, h, s, colour) {
+                if let Ok(mut t) = Self::make_targets(gl, w, h, s, colour) {
+                    t.asked = samples;
                     let kind = match colour {
                         Colour::Packed => "packed floating point",
                         Colour::Half => "half floats",
@@ -3975,6 +4185,7 @@ impl GlState {
                 fbo: [fbos[0], fbos[1], fbos[2]],
                 tex: [texs[0], texs[1], texs[2]],
                 close_res,
+                far: None,
             });
         }
         Ok(())
@@ -3984,9 +4195,9 @@ impl GlState {
 
     /// Bind a program and set the uniforms every lit shader shares.
     unsafe fn common(&mut self, gl: &glow::Context, name: &'static str, f: &FrameData) {
-        let (texels, inv_res) = match &self.shadow_maps {
-            Some(s) => (f.shadow_texels, 1.0 / s.res as f32),
-            None => ([0.0; 2], 1.0),
+        let (texels, inv_res, far_vp) = match &self.shadow_maps {
+            Some(s) => (f.shadow_texels, 1.0 / s.res as f32, s.far_vp(f)),
+            None => ([0.0; 2], 1.0, f.light_vp[1]),
         };
         let encode = !self.targets.as_ref().is_some_and(|t| t.hdr);
         unsafe {
@@ -4032,7 +4243,7 @@ impl GlState {
             }
             p.f2(gl, "u_origin", f.origin.0 as f32, f.origin.1 as f32);
             p.m4(gl, "u_lvp0", &f.light_vp[0]);
-            p.m4(gl, "u_lvp1", &f.light_vp[1]);
+            p.m4(gl, "u_lvp1", &far_vp);
             p.i1(gl, "u_sm0", UNIT_SM0 as i32);
             p.i1(gl, "u_sm1", UNIT_SM1 as i32);
             p.i1(gl, "u_sm2", UNIT_SM2 as i32);
@@ -4176,6 +4387,7 @@ impl GlState {
                         .contains("GL_ARB_pipeline_statistics_query")
                 {
                     targets.push(glow::FRAGMENT_SHADER_INVOCATIONS);
+                    targets.push(glow::VERTEX_SHADER_INVOCATIONS);
                 }
                 // Only when asked: counting can hold the card up.
                 let counted = if self.counting {
@@ -4213,11 +4425,13 @@ impl GlState {
                         self.gpu_ms = Some(ms);
                         let stats = t.targets.len() > 2;
                         self.counts = t.counted.as_ref().map(|c| {
-                            c[slot].map(|[tri, smp, frag]| StageCounts {
+                            c[slot].map(|[tri, smp, frag, vtx]| StageCounts {
                                 triangles: gl.get_query_parameter_u64(tri, glow::QUERY_RESULT),
                                 samples: gl.get_query_parameter_u64(smp, glow::QUERY_RESULT),
                                 fragments: stats
                                     .then(|| gl.get_query_parameter_u64(frag, glow::QUERY_RESULT)),
+                                vertices: stats
+                                    .then(|| gl.get_query_parameter_u64(vtx, glow::QUERY_RESULT)),
                             })
                         });
                     }
@@ -4239,15 +4453,15 @@ impl GlState {
     unsafe fn counting_queries(
         gl: &glow::Context,
         frames: usize,
-    ) -> Option<Vec<[[glow::Query; 3]; STAGES]>> {
+    ) -> Option<Vec<[[glow::Query; 4]; STAGES]>> {
         let mut counted = Vec::new();
         for _ in 0..frames {
             let mut set = Vec::new();
-            for _ in 0..STAGES * 3 {
+            for _ in 0..STAGES * 4 {
                 set.push(unsafe { gl.create_query() }.ok()?);
             }
             counted.push(std::array::from_fn(|i| {
-                [set[3 * i], set[3 * i + 1], set[3 * i + 2]]
+                [set[4 * i], set[4 * i + 1], set[4 * i + 2], set[4 * i + 3]]
             }));
         }
         Some(counted)
@@ -4272,11 +4486,22 @@ impl GlState {
     unsafe fn draw_instanced(&self, gl: &glow::Context, which: &[usize]) {
         unsafe {
             for &i in which {
-                let b = &self.objects[i];
-                if b.instances > 0 && b.count > 0 {
-                    gl.bind_vertex_array(Some(b.vao));
-                    gl.draw_arrays_instanced(glow::TRIANGLES, 0, b.count, b.instances);
-                }
+                Self::draw_object(gl, &self.objects[i], self.objects[i].instances);
+            }
+        }
+    }
+
+    /// Draw `n` instances of object `b`, from its indices where it has them.
+    unsafe fn draw_object(gl: &glow::Context, b: &Buffers, n: i32) {
+        if n <= 0 || b.count <= 0 {
+            return;
+        }
+        unsafe {
+            gl.bind_vertex_array(Some(b.vao));
+            if b.ebo.is_some() {
+                gl.draw_elements_instanced(glow::TRIANGLES, b.count, b.index_type, 0, n);
+            } else {
+                gl.draw_arrays_instanced(glow::TRIANGLES, 0, b.count, n);
             }
         }
     }
@@ -4300,11 +4525,7 @@ impl GlState {
         unsafe {
             for &i in which {
                 let b = &self.objects[i];
-                let n = b.shadowed[k].min(b.instances);
-                if n > 0 && b.count > 0 {
-                    gl.bind_vertex_array(Some(b.vao));
-                    gl.draw_arrays_instanced(glow::TRIANGLES, 0, b.count, n);
-                }
+                Self::draw_object(gl, b, b.shadowed[k].min(b.instances));
             }
         }
     }
@@ -4315,6 +4536,30 @@ impl GlState {
             return;
         };
         let (res, fbos, close_res) = (maps.res, maps.fbo, maps.close_res);
+        // The far cascade every other frame (`FAR_CASCADE_EVERY`).
+        let far_due = far_cascade_due(
+            maps.far.as_ref(),
+            &f.light_vp[1],
+            f.cam,
+            f.sun,
+            f.origin,
+            f.far_movers,
+        );
+        let maps = self.shadow_maps.as_mut().unwrap();
+        maps.far = Some(match maps.far {
+            Some(held) if !far_due => FarCascade {
+                age: held.age + 1,
+                ..held
+            },
+            _ => FarCascade {
+                vp: f.light_vp[1],
+                sun: f.sun,
+                origin: f.origin,
+                age: 0,
+            },
+        });
+        let cascades = if far_due { 2 } else { 1 };
+        let light_vp = [f.light_vp[0], maps.far_vp(f)];
         unsafe {
             gl.enable(glow::DEPTH_TEST);
             gl.depth_func(glow::LEQUAL);
@@ -4323,7 +4568,7 @@ impl GlState {
             gl.enable(glow::POLYGON_OFFSET_FILL);
             gl.polygon_offset(2.5, 6.0);
             gl.viewport(0, 0, res, res);
-            for (k, fbo) in fbos[..2].iter().copied().enumerate() {
+            for (k, fbo) in fbos[..cascades].iter().copied().enumerate() {
                 gl.bind_framebuffer(glow::FRAMEBUFFER, Some(fbo));
                 gl.clear_depth_f32(1.0);
                 gl.clear(glow::DEPTH_BUFFER_BIT);
@@ -4331,13 +4576,13 @@ impl GlState {
                     let (vao, count) = (t.vao, t.count);
                     let p = self.programs.get_mut("sh_terrain").unwrap();
                     gl.use_program(Some(p.id));
-                    p.m4(gl, "u_vp", &f.light_vp[k]);
+                    p.m4(gl, "u_vp", &light_vp[k]);
                     gl.bind_vertex_array(Some(vao));
-                    self.draw_terrain(gl, &f.light_vp[k], count, None);
+                    self.draw_terrain(gl, &light_vp[k], count, None);
                 }
                 let p = self.programs.get_mut("sh_object").unwrap();
                 gl.use_program(Some(p.id));
-                p.m4(gl, "u_vp", &f.light_vp[k]);
+                p.m4(gl, "u_vp", &light_vp[k]);
                 p.f2(gl, "u_origin", f.origin.0 as f32, f.origin.1 as f32);
                 p.f1(gl, "u_obj_time", f.time);
                 p.f1(gl, "u_wind", f.look.wind);
@@ -4351,7 +4596,7 @@ impl GlState {
                     // Cards cast their shadow turned towards the sun.
                     let p = self.programs.get_mut("sh_card").unwrap();
                     gl.use_program(Some(p.id));
-                    p.m4(gl, "u_vp", &f.light_vp[k]);
+                    p.m4(gl, "u_vp", &light_vp[k]);
                     p.f2(gl, "u_origin", f.origin.0 as f32, f.origin.1 as f32);
                     p.f1(gl, "u_obj_time", f.time);
                     p.f1(gl, "u_wind", f.look.wind);
@@ -4381,7 +4626,7 @@ impl GlState {
                 self.draw_instanced(gl, &BUILDINGS);
                 let p = self.programs.get_mut("sh_skinned").unwrap();
                 gl.use_program(Some(p.id));
-                p.m4(gl, "u_vp", &f.light_vp[k]);
+                p.m4(gl, "u_vp", &light_vp[k]);
                 let first = usize::from(f.close_vp.is_some());
                 self.draw_skins_of(gl, f, "sh_skinned", first..usize::MAX);
             }
@@ -4670,6 +4915,10 @@ impl GlState {
             }
             if let Some(t) = &f.terrain {
                 self.land_uploads += 1;
+                // The far cascade holds the land that was.
+                if let Some(maps) = &mut self.shadow_maps {
+                    maps.far = None;
+                }
                 self.events.push("the land".into());
                 self.land = Some(t.clone());
                 if let Err(e) = self.upload_terrain(gl, t) {
@@ -4742,6 +4991,8 @@ impl GlState {
             let shadows = f.graphics.shadows != Graphics::OFF && f.look.shadow > 0.0;
             if shadows {
                 self.shadow_pass(gl, f);
+            } else if let Some(maps) = &mut self.shadow_maps {
+                maps.far = None;
             }
             if let Some(maps) = &self.shadow_maps {
                 for (unit, tex) in [
@@ -4854,8 +5105,10 @@ impl GlState {
             // its blades is then never shaded.
             self.time_stage(gl, 3);
             if !self.grass.is_empty() && self.height_tex.is_some() {
-                self.common(gl, "grass", f);
-                let p = self.programs.get_mut("grass").unwrap();
+                // First each tuft, once: where it grows, how big, its bend
+                // in the wind and colour, and whether it is in view at all.
+                self.common(gl, "grass_tufts", f);
+                let p = self.programs.get_mut("grass_tufts").unwrap();
                 let flat = norm([f.fwd[0], 0.0, f.fwd[2]]);
                 let ahead = GRASS_PATCH * 0.3;
                 p.f2(
@@ -4869,6 +5122,7 @@ impl GlState {
                 p.f1(gl, "u_water", f.water);
                 p.f1(gl, "u_snow", f.snow);
                 p.f1(gl, "u_gust", f.look.wind);
+                gl.enable(glow::RASTERIZER_DISCARD);
                 // Pin the meadow to the world: the window's origin, in the
                 // shader's (x, -z) frame, split into whole patches and the
                 // rest, so it stays exact in single precision.
@@ -4881,10 +5135,22 @@ impl GlState {
                     p.f1(gl, "u_outer", outer);
                     p.f2(gl, "u_shift", shift.0, shift.1);
                     p.f2(gl, "u_lap", lap.0, lap.1);
-                    for b in set {
-                        gl.bind_vertex_array(Some(b.vao));
-                        gl.draw_arrays_instanced(glow::TRIANGLES, 0, b.count, b.instances);
+                    for t in set {
+                        gl.bind_vertex_array(Some(t.seeds_vao));
+                        gl.bind_buffer_base(glow::TRANSFORM_FEEDBACK_BUFFER, 0, t.draw.ibo);
+                        gl.begin_transform_feedback(glow::POINTS);
+                        gl.draw_arrays(glow::POINTS, 0, t.draw.instances);
+                        gl.end_transform_feedback();
                     }
+                }
+                gl.bind_buffer_base(glow::TRANSFORM_FEEDBACK_BUFFER, 0, None);
+                gl.disable(glow::RASTERIZER_DISCARD);
+                // Then their blades, each vertex only placing itself.
+                self.common(gl, "grass", f);
+                for t in self.grass.iter().chain(&self.grass_ring) {
+                    let b = &t.draw;
+                    gl.bind_vertex_array(Some(b.vao));
+                    gl.draw_arrays_instanced(glow::TRIANGLES, 0, b.count, b.instances);
                 }
             }
 
@@ -5529,6 +5795,26 @@ mod tests {
     }
 
     #[test]
+    fn welded_models_draw_the_same_triangles_from_fewer_vertices() {
+        let mut before = 0;
+        let mut after = 0;
+        for kind in &terrain::OBJECTS {
+            let m = (kind.model)();
+            let (unique, indices) = weld(&m.v);
+            let s = mesh::VERTEX_STRIDE;
+            let again: Vec<f32> = indices
+                .iter()
+                .flat_map(|&i| unique[i as usize * s..(i as usize + 1) * s].to_vec())
+                .collect();
+            assert_eq!(again, m.v);
+            before += m.v.len() / s;
+            after += unique.len() / s;
+        }
+        // Most of a tree's vertices are shared by several triangles.
+        assert!(after * 2 < before, "{after} of {before}");
+    }
+
+    #[test]
     fn the_noise_texture_is_evenly_random() {
         let v = noise_values();
         assert_eq!(v.len(), NOISE_SIZE * NOISE_SIZE);
@@ -5992,6 +6278,111 @@ mod tests {
             let b = transform(&vps[0], [b[0], b[1], b[2], 1.0]);
             assert!(b[2] < a[2]);
         }
+    }
+
+    /// Ride along a bend at `speed` m/s, `fps` frames a second, the way
+    /// `shadow_pass` keeps the far cascade: which frames draw it, and the
+    /// share of the near cascade's square the far map in use leaves out.
+    fn ride_far_cascade(speed: f32, fps: f32, sun: V3) -> (Vec<bool>, f32) {
+        let mut held: Option<FarCascade> = None;
+        let mut drawn = Vec::new();
+        let mut missed = 0.0f32;
+        for i in 0..360 {
+            let t = i as f32 / fps;
+            // A gentle bend: the heading turns 0.03 rad a second.
+            let heading = 0.03 * t;
+            let fwd = [heading.sin(), -0.1, -heading.cos()];
+            let eye = [speed * t * heading.sin(), 3.0, -speed * t * heading.cos()];
+            let (vps, _) = shadow_cascades(eye, norm(fwd), sun, 2048.0);
+            let due = far_cascade_due(held.as_ref(), &vps[1], eye, sun, (0.0, 0.0), false);
+            held = Some(match held {
+                Some(h) if !due => FarCascade {
+                    age: h.age + 1,
+                    ..h
+                },
+                _ => FarCascade {
+                    vp: vps[1],
+                    sun,
+                    origin: (0.0, 0.0),
+                    age: 0,
+                },
+            });
+            drawn.push(due);
+            // The corners of the near cascade's square, on the ground, must
+            // lie inside the far map the view reads, short of its faded edge.
+            let inv = invert(&vps[0]).unwrap();
+            for (x, y) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
+                for z in [-0.2, 0.2] {
+                    let w = transform(&inv, [x, y, z, 1.0]);
+                    let c = transform(&held.unwrap().vp, w);
+                    missed = missed.max(c[0].abs().max(c[1].abs()) - 0.85);
+                }
+            }
+        }
+        (drawn, missed)
+    }
+
+    #[test]
+    fn far_cascade_is_drawn_every_other_frame_and_still_covers_the_view() {
+        for sun in [dir(2.3, 0.62), dir(2.3, 0.105), dir(1.1, 0.7)] {
+            for (speed, fps) in [(8.0, 30.0), (20.0, 30.0), (25.0, 60.0)] {
+                let (drawn, missed) = ride_far_cascade(speed, fps, sun);
+                let n = drawn.iter().filter(|&&d| d).count();
+                assert_eq!(n, drawn.len() / 2, "{speed} m/s at {fps} fps");
+                assert!(drawn.windows(2).all(|w| w[0] != w[1]));
+                assert!(missed <= 0.0, "{missed}");
+            }
+        }
+    }
+
+    #[test]
+    fn far_cascade_is_drawn_at_once_when_its_map_would_be_wrong() {
+        let sun = dir(2.3, 0.62);
+        let eye = [0.0, 3.0, 0.0];
+        let fwd = norm([0.0, -0.1, -1.0]);
+        let (vps, _) = shadow_cascades(eye, fwd, sun, 2048.0);
+        let held = FarCascade {
+            vp: vps[1],
+            sun,
+            origin: (100.0, 200.0),
+            age: 0,
+        };
+        let due = |vp: &M4, cam: V3, sun: V3, origin: (f64, f64), movers: bool| {
+            far_cascade_due(Some(&held), vp, cam, sun, origin, movers)
+        };
+        // Drawn last frame, nothing changed: it waits.
+        assert!(!due(&vps[1], eye, sun, held.origin, false));
+        assert!(far_cascade_due(None, &vps[1], eye, sun, held.origin, false));
+        // A pacer or ghost casting into it, a new sun or world origin.
+        assert!(due(&vps[1], eye, sun, held.origin, true));
+        assert!(due(&vps[1], eye, dir(2.4, 0.62), held.origin, false));
+        assert!(due(&vps[1], eye, sun, (100.0, 300.0), false));
+        // The camera jumping 30 m, or turning round.
+        let ahead = [0.0, 3.0, -30.0];
+        let (moved, _) = shadow_cascades(ahead, fwd, sun, 2048.0);
+        assert!(due(&moved[1], ahead, sun, held.origin, false));
+        let back = norm([0.0, -0.1, 1.0]);
+        let (turned, _) = shadow_cascades(eye, back, sun, 2048.0);
+        assert!(due(&turned[1], eye, sun, held.origin, false));
+        // Riding on 30 cm: it waits.
+        let near = [0.0, 3.0, -0.3];
+        let (rode, _) = shadow_cascades(near, fwd, sun, 2048.0);
+        assert!(!due(&rode[1], near, sun, held.origin, false));
+    }
+
+    #[test]
+    fn a_rider_close_by_casts_into_the_near_cascade_only() {
+        let sun = dir(2.3, 0.4);
+        let eye = [0.0, 3.0, 0.0];
+        let fwd = norm([0.0, -0.1, -1.0]);
+        let (vps, _) = shadow_cascades(eye, fwd, sun, 2048.0);
+        let r_unit = 1.0 / CASCADES[0].1;
+        let at = |ahead: f32| [0.0, 0.0, -ahead];
+        assert!(casts_within(&vps[0], at(10.0), 1.8, 1.0, r_unit, 0.88));
+        assert!(casts_within(&vps[0], at(30.0), 1.8, 1.0, r_unit, 0.88));
+        assert!(!casts_within(&vps[0], at(150.0), 1.8, 1.0, r_unit, 0.88));
+        // Anything within is also cast into the square at all.
+        assert!(casts_into(&vps[0], at(30.0), 1.8, 1.0, r_unit));
     }
 
     #[test]
