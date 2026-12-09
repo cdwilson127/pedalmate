@@ -101,53 +101,6 @@ impl Step {
             } => repeat * (on_secs + off_secs),
         }
     }
-
-    /// The step in a line ("5 min @ 60% · 95 rpm"); Workouts shows steps as a
-    /// table now.
-    #[cfg(test)]
-    pub fn describe(&self) -> String {
-        let pct = |p: f32| format!("{:.0}%", p * 100.0);
-        let rpm = |c: Option<u32>| c.map(|c| format!(" · {c} rpm")).unwrap_or_default();
-        match *self {
-            Step::Steady {
-                secs,
-                power,
-                cadence,
-            } => format!("{} @ {}{}", fmt_dur(secs as f32), pct(power), rpm(cadence)),
-            Step::Ramp {
-                secs,
-                from,
-                to,
-                cadence,
-            } => format!(
-                "{} ramp {} to {}{}",
-                fmt_dur(secs as f32),
-                pct(from),
-                pct(to),
-                rpm(cadence)
-            ),
-            Step::Intervals {
-                repeat,
-                on_secs,
-                on_power,
-                off_secs,
-                off_power,
-                on_cadence,
-                off_cadence,
-            } => format!(
-                "{repeat}× ({} @ {}{} / {} @ {}{})",
-                fmt_dur(on_secs as f32),
-                pct(on_power),
-                rpm(on_cadence),
-                fmt_dur(off_secs as f32),
-                pct(off_power),
-                rpm(off_cadence)
-            ),
-            Step::FreeRide { secs, cadence } => {
-                format!("{} free ride{}", fmt_dur(secs as f32), rpm(cadence))
-            }
-        }
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -1032,11 +985,6 @@ mod tests {
         assert_eq!(cadence_at(&segs, 10.0), Some(95.0));
         assert_eq!(cadence_at(&segs, 300.0 + 120.0 + 31.0), Some(85.0));
         assert_eq!(cadence_at(&segs, 10_000.0), None);
-        assert_eq!(wk.steps[0].describe(), "5 min @ 60% · 95 rpm");
-        assert_eq!(
-            wk.steps[2].describe(),
-            "2× (30s @ 120% · 110 rpm / 1 min @ 50% · 85 rpm)"
-        );
         assert_eq!(
             segs[0].with_cadence("150 W".into(), " · "),
             "150 W · 95 rpm"
