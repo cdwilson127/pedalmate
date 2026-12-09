@@ -1746,15 +1746,23 @@ void main() {
         if (i >= u_glass_n) break;
         vec4 g = u_glass[i];
         vec2 half_size = g.zw * 0.5;
-        vec2 q = abs(px - (g.xy + half_size)) - half_size + u_glass_r[i];
+        vec2 d = abs(px - (g.xy + half_size)) - half_size;
+        // Half a pixel or more outside the panel's box, the rounded panel
+        // (which lies inside it) adds nothing: skip the rest, as for most
+        // of the screen.
+        if (max(d.x, d.y) >= 0.5) continue;
+        vec2 q = d + u_glass_r[i];
         float sd = length(max(q, vec2(0.0))) + min(max(q.x, q.y), 0.0) - u_glass_r[i];
         glass = max(glass, 1.0 - smoothstep(-1.0, 0.5, sd));
     }
     if (glass > 0.0) c = mix(c, texture(u_blur, v_uv).rgb, glass);
     if (u_hdr > 0.5) {
         c = mix(c, bloom, u_bloom_k * (1.0 - 0.6 * glass));
-        float rays = texture(u_rays, v_uv).r;
-        c += u_ray_col * rays * (1.0 - 0.5 * glass);
+        // No shafts (the sun out of sight): their buffer is black.
+        if (u_ray_col != vec3(0.0)) {
+            float rays = texture(u_rays, v_uv).r;
+            c += u_ray_col * rays * (1.0 - 0.5 * glass);
+        }
         c *= u_exposure;
         c = mix(c, vec3(dot(c, vec3(0.3, 0.6, 0.1))), u_desat);
         c = aces(c);
