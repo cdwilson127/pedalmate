@@ -392,7 +392,7 @@ impl App {
         painter.text(
             Pos2::new(x + 44.0, r.top() + 8.0),
             Align2::LEFT_TOP,
-            "fps",
+            "FPS",
             theme::medium(12.0),
             theme::TEXT_DIM,
         );
