@@ -845,9 +845,7 @@ impl App {
             changed |= row(
                 ui,
                 "Screen",
-                "Pedalling isn't keyboard or mouse input, so without this the screen can \
-                 dim or lock mid-ride. Pausing, finishing or ten minutes without pedalling \
-                 lets it sleep as usual.",
+                "Pausing, finishing or ten minutes without pedalling lets it sleep as usual.",
                 |ui| {
                     ui.checkbox(&mut s.keep_awake, "Keep the screen awake while riding")
                         .changed()
@@ -856,9 +854,7 @@ impl App {
             changed |= row(
                 ui,
                 "Frame rate counter",
-                "Frames a second and the time each frame takes, measured on this \
-                 computer, under the panel on the left of the 3D view. Press F while riding \
-                 to switch it on or off.",
+                "Press F while riding to switch it on or off.",
                 |ui| {
                     ui.checkbox(&mut s.show_fps, "Show it over the 3D view")
                         .changed()
