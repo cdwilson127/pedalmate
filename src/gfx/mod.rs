@@ -434,6 +434,60 @@ fn casts_into(light_vp: &M4, foot: V3, h: f32, r: f32, r_unit: f32) -> bool {
         && a[1].max(b[1]) >= -pad
 }
 
+/// Whether all of the shadow of something standing at `foot`, `h` tall and
+/// `r` across, falls well inside the cascade drawn with `light_vp`: within
+/// `lim` of its square's half-width, so no other cascade is read for it.
+fn casts_within(light_vp: &M4, foot: V3, h: f32, r: f32, r_unit: f32, lim: f32) -> bool {
+    let a = transform(light_vp, [foot[0], foot[1], foot[2], 1.0]);
+    let b = transform(light_vp, [foot[0], foot[1] + h, foot[2], 1.0]);
+    let edge = lim - r * r_unit;
+    [a[0], a[1], b[0], b[1]].iter().all(|v| v.abs() <= edge)
+}
+
+/// How many frames the far cascade's map is used for: it is drawn every
+/// other frame. Seen from the sun its square moves in whole texels, and the
+/// view reads it with the sun's view it was drawn with, so still things cast
+/// the same shadow either way; it only lags what moves, by a frame.
+const FAR_CASCADE_EVERY: u32 = 2;
+/// How far the far cascade's square may lag behind where it should be, as a
+/// share of its half-width (2% is 4.6 m), before it is drawn again at once:
+/// riding moves it a few tenths of a metre a frame, a jump or a new camera
+/// far more.
+const FAR_CASCADE_SLIP: f32 = 0.02;
+
+/// What the far cascade's map holds: the sun's view it was drawn with, the
+/// sun and world origin of that frame, and how many frames ago it was drawn.
+#[derive(Clone, Copy, Debug)]
+struct FarCascade {
+    vp: M4,
+    sun: V3,
+    origin: (f64, f64),
+    age: u32,
+}
+
+/// Whether the far cascade has to be drawn this frame, given what its map
+/// holds (`held`) and the sun's view it would be drawn with now (`vp`, around
+/// the camera at `cam`). `movers`: something that moves (a pacer or ghost)
+/// casts a shadow read from the far cascade, so a frame's lag would show.
+fn far_cascade_due(
+    held: Option<&FarCascade>,
+    vp: &M4,
+    cam: V3,
+    sun: V3,
+    origin: (f64, f64),
+    movers: bool,
+) -> bool {
+    let Some(h) = held else {
+        return true;
+    };
+    if movers || h.age + 1 >= FAR_CASCADE_EVERY || h.sun != sun || h.origin != origin {
+        return true;
+    }
+    let p = [cam[0], cam[1], cam[2], 1.0];
+    let (now, then) = (transform(vp, p), transform(&h.vp, p));
+    (now[0] - then[0]).abs() > FAR_CASCADE_SLIP || (now[1] - then[1]).abs() > FAR_CASCADE_SLIP
+}
+
 /// View-projection matrices of the two shadow cascades around the camera,
 /// and the world size of one shadow texel in each.
 fn shadow_cascades(eye: V3, fwd: V3, sun: V3, res: f32) -> ([M4; 2], [f32; 2]) {
@@ -537,6 +591,9 @@ struct FrameData {
     lamp_dir: V3,
     light_vp: [M4; 2],
     shadow_texels: [f32; 2],
+    /// Whether another rider's shadow falls where the far cascade is read
+    /// (`casts_within`): it is then drawn every frame.
+    far_movers: bool,
     /// The close-up shadow map around your rider (`close_cascade`), and
     /// its texel size, or none when you are not drawn.
     close_vp: Option<(M4, f32)>,
@@ -1140,6 +1197,8 @@ impl GpuWorld {
         let mut skins = Vec::new();
         let mut rider_shadow = Vec::new();
         let (mut own_bike, mut own_centre) = (0, None);
+        // Where the riders with you are (they cast into the cascades).
+        let mut companions = Vec::new();
         let mut tags = Vec::new();
         let (mut lamp_pos, mut lamp_dir) = ([0.0; 3], [0.0, 0.0, -1.0]);
         for (i, fig) in scene.riders.iter().enumerate() {
@@ -1209,6 +1268,8 @@ impl GpuWorld {
             if i == 0 {
                 own_bike = rider.len() / mesh::VERTEX_STRIDE;
                 own_centre = Some(add(pos, scale(up_r, 0.9)));
+            } else {
+                companions.push(pos);
             }
             // An oval along the bike: wheels 1 m apart, 0.66 m across.
             let along = norm([fwd_r[0], 0.0, fwd_r[2]]);
@@ -1476,9 +1537,14 @@ impl GpuWorld {
             shadow_cascades(eye, fwd, look.sun_dir, graphics.shadow_res() as f32);
         let close_vp =
             own_centre.map(|c| close_cascade(c, look.sun_dir, graphics.close_shadow_res() as f32));
+        // A rider and bike: 1.8 m tall, 1.7 m long.
+        let far_movers = companions
+            .iter()
+            .any(|&p| !casts_within(&light_vp[0], p, 1.8, 1.0, 1.0 / CASCADES[0].1, 0.88));
         let frame = FrameData {
             light_vp,
             shadow_texels,
+            far_movers,
             close_vp,
             own_bike,
             vp,
@@ -1676,6 +1742,17 @@ struct ShadowMaps {
     fbo: [glow::Framebuffer; 3],
     tex: [glow::Texture; 3],
     close_res: i32,
+    /// What the far cascade's map holds, or none when it has to be drawn
+    /// afresh (new maps, new land, shadows turned back on).
+    far: Option<FarCascade>,
+}
+
+impl ShadowMaps {
+    /// The sun's view the view reads the far cascade with: the one its map
+    /// was drawn with.
+    fn far_vp(&self, f: &FrameData) -> M4 {
+        self.far.map_or(f.light_vp[1], |h| h.vp)
+    }
 }
 
 /// How strong the shafts of light are this frame (0: none drawn), and where
@@ -3926,6 +4003,7 @@ impl GlState {
                 fbo: [fbos[0], fbos[1], fbos[2]],
                 tex: [texs[0], texs[1], texs[2]],
                 close_res,
+                far: None,
             });
         }
         Ok(())
@@ -3935,9 +4013,9 @@ impl GlState {
 
     /// Bind a program and set the uniforms every lit shader shares.
     unsafe fn common(&mut self, gl: &glow::Context, name: &'static str, f: &FrameData) {
-        let (texels, inv_res) = match &self.shadow_maps {
-            Some(s) => (f.shadow_texels, 1.0 / s.res as f32),
-            None => ([0.0; 2], 1.0),
+        let (texels, inv_res, far_vp) = match &self.shadow_maps {
+            Some(s) => (f.shadow_texels, 1.0 / s.res as f32, s.far_vp(f)),
+            None => ([0.0; 2], 1.0, f.light_vp[1]),
         };
         let encode = !self.targets.as_ref().is_some_and(|t| t.hdr);
         unsafe {
@@ -3983,7 +4061,7 @@ impl GlState {
             }
             p.f2(gl, "u_origin", f.origin.0 as f32, f.origin.1 as f32);
             p.m4(gl, "u_lvp0", &f.light_vp[0]);
-            p.m4(gl, "u_lvp1", &f.light_vp[1]);
+            p.m4(gl, "u_lvp1", &far_vp);
             p.i1(gl, "u_sm0", UNIT_SM0 as i32);
             p.i1(gl, "u_sm1", UNIT_SM1 as i32);
             p.i1(gl, "u_sm2", UNIT_SM2 as i32);
@@ -4266,6 +4344,30 @@ impl GlState {
             return;
         };
         let (res, fbos, close_res) = (maps.res, maps.fbo, maps.close_res);
+        // The far cascade every other frame (`FAR_CASCADE_EVERY`).
+        let far_due = far_cascade_due(
+            maps.far.as_ref(),
+            &f.light_vp[1],
+            f.cam,
+            f.sun,
+            f.origin,
+            f.far_movers,
+        );
+        let maps = self.shadow_maps.as_mut().unwrap();
+        maps.far = Some(match maps.far {
+            Some(held) if !far_due => FarCascade {
+                age: held.age + 1,
+                ..held
+            },
+            _ => FarCascade {
+                vp: f.light_vp[1],
+                sun: f.sun,
+                origin: f.origin,
+                age: 0,
+            },
+        });
+        let cascades = if far_due { 2 } else { 1 };
+        let light_vp = [f.light_vp[0], maps.far_vp(f)];
         unsafe {
             gl.enable(glow::DEPTH_TEST);
             gl.depth_func(glow::LEQUAL);
@@ -4274,7 +4376,7 @@ impl GlState {
             gl.enable(glow::POLYGON_OFFSET_FILL);
             gl.polygon_offset(2.5, 6.0);
             gl.viewport(0, 0, res, res);
-            for (k, fbo) in fbos[..2].iter().copied().enumerate() {
+            for (k, fbo) in fbos[..cascades].iter().copied().enumerate() {
                 gl.bind_framebuffer(glow::FRAMEBUFFER, Some(fbo));
                 gl.clear_depth_f32(1.0);
                 gl.clear(glow::DEPTH_BUFFER_BIT);
@@ -4282,13 +4384,13 @@ impl GlState {
                     let (vao, count) = (t.vao, t.count);
                     let p = self.programs.get_mut("sh_terrain").unwrap();
                     gl.use_program(Some(p.id));
-                    p.m4(gl, "u_vp", &f.light_vp[k]);
+                    p.m4(gl, "u_vp", &light_vp[k]);
                     gl.bind_vertex_array(Some(vao));
-                    self.draw_terrain(gl, &f.light_vp[k], count, None);
+                    self.draw_terrain(gl, &light_vp[k], count, None);
                 }
                 let p = self.programs.get_mut("sh_object").unwrap();
                 gl.use_program(Some(p.id));
-                p.m4(gl, "u_vp", &f.light_vp[k]);
+                p.m4(gl, "u_vp", &light_vp[k]);
                 p.f2(gl, "u_origin", f.origin.0 as f32, f.origin.1 as f32);
                 p.f1(gl, "u_obj_time", f.time);
                 p.f1(gl, "u_wind", f.look.wind);
@@ -4302,7 +4404,7 @@ impl GlState {
                     // Cards cast their shadow turned towards the sun.
                     let p = self.programs.get_mut("sh_card").unwrap();
                     gl.use_program(Some(p.id));
-                    p.m4(gl, "u_vp", &f.light_vp[k]);
+                    p.m4(gl, "u_vp", &light_vp[k]);
                     p.f2(gl, "u_origin", f.origin.0 as f32, f.origin.1 as f32);
                     p.f1(gl, "u_obj_time", f.time);
                     p.f1(gl, "u_wind", f.look.wind);
@@ -4332,7 +4434,7 @@ impl GlState {
                 self.draw_instanced(gl, &BUILDINGS);
                 let p = self.programs.get_mut("sh_skinned").unwrap();
                 gl.use_program(Some(p.id));
-                p.m4(gl, "u_vp", &f.light_vp[k]);
+                p.m4(gl, "u_vp", &light_vp[k]);
                 let first = usize::from(f.close_vp.is_some());
                 self.draw_skins_of(gl, f, "sh_skinned", first..usize::MAX);
             }
@@ -4621,6 +4723,10 @@ impl GlState {
             }
             if let Some(t) = &f.terrain {
                 self.land_uploads += 1;
+                // The far cascade holds the land that was.
+                if let Some(maps) = &mut self.shadow_maps {
+                    maps.far = None;
+                }
                 self.events.push("the land".into());
                 self.land = Some(t.clone());
                 if let Err(e) = self.upload_terrain(gl, t) {
@@ -4693,6 +4799,8 @@ impl GlState {
             let shadows = f.graphics.shadows != Graphics::OFF && f.look.shadow > 0.0;
             if shadows {
                 self.shadow_pass(gl, f);
+            } else if let Some(maps) = &mut self.shadow_maps {
+                maps.far = None;
             }
             if let Some(maps) = &self.shadow_maps {
                 for (unit, tex) in [
@@ -5943,6 +6051,111 @@ mod tests {
             let b = transform(&vps[0], [b[0], b[1], b[2], 1.0]);
             assert!(b[2] < a[2]);
         }
+    }
+
+    /// Ride along a bend at `speed` m/s, `fps` frames a second, the way
+    /// `shadow_pass` keeps the far cascade: which frames draw it, and the
+    /// share of the near cascade's square the far map in use leaves out.
+    fn ride_far_cascade(speed: f32, fps: f32, sun: V3) -> (Vec<bool>, f32) {
+        let mut held: Option<FarCascade> = None;
+        let mut drawn = Vec::new();
+        let mut missed = 0.0f32;
+        for i in 0..360 {
+            let t = i as f32 / fps;
+            // A gentle bend: the heading turns 0.03 rad a second.
+            let heading = 0.03 * t;
+            let fwd = [heading.sin(), -0.1, -heading.cos()];
+            let eye = [speed * t * heading.sin(), 3.0, -speed * t * heading.cos()];
+            let (vps, _) = shadow_cascades(eye, norm(fwd), sun, 2048.0);
+            let due = far_cascade_due(held.as_ref(), &vps[1], eye, sun, (0.0, 0.0), false);
+            held = Some(match held {
+                Some(h) if !due => FarCascade {
+                    age: h.age + 1,
+                    ..h
+                },
+                _ => FarCascade {
+                    vp: vps[1],
+                    sun,
+                    origin: (0.0, 0.0),
+                    age: 0,
+                },
+            });
+            drawn.push(due);
+            // The corners of the near cascade's square, on the ground, must
+            // lie inside the far map the view reads, short of its faded edge.
+            let inv = invert(&vps[0]).unwrap();
+            for (x, y) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
+                for z in [-0.2, 0.2] {
+                    let w = transform(&inv, [x, y, z, 1.0]);
+                    let c = transform(&held.unwrap().vp, w);
+                    missed = missed.max(c[0].abs().max(c[1].abs()) - 0.85);
+                }
+            }
+        }
+        (drawn, missed)
+    }
+
+    #[test]
+    fn far_cascade_is_drawn_every_other_frame_and_still_covers_the_view() {
+        for sun in [dir(2.3, 0.62), dir(2.3, 0.105), dir(1.1, 0.7)] {
+            for (speed, fps) in [(8.0, 30.0), (20.0, 30.0), (25.0, 60.0)] {
+                let (drawn, missed) = ride_far_cascade(speed, fps, sun);
+                let n = drawn.iter().filter(|&&d| d).count();
+                assert_eq!(n, drawn.len() / 2, "{speed} m/s at {fps} fps");
+                assert!(drawn.windows(2).all(|w| w[0] != w[1]));
+                assert!(missed <= 0.0, "{missed}");
+            }
+        }
+    }
+
+    #[test]
+    fn far_cascade_is_drawn_at_once_when_its_map_would_be_wrong() {
+        let sun = dir(2.3, 0.62);
+        let eye = [0.0, 3.0, 0.0];
+        let fwd = norm([0.0, -0.1, -1.0]);
+        let (vps, _) = shadow_cascades(eye, fwd, sun, 2048.0);
+        let held = FarCascade {
+            vp: vps[1],
+            sun,
+            origin: (100.0, 200.0),
+            age: 0,
+        };
+        let due = |vp: &M4, cam: V3, sun: V3, origin: (f64, f64), movers: bool| {
+            far_cascade_due(Some(&held), vp, cam, sun, origin, movers)
+        };
+        // Drawn last frame, nothing changed: it waits.
+        assert!(!due(&vps[1], eye, sun, held.origin, false));
+        assert!(far_cascade_due(None, &vps[1], eye, sun, held.origin, false));
+        // A pacer or ghost casting into it, a new sun or world origin.
+        assert!(due(&vps[1], eye, sun, held.origin, true));
+        assert!(due(&vps[1], eye, dir(2.4, 0.62), held.origin, false));
+        assert!(due(&vps[1], eye, sun, (100.0, 300.0), false));
+        // The camera jumping 30 m, or turning round.
+        let ahead = [0.0, 3.0, -30.0];
+        let (moved, _) = shadow_cascades(ahead, fwd, sun, 2048.0);
+        assert!(due(&moved[1], ahead, sun, held.origin, false));
+        let back = norm([0.0, -0.1, 1.0]);
+        let (turned, _) = shadow_cascades(eye, back, sun, 2048.0);
+        assert!(due(&turned[1], eye, sun, held.origin, false));
+        // Riding on 30 cm: it waits.
+        let near = [0.0, 3.0, -0.3];
+        let (rode, _) = shadow_cascades(near, fwd, sun, 2048.0);
+        assert!(!due(&rode[1], near, sun, held.origin, false));
+    }
+
+    #[test]
+    fn a_rider_close_by_casts_into_the_near_cascade_only() {
+        let sun = dir(2.3, 0.4);
+        let eye = [0.0, 3.0, 0.0];
+        let fwd = norm([0.0, -0.1, -1.0]);
+        let (vps, _) = shadow_cascades(eye, fwd, sun, 2048.0);
+        let r_unit = 1.0 / CASCADES[0].1;
+        let at = |ahead: f32| [0.0, 0.0, -ahead];
+        assert!(casts_within(&vps[0], at(10.0), 1.8, 1.0, r_unit, 0.88));
+        assert!(casts_within(&vps[0], at(30.0), 1.8, 1.0, r_unit, 0.88));
+        assert!(!casts_within(&vps[0], at(150.0), 1.8, 1.0, r_unit, 0.88));
+        // Anything within is also cast into the square at all.
+        assert!(casts_into(&vps[0], at(30.0), 1.8, 1.0, r_unit));
     }
 
     #[test]
