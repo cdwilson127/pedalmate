@@ -1605,6 +1605,21 @@ struct Buffers {
     shadowed: [i32; 2],
 }
 
+/// One variant of grass tuft and where its tufts grow. Each frame the tuft
+/// pass (`GRASS_TUFT_VS`) works out each tuft once from its seed, into
+/// `draw`'s instance buffer, which the tuft's vertices then read.
+struct Tufts {
+    draw: Buffers,
+    /// The seeds (position in the patch (2), rotation, random), as points
+    /// for the tuft pass.
+    seeds_vao: glow::VertexArray,
+    seeds: glow::Buffer,
+}
+
+/// Floats per tuft out of the tuft pass: foot and size, angle and bend,
+/// blade colour.
+const TUFT_FLOATS: usize = 12;
+
 /// A texture that can be drawn into.
 struct Target {
     fbo: glow::Framebuffer,
@@ -1856,9 +1871,9 @@ struct GlState {
     lod_frame: u64,
     lod_clock: Option<std::time::Instant>,
     /// Grass tuft variants, each with its own share of the instances.
-    grass: Vec<Buffers>,
+    grass: Vec<Tufts>,
     /// The sparse ring of grass around the dense patch.
-    grass_ring: Vec<Buffers>,
+    grass_ring: Vec<Tufts>,
     grass_for: Option<usize>,
     rain: Option<Buffers>,
     /// Terrain heights for placing grass: height, road distance, forest.
@@ -2385,6 +2400,20 @@ impl GlState {
         fs: &[&str],
         attribs: &[&str],
     ) -> Result<(), String> {
+        unsafe { self.compile_feedback(gl, name, vs, fs, attribs, &[]) }
+    }
+
+    /// `compile`, capturing the vertex shader's `varyings` (interleaved)
+    /// by transform feedback.
+    unsafe fn compile_feedback(
+        &mut self,
+        gl: &glow::Context,
+        name: &'static str,
+        vs: &[&str],
+        fs: &[&str],
+        attribs: &[&str],
+        varyings: &[&str],
+    ) -> Result<(), String> {
         unsafe {
             let v = gl.version();
             let header = if v.is_embedded {
@@ -2410,6 +2439,9 @@ impl GlState {
             }
             for (i, a) in attribs.iter().enumerate() {
                 gl.bind_attrib_location(program, i as u32, a);
+            }
+            if !varyings.is_empty() {
+                gl.transform_feedback_varyings(program, varyings, glow::INTERLEAVED_ATTRIBS);
             }
             gl.link_program(program);
             if !gl.get_program_link_status(program) {
@@ -2543,9 +2575,17 @@ impl GlState {
             self.compile(
                 gl,
                 "grass",
-                &[NOISE, WIND, GROUND_MAP, GRASS_VS],
+                &[GRASS_VS],
                 &[NOISE, LIGHT, GRASS_FS],
-                &["a_pos", "a_col", "i_seed"],
+                &["a_pos", "a_col", "i_base", "i_turn", "i_blade"],
+            )?;
+            self.compile_feedback(
+                gl,
+                "grass_tufts",
+                &[NOISE, WIND, GROUND_MAP, GRASS_TUFT_VS],
+                &[GRASS_TUFT_FS],
+                &["i_seed"],
+                &["t_base", "t_turn", "t_blade"],
             )?;
             self.compile(
                 gl,
@@ -2741,78 +2781,105 @@ impl GlState {
         }
         self.events.push("the grass".into());
         unsafe {
-            for b in self.grass.drain(..).chain(self.grass_ring.drain(..)) {
+            for t in self.grass.drain(..).chain(self.grass_ring.drain(..)) {
+                let b = t.draw;
                 gl.delete_vertex_array(b.vao);
                 gl.delete_buffer(b.vbo);
                 if let Some(i) = b.ibo {
                     gl.delete_buffer(i);
                 }
+                gl.delete_vertex_array(t.seeds_vao);
+                gl.delete_buffer(t.seeds);
             }
-            let variants = [
-                (mesh::grass_tuft(6, 0, false, 1), 0.46),
-                (mesh::grass_tuft(7, 0, false, 2), 0.3),
-                (mesh::grass_tuft(5, 0, true, 3), 0.14),
-                (mesh::grass_tuft(4, 2, false, 4), 0.1),
-            ];
             let mut next = noise_stream(4242);
-            for (verts, share) in variants {
-                let n = (total as f32 * GRASS_DENSE_SHARE * share) as usize;
-                if n == 0 {
-                    continue;
-                }
-                let mut b = Self::buffers(
-                    gl,
-                    &[(3, 0), (3, 3)],
-                    mesh::GRASS_STRIDE as i32,
-                    &verts,
-                    Some(&[(4, 0)]),
-                )?;
-                let mut seeds = Vec::with_capacity(n * 4);
-                for _ in 0..n {
-                    seeds.extend_from_slice(&[
-                        next() * GRASS_PATCH,
-                        next() * GRASS_PATCH,
-                        next() * std::f32::consts::TAU,
-                        next(),
-                    ]);
-                }
-                Self::set_instances(gl, &mut b, &seeds, 4);
-                self.grass.push(b);
-            }
-            // The sparse grass: fewer tufts of fewer blades, spread over a
-            // patch nearly twice the size, under and beyond the dense one.
+            // The dense patch, then the sparse grass: fewer tufts of fewer
+            // blades, spread over a patch nearly twice the size, under and
+            // beyond the dense one.
             let ring = (total as f32 * GRASS_RING_SHARE) as usize;
-            for (verts, share) in [
-                (mesh::grass_tuft(4, 0, false, 5), 0.65),
-                (mesh::grass_tuft(5, 0, true, 6), 0.35),
-            ] {
-                let n = (ring as f32 * share) as usize;
-                if n == 0 {
-                    continue;
+            let sets = [
+                (
+                    GRASS_PATCH,
+                    total as f32 * GRASS_DENSE_SHARE,
+                    vec![
+                        (mesh::grass_tuft(6, 0, false, 1), 0.46),
+                        (mesh::grass_tuft(7, 0, false, 2), 0.3),
+                        (mesh::grass_tuft(5, 0, true, 3), 0.14),
+                        (mesh::grass_tuft(4, 2, false, 4), 0.1),
+                    ],
+                ),
+                (
+                    GRASS_RING,
+                    ring as f32,
+                    vec![
+                        (mesh::grass_tuft(4, 0, false, 5), 0.65),
+                        (mesh::grass_tuft(5, 0, true, 6), 0.35),
+                    ],
+                ),
+            ];
+            for (k, (patch, count, variants)) in sets.into_iter().enumerate() {
+                for (verts, share) in variants {
+                    let n = (count * share) as usize;
+                    if n == 0 {
+                        continue;
+                    }
+                    let mut seeds = Vec::with_capacity(n * 4);
+                    for _ in 0..n {
+                        seeds.extend_from_slice(&[
+                            next() * patch,
+                            next() * patch,
+                            next() * std::f32::consts::TAU,
+                            next(),
+                        ]);
+                    }
+                    let tufts = Self::tufts(gl, &verts, &seeds)?;
+                    if k == 0 {
+                        self.grass.push(tufts);
+                    } else {
+                        self.grass_ring.push(tufts);
+                    }
                 }
-                let mut b = Self::buffers(
-                    gl,
-                    &[(3, 0), (3, 3)],
-                    mesh::GRASS_STRIDE as i32,
-                    &verts,
-                    Some(&[(4, 0)]),
-                )?;
-                let mut seeds = Vec::with_capacity(n * 4);
-                for _ in 0..n {
-                    seeds.extend_from_slice(&[
-                        next() * GRASS_RING,
-                        next() * GRASS_RING,
-                        next() * std::f32::consts::TAU,
-                        next(),
-                    ]);
-                }
-                Self::set_instances(gl, &mut b, &seeds, 4);
-                self.grass_ring.push(b);
             }
             gl.bind_vertex_array(None);
         }
         self.grass_for = Some(total);
         Ok(())
+    }
+
+    /// The buffers for one grass tuft variant (`Tufts`): its mesh, its
+    /// seeds, and room for what the tuft pass works out for each tuft.
+    unsafe fn tufts(gl: &glow::Context, verts: &[f32], seeds: &[f32]) -> Result<Tufts, String> {
+        unsafe {
+            let n = seeds.len() / 4;
+            let f = TUFT_FLOATS as i32;
+            let mut draw = Self::buffers(
+                gl,
+                &[(3, 0), (3, 3)],
+                mesh::GRASS_STRIDE as i32,
+                verts,
+                Some(&[(4, 0), (4, 4), (4, f - 4)]),
+            )?;
+            gl.bind_buffer(glow::ARRAY_BUFFER, draw.ibo);
+            gl.buffer_data_size(
+                glow::ARRAY_BUFFER,
+                (n * TUFT_FLOATS * 4) as i32,
+                glow::STREAM_COPY,
+            );
+            draw.instances = n as i32;
+            let seeds_vao = gl.create_vertex_array()?;
+            gl.bind_vertex_array(Some(seeds_vao));
+            let buf = gl.create_buffer()?;
+            gl.bind_buffer(glow::ARRAY_BUFFER, Some(buf));
+            gl.buffer_data_u8_slice(glow::ARRAY_BUFFER, bytes(seeds), glow::STATIC_DRAW);
+            gl.enable_vertex_attrib_array(0);
+            gl.vertex_attrib_pointer_f32(0, 4, glow::FLOAT, false, 16, 0);
+            gl.bind_vertex_array(None);
+            gl.bind_buffer(glow::ARRAY_BUFFER, None);
+            Ok(Tufts {
+                draw,
+                seeds_vao,
+                seeds: buf,
+            })
+        }
     }
 
     /// Create a VAO with a vertex buffer laid out as `(components, offset)`
@@ -4881,8 +4948,10 @@ impl GlState {
             // its blades is then never shaded.
             self.time_stage(gl, 3);
             if !self.grass.is_empty() && self.height_tex.is_some() {
-                self.common(gl, "grass", f);
-                let p = self.programs.get_mut("grass").unwrap();
+                // First each tuft, once: where it grows, how big, its bend
+                // in the wind and colour, and whether it is in view at all.
+                self.common(gl, "grass_tufts", f);
+                let p = self.programs.get_mut("grass_tufts").unwrap();
                 let flat = norm([f.fwd[0], 0.0, f.fwd[2]]);
                 let ahead = GRASS_PATCH * 0.3;
                 p.f2(
@@ -4896,6 +4965,7 @@ impl GlState {
                 p.f1(gl, "u_water", f.water);
                 p.f1(gl, "u_snow", f.snow);
                 p.f1(gl, "u_gust", f.look.wind);
+                gl.enable(glow::RASTERIZER_DISCARD);
                 // Pin the meadow to the world: the window's origin, in the
                 // shader's (x, -z) frame, split into whole patches and the
                 // rest, so it stays exact in single precision.
@@ -4908,10 +4978,22 @@ impl GlState {
                     p.f1(gl, "u_outer", outer);
                     p.f2(gl, "u_shift", shift.0, shift.1);
                     p.f2(gl, "u_lap", lap.0, lap.1);
-                    for b in set {
-                        gl.bind_vertex_array(Some(b.vao));
-                        gl.draw_arrays_instanced(glow::TRIANGLES, 0, b.count, b.instances);
+                    for t in set {
+                        gl.bind_vertex_array(Some(t.seeds_vao));
+                        gl.bind_buffer_base(glow::TRANSFORM_FEEDBACK_BUFFER, 0, t.draw.ibo);
+                        gl.begin_transform_feedback(glow::POINTS);
+                        gl.draw_arrays(glow::POINTS, 0, t.draw.instances);
+                        gl.end_transform_feedback();
                     }
+                }
+                gl.bind_buffer_base(glow::TRANSFORM_FEEDBACK_BUFFER, 0, None);
+                gl.disable(glow::RASTERIZER_DISCARD);
+                // Then their blades, each vertex only placing itself.
+                self.common(gl, "grass", f);
+                for t in self.grass.iter().chain(&self.grass_ring) {
+                    let b = &t.draw;
+                    gl.bind_vertex_array(Some(b.vao));
+                    gl.draw_arrays_instanced(glow::TRIANGLES, 0, b.count, b.instances);
                 }
             }
 
