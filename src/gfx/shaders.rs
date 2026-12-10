@@ -304,13 +304,16 @@ float sm_pcf5(sampler2DShadow sm, vec3 c, float r) {
     s += texture(sm, vec3(c.xy + vec2(0.34, -0.9) * r, c.z));
     return s / 5.0;
 }
+// Leaves far enough off for five shadow taps rather than nine (set by
+// `OBJECT_FS` from `u_leaf`, a trial).
+float g_taps5 = 0.0;
 float sm_far(vec3 p, vec3 n, float k) {
     vec4 c = u_lvp1 * vec4(p + n * u_sm.z * k, 1.0);
     float e = max(abs(c.x), abs(c.y));
     if (e >= 1.0) return 1.0;
     vec3 s = c.xyz * 0.5 + 0.5;
     vec3 at = vec3(s.xy, clamp(s.z, 0.0, 1.0) - 0.00003);
-    float v = length(p - u_cam) > 110.0 ? sm_pcf5(u_sm1, at, 1.2 * u_sm.w)
+    float v = g_taps5 > 0.5 || length(p - u_cam) > 110.0 ? sm_pcf5(u_sm1, at, 1.2 * u_sm.w)
                                         : sm_pcf(u_sm1, at, 1.2 * u_sm.w);
     return mix(v, 1.0, smoothstep(0.85, 1.0, e));
 }
@@ -351,7 +354,8 @@ float sun_shadow(vec3 p, vec3 n) {
     float vis;
     if (e < 1.0) {
         vec3 s = c.xyz * 0.5 + 0.5;
-        vis = sm_pcf(u_sm0, vec3(s.xy, clamp(s.z, 0.0, 1.0) - 0.00002), 1.7 * u_sm.w);
+        vec3 at = vec3(s.xy, clamp(s.z, 0.0, 1.0) - 0.00002);
+        vis = g_taps5 > 0.5 ? sm_pcf5(u_sm0, at, 1.7 * u_sm.w) : sm_pcf(u_sm0, at, 1.7 * u_sm.w);
         if (e > 0.88) vis = mix(vis, sm_far(p, n, k), (e - 0.88) / 0.12);
     } else {
         vis = sm_far(p, n, k);
@@ -1176,6 +1180,9 @@ float sway_at(float t, float ph) {
 }
 "#;
 
+/// Lit objects (not their shadows): `OBJECT_VS` after `LIGHT`.
+pub const LIT: &str = "#define LIT\n";
+
 pub const OBJECT_VS: &str = r#"
 in vec3 a_pos;
 in vec3 a_nrm;
@@ -1192,6 +1199,13 @@ out vec3 v_nrm;
 out vec3 v_col;
 out float v_mat;
 out float v_h;
+// Trial: leaves of trees past `u_leaf.x` metres (0: none) lit at their
+// corners rather than in each pixel.
+#ifdef LIT
+uniform vec2 u_leaf;
+flat out float v_leaf_far;
+out float v_leaf_vis;
+#endif
 #ifdef LOD_FADE
 in vec2 i_lod;
 out vec2 v_lod;
@@ -1231,6 +1245,15 @@ void main() {
     }
     v_pos = p + i_pos_rot.xyz;
     v_nrm = n;
+#ifdef LIT
+    v_leaf_far = 0.0;
+    v_leaf_vis = 1.0;
+    if (u_leaf.x > 0.0 && a_mat > 4.5 && a_mat < 5.5
+        && length(i_pos_rot.xyz - u_cam) > u_leaf.x) {
+        v_leaf_far = 1.0;
+        v_leaf_vis = sun_vis(v_pos, n);
+    }
+#endif
     v_col = a_mat > 7.5 ? vec3(0.5, 0.5, 0.5) : a_col.r < 0.0 ? -a_col * i_tint : a_col;
     v_mat = a_mat;
     v_h = a_pos.y;
@@ -1253,6 +1276,11 @@ in vec3 v_nrm;
 in vec3 v_col;
 in float v_mat;
 in float v_h;
+// Trial (see `OBJECT_VS`): and leaves past `u_leaf.y` metres (0: none)
+// with five shadow taps rather than nine.
+uniform vec2 u_leaf;
+flat in float v_leaf_far;
+in float v_leaf_vis;
 #ifdef LOD_FADE
 in vec2 v_lod;
 #endif
@@ -1263,7 +1291,14 @@ void main() {
 #endif
     vec3 n = normalize(v_nrm);
     vec3 view = normalize(u_cam - v_pos);
-    float vis = sun_vis(v_pos, n);
+    float vis;
+    if (v_leaf_far > 0.5) {
+        vis = v_leaf_vis;
+    } else {
+        bool leaf = v_mat > 4.5 && v_mat < 5.5;
+        g_taps5 = leaf && u_leaf.y > 0.0 && length(v_pos - u_cam) > u_leaf.y ? 1.0 : 0.0;
+        vis = sun_vis(v_pos, n);
+    }
     vec3 lamp = lamp_light(v_pos, n);
     vec3 lit;
     if (v_mat > 7.5) {
@@ -1916,8 +1951,53 @@ void main() {
 }
 "#;
 
-/// Final pass: bloom, light shafts, frosted glass behind the HUD, exposure,
-/// tonemapping, grading, vignette and dither.
+/// Texels along each side of the grade table (`GRADE_LUT_FS`).
+pub const GRADE_LUT_SIZE: i32 = 33;
+
+/// The final colour pass's tonemap and grade (`grade` in `COMPOSITE_FS`)
+/// worked out ahead for a 33 x 33 x 33 grid of colours, one slice (blue)
+/// per draw: the composite then looks each pixel's colour up in it instead
+/// of working the curves out. The grid is spaced by `sqrt(c / (c + 0.5))`
+/// (`grade_coord`), even in what the eye sees, so the table matches the
+/// curves to within a fifth of a screen level.
+/// Follows `GRADE`.
+pub const GRADE_LUT_FS: &str = r#"
+uniform float u_slice;
+out vec4 frag;
+void main() {
+    vec3 s = vec3(floor(gl_FragCoord.xy), u_slice) / 32.0;
+    // `grade_coord` the other way; the top of the grid stands for the
+    // brightest colours (some 12 000 times white, where the curve is flat).
+    s = min(s, vec3(0.99998));
+    vec3 c = 0.5 * s * s / (1.0 - s * s);
+    frag = vec4(grade(c), 1.0);
+}
+"#;
+
+/// The tonemap and grade: from the scene's light (exposure applied) to
+/// the screen's colour, before the vignette and the glass.
+pub const GRADE: &str = r#"
+uniform float u_desat;
+uniform vec3 u_grade;       // contrast, saturation, vignette
+uniform vec3 u_tint_shadow;
+uniform vec3 u_tint_light;
+vec3 aces(vec3 c) {
+    return (c * (2.51 * c + 0.03)) / (c * (2.43 * c + 0.59) + 0.14);
+}
+vec3 grade(vec3 c) {
+    c = mix(c, vec3(dot(c, vec3(0.3, 0.6, 0.1))), u_desat);
+    c = aces(c);
+    c = pow(clamp(c, 0.0, 1.0), vec3(1.0 / 2.2));
+    // A gentle S-curve, a little more colour, split toning.
+    float l = dot(c, vec3(0.299, 0.587, 0.114));
+    c = mix(vec3(l), c, u_grade.y);
+    c = mix(c, c * c * (3.0 - 2.0 * c), u_grade.x);
+    return c * mix(u_tint_shadow, u_tint_light, smoothstep(0.0, 0.8, l));
+}
+"#;
+
+/// Final pass (follows `GRADE`): bloom, light shafts, frosted glass behind
+/// the HUD, exposure, tonemapping, grading, vignette and dither.
 pub const COMPOSITE_FS: &str = r#"
 uniform sampler2D u_scene;
 uniform sampler2D u_bloom;
@@ -1925,19 +2005,17 @@ uniform sampler2D u_blur;
 uniform sampler2D u_rays;
 uniform float u_hdr;
 uniform float u_exposure;
-uniform float u_desat;
 uniform float u_bloom_k;
 uniform vec3 u_ray_col;
 uniform vec2 u_res;
-uniform vec3 u_grade;       // contrast, saturation, vignette
-uniform vec3 u_tint_shadow;
-uniform vec3 u_tint_light;
 uniform float u_time;
 uniform int u_glass_n;
 uniform vec4 u_glass[16];   // x, y, width, height in pixels from the top left
 uniform float u_glass_r[16];
 uniform vec2 u_scene_texel; // 1 / the scene's size in pixels
 uniform float u_upscale;    // 1 when the scene was drawn smaller than the screen
+uniform sampler3D u_lut;    // `grade` worked out ahead (`GRADE_LUT_FS`)
+uniform float u_lut_on;
 in vec2 v_uv;
 out vec4 frag;
 
@@ -1986,8 +2064,11 @@ vec3 upscaled(vec2 uv) {
 
 float ign(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
 
-vec3 aces(vec3 c) {
-    return (c * (2.51 * c + 0.03)) / (c * (2.43 * c + 0.59) + 0.14);
+// Where colour `c` falls in the grade table, as a texture coordinate on
+// its 33 texel centres.
+vec3 grade_coord(vec3 c) {
+    vec3 s = sqrt(c) * inversesqrt(c + 0.5);
+    return s * (32.0 / 33.0) + 0.5 / 33.0;
 }
 
 void main() {
@@ -2017,18 +2098,20 @@ void main() {
             float rays = texture(u_rays, v_uv).r;
             c += u_ray_col * rays * (1.0 - 0.5 * glass);
         }
-        c *= u_exposure;
-        c = mix(c, vec3(dot(c, vec3(0.3, 0.6, 0.1))), u_desat);
-        c = aces(c);
-        c = pow(clamp(c, 0.0, 1.0), vec3(1.0 / 2.2));
+        c = max(c * u_exposure, vec3(0.0));
+        if (u_lut_on > 0.5) {
+            c = texture(u_lut, grade_coord(c)).rgb;
+        } else {
+            c = grade(c);
+        }
     } else {
         c = mix(c, max(c, bloom), 0.25 * (1.0 - glass));
+        // Grade: a gentle S-curve, a little more colour, split toning.
+        float l = dot(c, vec3(0.299, 0.587, 0.114));
+        c = mix(vec3(l), c, u_grade.y);
+        c = mix(c, c * c * (3.0 - 2.0 * c), u_grade.x);
+        c *= mix(u_tint_shadow, u_tint_light, smoothstep(0.0, 0.8, l));
     }
-    // Grade: a gentle S-curve, a little more colour, split toning.
-    float l = dot(c, vec3(0.299, 0.587, 0.114));
-    c = mix(vec3(l), c, u_grade.y);
-    c = mix(c, c * c * (3.0 - 2.0 * c), u_grade.x);
-    c *= mix(u_tint_shadow, u_tint_light, smoothstep(0.0, 0.8, l));
     vec2 vg = v_uv - 0.5;
     c *= 1.0 - u_grade.z * smoothstep(0.25, 1.1, dot(vg, vg) * 2.2);
     // The glass darkens what is behind it so text stays readable.
