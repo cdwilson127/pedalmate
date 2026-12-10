@@ -44,6 +44,9 @@ pub struct Settings {
     pub trainer_speed: bool,
     /// Riding close behind the pacer or a ghost saves effort.
     pub drafting: bool,
+    /// Take power from the trainer even when a power meter (pedals, a crank)
+    /// is connected too. Off: the power meter's reading is used.
+    pub power_from_trainer: bool,
     /// Ride workouts as if the road were flat.
     pub flat_workouts: bool,
     /// Metric or imperial units on screen.
@@ -168,6 +171,7 @@ impl Default for Settings {
             ui_scale: 1.0,
             trainer_speed: true,
             drafting: true,
+            power_from_trainer: false,
             flat_workouts: false,
             units: Default::default(),
             max_hr: 185.0,
