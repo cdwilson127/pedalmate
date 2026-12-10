@@ -811,6 +811,50 @@ void main() {
 }
 "#;
 
+/// The road's slowly changing noise, worked out once for the road near
+/// the rider (`ROAD_MAP_FS`) instead of in every pixel, every frame (after
+/// `NOISE` and `GROUND_MAP`). The map is laid along the road, across it
+/// (`u`) and along it (`v`, metres along the route), and wraps round along
+/// it: as the rider moves on, only the road newly ahead is worked out.
+pub const ROAD_MAP: &str = r#"
+const float ROAD_MAP_U = 6.0;        // across: -6 m to 6 m
+const float ROAD_MAP_PER_U = 32.0;   // texels a metre across
+const float ROAD_MAP_PER_M = 8.0;    // texels a metre along
+const float ROAD_MAP_ROWS = 2048.0;  // 256 m along
+uniform sampler2D u_road_a;
+uniform sampler2D u_road_b;
+// Where along the road the map holds (from, to), or from past to.
+uniform vec2 u_road_win;
+vec2 road_map_at(float u, float v) {
+    return vec2((u + ROAD_MAP_U) / (2.0 * ROAD_MAP_U), v * ROAD_MAP_PER_M / ROAD_MAP_ROWS);
+}
+bool road_mapped(float v) {
+    return v >= u_road_win.x && v < u_road_win.y;
+}
+"#;
+
+/// Fills the road map's rows (see `ROAD_MAP`): the coarse octaves of the
+/// tarmac's grain and of its repair patches, the patches' finest two, how
+/// worn the road is, and the noise its cracks follow, each exactly as the
+/// road shader works them out.
+pub const ROAD_MAP_FS: &str = r#"
+// The first row of the window, counted from the start of the route.
+uniform float u_g0;
+layout(location = 0) out vec4 o_a;
+layout(location = 1) out vec4 o_b;
+void main() {
+    float c = floor(gl_FragCoord.x);
+    float r = floor(gl_FragCoord.y);
+    float g = u_g0 + mod(r - mod(u_g0, ROAD_MAP_ROWS), ROAD_MAP_ROWS);
+    float u = (c + 0.5) / ROAD_MAP_PER_U - ROAD_MAP_U;
+    float v = (g + 0.5) / ROAD_MAP_PER_M;
+    vec2 gq = vec2(u * 1.5, v * 0.4);
+    vec2 pq = vec2(u * 0.25, v * 0.04) + 3.0;
+    o_a = vec4(fbm3(gq), fbm3(pq), fbm_fine(pq), fbm3(vec2(u * 0.1, v * 0.02)));
+    o_b = vec4(fbm3_hash(vec2(u * 0.9, v * 0.22) + 21.0), 0.0, 0.0, 1.0);
+}
+"#;
+
 pub const ROAD_FS: &str = r#"
 uniform float u_wet;
 uniform float u_snow;
@@ -835,21 +879,43 @@ void main() {
     // The finest two octaves of the road's noise fade out with distance,
     // where they are smaller than a pixel (see `fbm_fine`).
     vec2 gq = vec2(u * 1.5, v * 0.4);
-    float g = (fbm3(gq) * 0.875 + (detail > 0.0 ? mix(0.046875, fbm_fine(gq), detail) : 0.046875)) / 0.96875;
+    vec2 pq = vec2(u * 0.25, v * 0.04) + 3.0;
+    // The coarse noise from the road map near the rider (`ROAD_MAP`).
+    bool mapped = road_mapped(v);
+    vec2 mt = road_map_at(u, v);
+    vec4 rm = vec4(0.0);
+    if (mapped) {
+        rm = textureLod(u_road_a, mt, 0.0);
+    } else {
+        rm.r = fbm3(gq);
+        rm.g = fbm3(pq);
+    }
+    float g = (rm.r * 0.875 + (detail > 0.0 ? mix(0.046875, fbm_fine(gq), detail) : 0.046875)) / 0.96875;
     float fine = mix(0.5, vnoise(vec2(u, v) * 14.0), detail);
     // Stone chips in the tarmac.
     float chips = mix(0.5, vnoise(vec2(u, v) * 42.0), near);
     vec3 asphalt = vec3(0.03, 0.032, 0.036) * (0.76 + 0.3 * g + 0.16 * fine + 0.2 * (chips - 0.5));
     // Polished wheel tracks, darker repair patches and tar-filled cracks.
     asphalt *= 1.0 - 0.16 * exp(-pow((a - 1.6) / 0.4, 2.0));
-    vec2 pq = vec2(u * 0.25, v * 0.04) + 3.0;
-    float patches = (fbm3(pq) * 0.875 + (detail > 0.0 ? mix(0.046875, fbm_fine(pq), detail) : 0.046875)) / 0.96875;
+    float pfine = 0.046875;
+    if (detail > 0.0) {
+        if (!mapped) rm.b = fbm_fine(pq);
+        pfine = mix(0.046875, rm.b, detail);
+    }
+    float patches = (rm.g * 0.875 + pfine) / 0.96875;
     asphalt = mix(asphalt, asphalt * 0.62, smoothstep(0.66, 0.7, patches));
     // Cracks only show close by, and only in stretches of worn road.
     if (detail > 0.0) {
-        float worn = smoothstep(0.52, 0.7, fbm3(vec2(u * 0.1, v * 0.02)));
+        if (!mapped) rm.a = fbm3(vec2(u * 0.1, v * 0.02));
+        float worn = smoothstep(0.52, 0.7, rm.a);
         if (worn > 0.0) {
-            float crack = abs(fbm3_hash(vec2(u * 0.9, v * 0.22) + 21.0) - 0.5);
+            float cn;
+            if (mapped) {
+                cn = textureLod(u_road_b, mt, 0.0).r;
+            } else {
+                cn = fbm3_hash(vec2(u * 0.9, v * 0.22) + 21.0);
+            }
+            float crack = abs(cn - 0.5);
             asphalt *= 1.0 - 0.45 * (1.0 - smoothstep(0.0, 0.0045, crack)) * detail * worn;
         }
     }
