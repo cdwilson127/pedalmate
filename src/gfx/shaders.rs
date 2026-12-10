@@ -53,6 +53,23 @@ float fbm(vec2 p) {
     }
     return s / 0.96875;
 }
+// `fbm(p)` where it comes out above `lo`, else 0 or something else at or
+// below `lo`: summed octave by octave, it stops once the octaves still to
+// come can no longer lift it over `lo`. For a smoothstep starting at `lo`,
+// which gives the same answer either way, for less work.
+float fbm_over(vec2 p, float lo) {
+    float s = 0.0;
+    float a = 0.5;
+    float left = 0.96875;   // the weight of the octaves still to come
+    for (int i = 0; i < 5; i++) {
+        s += a * vnoise(p);
+        p = p * 2.03 + vec2(17.1, 9.2);
+        left -= a;
+        a *= 0.5;
+        if ((s + left) / 0.96875 < lo - 0.001) return 0.0;
+    }
+    return s / 0.96875;
+}
 float fbm3(vec2 p) {
     float s = 0.0;
     float a = 0.5;
@@ -467,10 +484,13 @@ void main() {
         float t = 1400.0 / max(d.y, 0.02);
         vec2 q = world_xz(u_cam + d * t);
         float far = exp(-t * 0.00007) * smoothstep(0.0, 0.07, d.y);
-        // Thin, high cirrus.
-        float ci = fbm(vec2(q.x * 0.00011, q.y * 0.00042) + u_time * 0.0015);
-        ci = smoothstep(0.5, 0.95, ci) * 0.4 * (1.0 - u_clouds) * far;
-        c = mix(c, u_cloud_lit * 0.8 + c * 0.25, ci);
+        // Thin, high cirrus (none under a full cover of cloud).
+        float ci_most = 0.4 * (1.0 - u_clouds) * far;
+        if (ci_most > 0.0) {
+            float ci = fbm_over(vec2(q.x * 0.00011, q.y * 0.00042) + u_time * 0.0015, 0.5);
+            ci = smoothstep(0.5, 0.95, ci) * ci_most;
+            c = mix(c, u_cloud_lit * 0.8 + c * 0.25, ci);
+        }
         float cov = cloud_cover(q);
         if (cov > 0.0) {
             // More cloud between here and the sun means a darker underside.
