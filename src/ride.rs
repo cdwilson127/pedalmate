@@ -249,6 +249,10 @@ pub struct Summary {
     pub file: String,
     #[serde(default)]
     pub ftp_estimate: Option<f32>,
+    /// A higher FTP than the one set, from the ride's best 20 minutes or
+    /// hour (rides other than the FTP tests).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ftp_suggestion: Option<crate::progress::FtpSuggestion>,
     /// Threshold heart rate measured by the 20-minute test.
     #[serde(default)]
     pub lthr_estimate: Option<f32>,
@@ -432,6 +436,7 @@ pub fn summarize(
         avg_cadence: mean(&|s| s.cadence),
         file,
         ftp_estimate: None,
+        ftp_suggestion: None,
         lthr_estimate: None,
         hr_zones,
         power_zones,
@@ -693,6 +698,13 @@ impl Ride {
             self.started = Some(Local::now());
         }
         self.state = State::Running;
+    }
+
+    /// Bring back a ride that was finished: paused where it stopped, its
+    /// trainer command sent afresh (the trainer was set flat on Finish).
+    pub fn resume(&mut self) {
+        self.state = State::Paused;
+        self.last_sent = None;
     }
 
     /// Advance the ride by `dt` seconds. Returns a trainer command when one
@@ -1015,6 +1027,9 @@ impl Ride {
         s.distance_m = self.distance;
         s.ascent_m = self.ascent;
         s.ftp_estimate = self.ftp_estimate();
+        if s.ftp_estimate.is_none() {
+            s.ftp_suggestion = crate::progress::suggest_ftp(&s.best, ftp);
+        }
         s.lthr_estimate = self.lthr_estimate();
         if self.mode == Mode::Workout {
             s.skips = Some(self.skips.clone());
@@ -2052,6 +2067,45 @@ mod tests {
             s.hr = None;
         }
         assert_eq!(ride.lthr_estimate(), None);
+    }
+
+    #[test]
+    fn a_hard_free_ride_suggests_a_higher_ftp() {
+        let zones = crate::charts::HrZones::from_max(190.0);
+        let mut ride = Ride::new(Mode::Route, None, None);
+        // 10 minutes easy, 20 minutes at 280 W, 5 minutes easy.
+        ride.samples = (0..2100)
+            .map(|i| Sample {
+                time: Utc::now(),
+                elapsed: i as f32,
+                power: if (600..1800).contains(&i) {
+                    280.0
+                } else {
+                    140.0
+                },
+                cadence: None,
+                hr: None,
+                speed: 8.0,
+                distance: i as f64 * 8.0,
+                ele: 0.0,
+            })
+            .collect();
+        let s = ride.summary(250.0, &zones, String::new());
+        let g = s.ftp_suggestion.unwrap();
+        assert_eq!((g.ftp, g.secs, g.was), (266.0, 1200, 250.0));
+        // Set high enough already: nothing.
+        assert!(ride
+            .summary(270.0, &zones, String::new())
+            .ftp_suggestion
+            .is_none());
+        // The 20 minute test measures FTP itself, so it suggests nothing more.
+        ride.workout = crate::workout::builtin()
+            .into_iter()
+            .find(|w| w.id == "ftp-20");
+        ride.mode = Mode::Workout;
+        let s = ride.summary(250.0, &zones, String::new());
+        assert_eq!(s.ftp_estimate, Some(266.0));
+        assert!(s.ftp_suggestion.is_none());
     }
 
     #[test]

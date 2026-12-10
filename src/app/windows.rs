@@ -329,9 +329,15 @@ impl App {
         self.details_window(ctx);
         let mut close = false;
         let mut strava = None;
+        let (mut saved, mut resume) = (false, false);
         match &self.modal {
             Some(Modal::Saved(s)) => {
                 let s = s.as_ref().clone();
+                // Resume is offered on the card of the ride just finished.
+                let resume_left = self
+                    .resume_left()
+                    .filter(|_| self.finished_file() == Some(s.file.as_str()));
+                saved = true;
                 egui::Window::new("Ride saved")
                     .collapsible(false)
                     .resizable(false)
@@ -376,6 +382,42 @@ impl App {
                                         ),
                                         |ui| {
                                             if (self.store.settings.ftp - f).abs() >= 0.5
+                                                && ui
+                                                    .button(format!("Set my FTP to {f:.0} W"))
+                                                    .clicked()
+                                            {
+                                                self.store.settings.ftp = f;
+                                                self.mark_dirty();
+                                            }
+                                        },
+                                    );
+                                }
+                                if let Some(g) = s.ftp_suggestion {
+                                    let f = g.ftp;
+                                    let from = if g.secs == 3600 {
+                                        format!("Your best hour on this ride was {:.0} W.", g.watts)
+                                    } else {
+                                        format!(
+                                            "95% of your best 20 minutes on this ride ({:.0} W).",
+                                            g.watts
+                                        )
+                                    };
+                                    let set = (self.store.settings.ftp - f).abs() < 0.5;
+                                    let now = if set {
+                                        format!("Your FTP is {f:.0} W now, up from {:.0} W.", g.was)
+                                    } else {
+                                        format!(
+                                            "It is set to {:.0} W now. Zones and workout targets \
+                                             follow your FTP.",
+                                            self.store.settings.ftp
+                                        )
+                                    };
+                                    news_card(
+                                        ui,
+                                        &format!("Your FTP looks higher: {f:.0} W"),
+                                        &format!("{from} {now}"),
+                                        |ui| {
+                                            if !set
                                                 && ui
                                                     .button(format!("Set my FTP to {f:.0} W"))
                                                     .clicked()
@@ -472,6 +514,16 @@ impl App {
                                                 .clicked()
                                             {
                                                 close = true;
+                                            }
+                                            if let Some(left) = resume_left {
+                                                ui.ctx().request_repaint_after(
+                                                    std::time::Duration::from_millis(250),
+                                                );
+                                                if super::recording::resume_button(ui, left)
+                                                    .clicked()
+                                                {
+                                                    resume = true;
+                                                }
                                             }
                                         },
                                     );
@@ -602,10 +654,20 @@ impl App {
             None => {}
         }
         if let Some(s) = strava {
-            self.strava_upload(&s);
+            // Sending it means it is final: no Resume after this.
+            self.settle_finish();
+            if !self.strava_pending.contains(&s.file) {
+                self.strava_upload(&s);
+            }
+        }
+        if resume {
+            self.resume_ride();
         }
         if close {
             self.modal = None;
+            if saved {
+                self.settle_finish();
+            }
         }
     }
 }
