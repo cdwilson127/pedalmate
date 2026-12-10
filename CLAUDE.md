@@ -81,6 +81,27 @@ into the close-up shadow map only where their shadow can fall into it;
 the first run on the MX250 read trees and objects 5.4, shadows 2.8, 22.3
 in all.
 
+## What each graphics setting saves (MX250, 2540x1287, Valley Loop)
+
+High, then one setting changed (Settings → Display), `--bench 60`, main
+before 1.18.0 (Dec 10, 2026):
+
+| Setting | Frames/s | Graphics card ms | Saves | Where |
+|---|---|---|---|---|
+| High | 53.8 | 13.3 | | shadows 1.2, scene 9.2, finishing 2.9 |
+| Shadows Off | 61.7 | 10.9 | 2.4 | shadow maps 1.2, and the scene 1.3 (no shadow lookups) |
+| Grass Off | 60.9 | 11.2 | 2.1 | grass 2.1 |
+| Edge smoothing Off | 60.0 | 11.3 | 2.0 | scene 1.4 (grass 0.5, trees 0.5), finishing 0.6 |
+| Whole trees Near | 54.2 | 13.1 | 0.2 | nothing measurable |
+| Resolution 85% | 57.5 | 12.1 | 1.2 | scene 1.7, but finishing 0.5 more (enlarging) |
+
+To turn down first on a slower laptop: Edge smoothing (2.0 ms, least seen
+on a sharp screen), then Grass, then Resolution 85%, and Shadows last (the
+most saved, but the biggest change to the look). Whole trees saves next to
+nothing now: leave it on Far.
+"Showing the frame" (4.5 ms) is the copy from the NVIDIA card to the
+Intel one under Optimus, the same for every setting.
+
 ## Visual changes go through the Model Lab first
 
 `tools/model-lab` renders models and scenery into one HTML page (see its
