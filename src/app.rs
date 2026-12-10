@@ -1053,7 +1053,7 @@ impl App {
         self.log
             .push_front(format!("{}  {s}", now.format("%H:%M:%S")));
         self.log.truncate(if self.raw_log { 800 } else { 200 });
-        append_log_file(
+        crate::store::append_log(
             &self.paths.log_file(),
             &format!("{}  {s}", now.format("%Y-%m-%d %H:%M:%S")),
         );
@@ -1199,24 +1199,6 @@ impl App {
 
     /// Seconds between the ride being done and it finishing by itself.
     const AUTO_FINISH_SECS: f32 = 10.0;
-}
-
-/// Keep a log on disk for troubleshooting, rotated at 2 MB.
-fn append_log_file(path: &Path, line: &str) {
-    use std::io::Write;
-    if std::fs::metadata(path).is_ok_and(|m| m.len() > 2_000_000) {
-        let _ = std::fs::rename(path, path.with_extension("log.old"));
-    }
-    if let Some(dir) = path.parent() {
-        let _ = std::fs::create_dir_all(dir);
-    }
-    if let Ok(mut f) = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(path)
-    {
-        let _ = writeln!(f, "{line}");
-    }
 }
 
 /// egui's bundled fonts lack some symbols (arrows, check marks, dots); use
