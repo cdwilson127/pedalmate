@@ -203,14 +203,12 @@ impl App {
         let ftp = self.store.settings.ftp;
         let started = self.ride.started.unwrap_or_else(Local::now);
         let file = self.activity_path(started, &self.ride.title());
-        let res = std::fs::create_dir_all(&self.paths.activities)
-            .and_then(|_| std::fs::write(&file, self.ride.to_tcx()));
-        if let Err(e) = res {
+        if let Err(e) = crate::disk::write(&file, self.ride.to_tcx().as_bytes()) {
             self.notify(format!("Could not write activity: {e}"));
             return;
         }
         // The same ride as a FIT file, which Strava and others read best.
-        if let Err(e) = std::fs::write(file.with_extension("fit"), self.ride.to_fit()) {
+        if let Err(e) = crate::disk::write(&file.with_extension("fit"), &self.ride.to_fit()) {
             self.log_line(format!("Could not write the FIT file: {e}"));
         }
         let zones = self.store.settings.hr_zones();
@@ -330,12 +328,10 @@ impl App {
             "route_id": self.routes[self.route_idx].id,
             "simulated": self.ride_simulated || self.demo,
         });
-        let res = std::fs::create_dir_all(&self.paths.activities)
-            .and_then(|_| std::fs::write(&tcx, self.ride.to_tcx()))
-            .and_then(|_| std::fs::write(&meta, info.to_string()));
-        if let Err(e) = res {
-            self.log_line(format!("Could not save ride checkpoint: {e}"));
-        }
+        // Written off the frame loop, each file whole or not at all; the
+        // time below is only the frame loop's part.
+        self.disk.write(tcx, self.ride.to_tcx().into_bytes());
+        self.disk.write(meta, info.to_string().into_bytes());
         self.last_checkpoint = Instant::now();
         if let Some(b) = &mut self.bench {
             b.checkpoint_saved(started.elapsed().as_secs_f32() * 1000.0);
@@ -343,9 +339,10 @@ impl App {
     }
 
     fn clear_checkpoint(&self) {
+        // After any checkpoint still being written.
         let (tcx, meta) = self.checkpoint_paths();
-        let _ = std::fs::remove_file(tcx);
-        let _ = std::fs::remove_file(meta);
+        self.disk.remove(tcx);
+        self.disk.remove(meta);
     }
 
     /// Turn a ride left behind by a crash into a normal saved ride.
@@ -380,7 +377,7 @@ impl App {
             .as_str()
             .and_then(|s| s.parse::<NaiveDate>().ok());
         let file = self.activity_path(started, &name);
-        if std::fs::rename(&tcx, &file).is_err() {
+        if crate::disk::rename(&tcx, &file).is_err() {
             return;
         }
         let _ = std::fs::remove_file(meta);
@@ -397,9 +394,9 @@ impl App {
             &s.hr_zones(),
             file.display().to_string(),
         );
-        let _ = std::fs::write(
-            file.with_extension("fit"),
-            crate::fit::activity(&activity.samples, &[0], summary.np),
+        let _ = crate::disk::write(
+            &file.with_extension("fit"),
+            &crate::fit::activity(&activity.samples, &[0], summary.np),
         );
         summary.route_id = info["route_id"].as_str().map(String::from);
         self.tick_off_plan(workout_id.as_deref(), plan_date, started.date_naive());

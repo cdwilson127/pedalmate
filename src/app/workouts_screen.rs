@@ -341,9 +341,7 @@ impl App {
             .map(|c| if c.is_alphanumeric() { c } else { '_' })
             .collect();
         let path = dir.join(format!("{}.zwo", slug.trim_matches('_')));
-        match std::fs::create_dir_all(&dir)
-            .and_then(|_| std::fs::write(&path, crate::workout::to_zwo(w)))
-        {
+        match crate::disk::write(&path, crate::workout::to_zwo(w).as_bytes()) {
             Ok(()) => {
                 self.log_line(format!("Exported {} to {}", w.name, path.display()));
                 self.notify(format!("Saved {}", path.display()));

@@ -5,7 +5,7 @@ use crate::plan::PlannedWorkout;
 use crate::ride::Summary;
 use crate::route::GpxRoute;
 use crate::workout::Workout;
-use anyhow::{Context, Result};
+use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -346,14 +346,10 @@ impl Store {
         (store, lost)
     }
 
-    pub fn save(&self, path: &Path) -> Result<()> {
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
-        let tmp = path.with_extension("json.tmp");
-        std::fs::write(&tmp, serde_json::to_string_pretty(self)?).context("writing state")?;
-        std::fs::rename(&tmp, path).context("replacing state")?;
-        Ok(())
+    /// The saved state, as written to `state.json` (through
+    /// `crate::disk`, so a crash never leaves it half written).
+    pub fn to_json(&self) -> Result<Vec<u8>> {
+        Ok(serde_json::to_vec_pretty(self)?)
     }
 }
 
