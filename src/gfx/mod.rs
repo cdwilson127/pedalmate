@@ -639,7 +639,17 @@ pub struct GpuWorld {
     prep_ms: f32,
     /// The land window drawn now, for standing roadside things on it.
     land: Option<Arc<TerrainData>>,
+    /// Frames drawn since the route's first land arrived (see
+    /// [`GpuWorld::land_ready`]).
+    land_frames: u32,
 }
+
+/// Frames the route's land is drawn behind the loading card before it
+/// lifts. The first of them does the one-off work (the land's upload, the
+/// whole ground map, the driver finishing the land's shaders on their
+/// first use), which takes a frame of 50 to 110 ms on the MX250: behind
+/// the card, it is not seen as a stutter.
+const LAND_SETTLE_FRAMES: u32 = 3;
 
 impl Default for GpuWorld {
     fn default() -> Self {
@@ -662,6 +672,7 @@ impl Default for GpuWorld {
             },
             prep_ms: 0.0,
             land: None,
+            land_frames: 0,
         }
     }
 }
@@ -924,6 +935,7 @@ impl GpuWorld {
             self.route = Some(Arc::new(route.clone()));
             self.water_side = inside_of(route);
             self.terrain = None;
+            self.land_frames = 0;
             self.pending = false;
             self.initialised = false;
         }
@@ -947,9 +959,11 @@ impl GpuWorld {
     }
 
     /// Whether the land of the route last drawn is there to be seen (until
-    /// it is, the view shows the previous route's land or none).
+    /// it is, the view shows the previous route's land or none): built,
+    /// and drawn for a few frames already, so the slow first frame with it
+    /// is over.
     pub fn land_ready(&self) -> bool {
-        self.terrain.is_some()
+        self.terrain.is_some() && self.land_frames > LAND_SETTLE_FRAMES
     }
 
     pub fn draw(
@@ -1044,6 +1058,9 @@ impl GpuWorld {
                 water: t.water_level,
                 snow: t.snow_level,
             });
+        }
+        if self.terrain.is_some() {
+            self.land_frames = self.land_frames.saturating_add(1);
         }
         let origin = match &self.terrain {
             Some(t) => (t.ox, t.oz),
