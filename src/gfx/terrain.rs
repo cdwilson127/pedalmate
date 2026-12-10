@@ -2817,6 +2817,33 @@ impl TerrainData {
                 + (h(i + 1, j) - h(i + 1, j + 1)) * (1.0 - fz)
         })
     }
+
+    /// The lowest and highest the ground as drawn reaches over world `x`
+    /// from `x0` to `x1` and `z` from `z0` to `z1` (the points of every
+    /// cell it touches), if the window covers all of it.
+    pub fn height_range(&self, x0: f64, x1: f64, z0: f64, z1: f64) -> Option<(f64, f64)> {
+        let n = ((self.verts.len() / TERRAIN_STRIDE) as f64).sqrt().round() as usize;
+        if n < 2 {
+            return None;
+        }
+        let cell = self.size / (n - 1) as f64;
+        let half = self.size / 2.0;
+        let (u0, u1) = ((x0 - self.ox + half) / cell, (x1 - self.ox + half) / cell);
+        let (v0, v1) = ((z0 - self.oz + half) / cell, (z1 - self.oz + half) / cell);
+        let top = (n - 1) as f64;
+        if u0 < 0.0 || v0 < 0.0 || u1 > top || v1 > top {
+            return None;
+        }
+        let (mut lo, mut hi) = (f64::MAX, f64::MIN);
+        for j in v0.floor() as usize..=(v1.ceil() as usize).min(n - 1) {
+            for i in u0.floor() as usize..=(u1.ceil() as usize).min(n - 1) {
+                let h = self.verts[(j * n + i) * TERRAIN_STRIDE + 1] as f64;
+                lo = lo.min(h);
+                hi = hi.max(h);
+            }
+        }
+        Some((lo, hi))
+    }
 }
 
 struct Request {
