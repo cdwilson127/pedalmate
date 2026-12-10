@@ -304,16 +304,13 @@ float sm_pcf5(sampler2DShadow sm, vec3 c, float r) {
     s += texture(sm, vec3(c.xy + vec2(0.34, -0.9) * r, c.z));
     return s / 5.0;
 }
-// Leaves far enough off for five shadow taps rather than nine (set by
-// `OBJECT_FS` from `u_leaf`, a trial).
-float g_taps5 = 0.0;
 float sm_far(vec3 p, vec3 n, float k) {
     vec4 c = u_lvp1 * vec4(p + n * u_sm.z * k, 1.0);
     float e = max(abs(c.x), abs(c.y));
     if (e >= 1.0) return 1.0;
     vec3 s = c.xyz * 0.5 + 0.5;
     vec3 at = vec3(s.xy, clamp(s.z, 0.0, 1.0) - 0.00003);
-    float v = g_taps5 > 0.5 || length(p - u_cam) > 110.0 ? sm_pcf5(u_sm1, at, 1.2 * u_sm.w)
+    float v = length(p - u_cam) > 110.0 ? sm_pcf5(u_sm1, at, 1.2 * u_sm.w)
                                         : sm_pcf(u_sm1, at, 1.2 * u_sm.w);
     return mix(v, 1.0, smoothstep(0.85, 1.0, e));
 }
@@ -354,8 +351,7 @@ float sun_shadow(vec3 p, vec3 n) {
     float vis;
     if (e < 1.0) {
         vec3 s = c.xyz * 0.5 + 0.5;
-        vec3 at = vec3(s.xy, clamp(s.z, 0.0, 1.0) - 0.00002);
-        vis = g_taps5 > 0.5 ? sm_pcf5(u_sm0, at, 1.7 * u_sm.w) : sm_pcf(u_sm0, at, 1.7 * u_sm.w);
+        vis = sm_pcf(u_sm0, vec3(s.xy, clamp(s.z, 0.0, 1.0) - 0.00002), 1.7 * u_sm.w);
         if (e > 0.88) vis = mix(vis, sm_far(p, n, k), (e - 0.88) / 0.12);
     } else {
         vis = sm_far(p, n, k);
@@ -1180,9 +1176,6 @@ float sway_at(float t, float ph) {
 }
 "#;
 
-/// Lit objects (not their shadows): `OBJECT_VS` after `LIGHT`.
-pub const LIT: &str = "#define LIT\n";
-
 pub const OBJECT_VS: &str = r#"
 in vec3 a_pos;
 in vec3 a_nrm;
@@ -1199,13 +1192,6 @@ out vec3 v_nrm;
 out vec3 v_col;
 out float v_mat;
 out float v_h;
-// Trial: leaves of trees past `u_leaf.x` metres (0: none) lit at their
-// corners rather than in each pixel.
-#ifdef LIT
-uniform vec2 u_leaf;
-flat out float v_leaf_far;
-out float v_leaf_vis;
-#endif
 #ifdef LOD_FADE
 in vec2 i_lod;
 out vec2 v_lod;
@@ -1245,15 +1231,6 @@ void main() {
     }
     v_pos = p + i_pos_rot.xyz;
     v_nrm = n;
-#ifdef LIT
-    v_leaf_far = 0.0;
-    v_leaf_vis = 1.0;
-    if (u_leaf.x > 0.0 && a_mat > 4.5 && a_mat < 5.5
-        && length(i_pos_rot.xyz - u_cam) > u_leaf.x) {
-        v_leaf_far = 1.0;
-        v_leaf_vis = sun_vis(v_pos, n);
-    }
-#endif
     v_col = a_mat > 7.5 ? vec3(0.5, 0.5, 0.5) : a_col.r < 0.0 ? -a_col * i_tint : a_col;
     v_mat = a_mat;
     v_h = a_pos.y;
@@ -1276,11 +1253,6 @@ in vec3 v_nrm;
 in vec3 v_col;
 in float v_mat;
 in float v_h;
-// Trial (see `OBJECT_VS`): and leaves past `u_leaf.y` metres (0: none)
-// with five shadow taps rather than nine.
-uniform vec2 u_leaf;
-flat in float v_leaf_far;
-in float v_leaf_vis;
 #ifdef LOD_FADE
 in vec2 v_lod;
 #endif
@@ -1291,14 +1263,7 @@ void main() {
 #endif
     vec3 n = normalize(v_nrm);
     vec3 view = normalize(u_cam - v_pos);
-    float vis;
-    if (v_leaf_far > 0.5) {
-        vis = v_leaf_vis;
-    } else {
-        bool leaf = v_mat > 4.5 && v_mat < 5.5;
-        g_taps5 = leaf && u_leaf.y > 0.0 && length(v_pos - u_cam) > u_leaf.y ? 1.0 : 0.0;
-        vis = sun_vis(v_pos, n);
-    }
+    float vis = sun_vis(v_pos, n);
     vec3 lamp = lamp_light(v_pos, n);
     vec3 lit;
     if (v_mat > 7.5) {

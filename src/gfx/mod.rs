@@ -2520,33 +2520,6 @@ const UNIT_SM2: u32 = 13;
 const UNIT_SM2_DEPTH: u32 = 14;
 /// The haze's colour each way (`haze_pass`).
 const UNIT_HAZE: u32 = 15;
-/// A trial of cheaper light on far leaves: `VELOFORGE_LEAVES=vertex:150`
-/// lights trees' leaves past 150 m at their corners rather than in each
-/// pixel, `VELOFORGE_LEAVES=taps5:40` gives leaves past 40 m five shadow
-/// taps rather than nine; both can be given, with a comma. Metres past
-/// which each applies (0: not at all).
-fn leaf_trial() -> [f32; 2] {
-    static LEAF: std::sync::OnceLock<[f32; 2]> = std::sync::OnceLock::new();
-    *LEAF.get_or_init(|| {
-        let mut out = [0.0; 2];
-        for part in std::env::var("VELOFORGE_LEAVES")
-            .unwrap_or_default()
-            .split(',')
-        {
-            let Some((what, m)) = part.trim().split_once(':') else {
-                continue;
-            };
-            let m = m.parse::<f32>().unwrap_or(0.0);
-            match what {
-                "vertex" => out[0] = m,
-                "taps5" => out[1] = m,
-                _ => {}
-            }
-        }
-        out
-    })
-}
-
 /// `VELOFORGE_GRADE_LUT=off`: the tonemap and grade worked out in every
 /// pixel of the final colour pass, as before the grade table, to compare.
 fn grade_lut_off() -> bool {
@@ -2930,7 +2903,7 @@ impl GlState {
             self.compile(
                 gl,
                 "object",
-                &[LIT, NOISE, LIGHT, hv, WIND, OBJECT_VS],
+                &[NOISE, hl, hv, WIND, OBJECT_VS],
                 &[hf, NOISE, LIGHT, FOLIAGE, OBJECT_FS],
                 &object_attribs,
             )?;
@@ -2939,7 +2912,7 @@ impl GlState {
             self.compile(
                 gl,
                 "object_fade",
-                &[LIT, LOD_FADE, NOISE, LIGHT, hv, WIND, OBJECT_VS],
+                &[LOD_FADE, NOISE, hl, hv, WIND, OBJECT_VS],
                 &[hf, LOD_FADE, NOISE, LIGHT, FOLIAGE, LOD_FS, OBJECT_FS],
                 &fade_attribs,
             )?;
@@ -5658,12 +5631,10 @@ impl GlState {
             // Objects first: the ground hidden behind them then fails the
             // depth test and is not worked out at all. Trees and bushes sway
             // in the wind; everything else stands still.
-            let leaf = leaf_trial();
             self.common(gl, "object", f);
             let p = self.programs.get_mut("object").unwrap();
             p.f1(gl, "u_obj_time", f.time);
             p.f1(gl, "u_wind", f.look.wind);
-            p.f2(gl, "u_leaf", leaf[0], leaf[1]);
             self.draw_instanced(gl, &TREES);
             self.draw_instanced(gl, &BUSHES);
             self.draw_instanced(gl, &[OBJ_PINE_FAR, OBJ_BROAD_FAR]);
@@ -5672,7 +5643,6 @@ impl GlState {
             let p = self.programs.get_mut("object_fade").unwrap();
             p.f1(gl, "u_obj_time", f.time);
             p.f1(gl, "u_wind", f.look.wind);
-            p.f2(gl, "u_leaf", leaf[0], leaf[1]);
             self.draw_instanced(gl, &TREE_FADES);
             // Distant trees as cards, with edges smoothed by the
             // multisampling where there is some.
