@@ -279,22 +279,29 @@ impl App {
         });
     }
 
-    /// Bringing in a workout (.zwo) or a route (.gpx): from a file chosen,
+    /// Bringing in a workout (.zwo, .erg, .mrc, .fit) or a route (.gpx,
+    /// .tcx, .fit): from a file chosen,
     /// or a path typed in.
     fn import_menu(&mut self, ui: &mut egui::Ui) {
         ui.menu_button("Import", |ui| {
             ui.set_min_width(280.0);
             if ui
                 .add_enabled(self.picking.is_none(), egui::Button::new("Choose a file…"))
-                .on_hover_text("A workout (.zwo) or a route (.gpx)")
+                .on_hover_text("A workout (.zwo, .erg, .mrc, .fit) or a route (.gpx, .tcx, .fit)")
                 .clicked()
             {
                 self.pick_file(
                     "Import a workout or route",
                     &[
-                        ("Workouts and routes", &["zwo", "gpx"]),
-                        ("Workouts (.zwo)", &["zwo"]),
-                        ("Routes (.gpx)", &["gpx"]),
+                        (
+                            "Workouts and routes",
+                            &["zwo", "erg", "mrc", "fit", "gpx", "tcx"],
+                        ),
+                        (
+                            "Workouts (.zwo, .erg, .mrc, .fit)",
+                            &["zwo", "erg", "mrc", "fit"],
+                        ),
+                        ("Routes (.gpx, .tcx, .fit)", &["gpx", "tcx", "fit"]),
                     ],
                 );
                 ui.close();
