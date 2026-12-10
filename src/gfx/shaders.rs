@@ -53,6 +53,23 @@ float fbm(vec2 p) {
     }
     return s / 0.96875;
 }
+// `fbm(p)` where it comes out above `lo`, else 0 or something else at or
+// below `lo`: summed octave by octave, it stops once the octaves still to
+// come can no longer lift it over `lo`. For a smoothstep starting at `lo`,
+// which gives the same answer either way, for less work.
+float fbm_over(vec2 p, float lo) {
+    float s = 0.0;
+    float a = 0.5;
+    float left = 0.96875;   // the weight of the octaves still to come
+    for (int i = 0; i < 5; i++) {
+        s += a * vnoise(p);
+        p = p * 2.03 + vec2(17.1, 9.2);
+        left -= a;
+        a *= 0.5;
+        if ((s + left) / 0.96875 < lo - 0.001) return 0.0;
+    }
+    return s / 0.96875;
+}
 float fbm3(vec2 p) {
     float s = 0.0;
     float a = 0.5;
@@ -62,6 +79,16 @@ float fbm3(vec2 p) {
         a *= 0.5;
     }
     return s / 0.875;
+}
+float fbm_hash(vec2 p) {
+    float s = 0.0;
+    float a = 0.5;
+    for (int i = 0; i < 5; i++) {
+        s += a * vnoise_hash(p);
+        p = p * 2.03 + vec2(17.1, 9.2);
+        a *= 0.5;
+    }
+    return s / 0.96875;
 }
 float fbm3_hash(vec2 p) {
     float s = 0.0;
@@ -182,11 +209,31 @@ vec3 sky_color(vec3 d) {
     return c;
 }
 
-// Cloud cover (0..1) at a world position on the cloud deck.
+// Cloud cover (0..1) at a world position on the cloud deck: the large
+// noise `fbm(q * 0.0009)` with finer noise added, through a smoothstep.
+// The large noise is summed octave by octave, as `fbm` does; the octaves
+// still to come and the finer noise can move it only so far, so once it is
+// sure to be clear sky (or solid cloud) the rest is skipped. The answer is
+// the same, for less work over most of the sky.
 float cloud_cover(vec2 q) {
     q += u_time * vec2(6.0, 2.0);
-    float v = fbm(q * 0.0009) + 0.26 * (fbm3(q * 0.0042 + 7.3) - 0.5);
-    return smoothstep(0.57 - u_clouds * 0.43, 0.8 - u_clouds * 0.33, v);
+    float lo = 0.57 - u_clouds * 0.43;
+    float hi = 0.8 - u_clouds * 0.33;
+    vec2 p = q * 0.0009;
+    float s = 0.0;
+    float a = 0.5;
+    float left = 0.96875;   // the weight of the octaves still to come
+    for (int i = 0; i < 5; i++) {
+        s += a * vnoise(p);
+        p = p * 2.03 + vec2(17.1, 9.2);
+        left -= a;
+        a *= 0.5;
+        // The finer noise adds at most 0.13 either way.
+        if ((s + left) / 0.96875 + 0.131 < lo) return 0.0;
+        if (s / 0.96875 - 0.131 > hi) return 1.0;
+    }
+    float v = s / 0.96875 + 0.26 * (fbm3(q * 0.0042 + 7.3) - 0.5);
+    return smoothstep(lo, hi, v);
 }
 // How much sun gets through the cloud deck at `q` (from `cloud_q`).
 float cloud_light(vec2 q) {
@@ -422,7 +469,7 @@ void main() {
         if (u_stars > 0.0) {
             // The Milky Way: a faint, dusty band of light across the sky.
             float band = exp(-pow(dot(d, normalize(vec3(0.5, 0.45, -0.74))) * 4.0, 2.0));
-            float dust = fbm(vec2(atan(d.x, d.z) * 6.0, d.y * 9.0));
+            float dust = fbm_hash(vec2(atan(d.x, d.z) * 6.0, d.y * 9.0));
             c += vec3(0.5, 0.56, 0.75) * band * (0.35 + 0.9 * dust * dust) * 0.035 * u_stars * rise;
             float st = star_layer(d, 150.0, 0.982) * 1.6 + star_layer(d, 310.0, 0.975 - 0.02 * band) * 0.55;
             vec3 tint = mix(vec3(1.0, 0.85, 0.7), vec3(0.75, 0.86, 1.0), hash12(floor(d.xz * 400.0)));
@@ -436,7 +483,7 @@ void main() {
             float r = length(m);
             if (s > 0.0 && r < 1.0) {
                 float limb = sqrt(max(1.0 - r * r, 0.0));
-                float maria = smoothstep(0.42, 0.62, fbm(m * 2.3 + 4.0));
+                float maria = smoothstep(0.42, 0.62, fbm_hash(m * 2.3 + 4.0));
                 c += u_disk * (0.55 + 0.45 * limb) * (1.0 - 0.45 * maria) * smoothstep(1.0, 0.94, r);
             }
             c += u_disk * 0.06 * pow(max(s, 0.0), 900.0);
@@ -447,10 +494,13 @@ void main() {
         float t = 1400.0 / max(d.y, 0.02);
         vec2 q = world_xz(u_cam + d * t);
         float far = exp(-t * 0.00007) * smoothstep(0.0, 0.07, d.y);
-        // Thin, high cirrus.
-        float ci = fbm(vec2(q.x * 0.00011, q.y * 0.00042) + u_time * 0.0015);
-        ci = smoothstep(0.5, 0.95, ci) * 0.4 * (1.0 - u_clouds) * far;
-        c = mix(c, u_cloud_lit * 0.8 + c * 0.25, ci);
+        // Thin, high cirrus (none under a full cover of cloud).
+        float ci_most = 0.4 * (1.0 - u_clouds) * far;
+        if (ci_most > 0.0) {
+            float ci = fbm_over(vec2(q.x * 0.00011, q.y * 0.00042) + u_time * 0.0015, 0.5);
+            ci = smoothstep(0.5, 0.95, ci) * ci_most;
+            c = mix(c, u_cloud_lit * 0.8 + c * 0.25, ci);
+        }
         float cov = cloud_cover(q);
         if (cov > 0.0) {
             // More cloud between here and the sun means a darker underside.
@@ -1494,9 +1544,9 @@ void main() {
     // Ripples flatten out with distance so the far water stays calm.
     float calm = 1.0 / (1.0 + dist * 0.004);
     float swell = mix(0.7, 1.6, u_sea);
-    vec2 g = vec2(fbm(w * 0.07 + vec2(u_time * 0.07, 0.0)), fbm(w * 0.07 + vec2(7.0, -u_time * 0.06))) - 0.5;
-    g += 0.55 * (vec2(vnoise(w * 0.55 + u_time * 0.45), vnoise(w * 0.55 - u_time * 0.4 + 3.0)) - 0.5);
-    g += 0.3 * (vec2(vnoise(w * 2.3 - u_time * 0.9), vnoise(w * 2.3 + u_time * 0.8 + 5.0)) - 0.5) * calm;
+    vec2 g = vec2(fbm_hash(w * 0.07 + vec2(u_time * 0.07, 0.0)), fbm_hash(w * 0.07 + vec2(7.0, -u_time * 0.06))) - 0.5;
+    g += 0.55 * (vec2(vnoise_hash(w * 0.55 + u_time * 0.45), vnoise_hash(w * 0.55 - u_time * 0.4 + 3.0)) - 0.5);
+    g += 0.3 * (vec2(vnoise_hash(w * 2.3 - u_time * 0.9), vnoise_hash(w * 2.3 + u_time * 0.8 + 5.0)) - 0.5) * calm;
     // Long swell rolling in from the open sea.
     g += u_sea * 0.25 * vec2(cos(dot(w, vec2(0.05, 0.03)) + u_time * 0.8), cos(dot(w, vec2(-0.03, 0.06)) + u_time * 0.6));
     vec3 n = normalize(vec3(g.x * 0.3 * swell, 1.0, g.y * 0.3 * swell));
@@ -1514,15 +1564,23 @@ void main() {
         vec3 rbed = behind(ruv);
         if (rbed.y > v_pos.y) { ruv = uv; rbed = bed; }
         float thick = length(rbed - v_pos);
-        vec3 seen = texture(u_scene, ruv).rgb;
-        // Shallows are clear and turquoise; depth swallows the light.
-        vec3 shallow = seen * mix(vec3(1.0), vec3(0.55, 0.9, 0.85), clamp(thick * 0.5, 0.0, 1.0));
-        body = mix(shallow, body, 1.0 - exp(-thick * mix(0.35, 0.22, u_sea)));
-        // Foam where waves meet the shore.
-        float lap = sin(depth * 5.0 - u_time * 1.6 + fbm3(w * 0.2) * 6.0) * 0.5 + 0.5;
-        foam = (1.0 - smoothstep(0.0, 0.5 + 0.9 * u_sea, depth)) * (0.35 + 0.65 * lap);
-        foam += u_sea * (1.0 - smoothstep(0.0, 2.6, depth)) * smoothstep(0.55, 0.8, vnoise(w * 0.9 + u_time * 0.3)) * 0.6;
-        foam = clamp(foam, 0.0, 1.0) * smoothstep(0.0, 0.06, depth);
+        // Shallows are clear and turquoise; depth swallows the light. Where
+        // less than a ten-thousandth of what lies beneath gets through
+        // (most of the water seen), it is not read.
+        float murk = 1.0 - exp(-thick * mix(0.35, 0.22, u_sea));
+        if (murk < 0.9999) {
+            vec3 seen = texture(u_scene, ruv).rgb;
+            vec3 shallow = seen * mix(vec3(1.0), vec3(0.55, 0.9, 0.85), clamp(thick * 0.5, 0.0, 1.0));
+            body = mix(shallow, body, murk);
+        }
+        // Foam where waves meet the shore: none further out than it reaches
+        // (1.4 m deep on a lake, 2.6 m on the sea), so nothing to work out.
+        if (depth < max(0.5 + 0.9 * u_sea, 2.6 * u_sea)) {
+            float lap = sin(depth * 5.0 - u_time * 1.6 + fbm3_hash(w * 0.2) * 6.0) * 0.5 + 0.5;
+            foam = (1.0 - smoothstep(0.0, 0.5 + 0.9 * u_sea, depth)) * (0.35 + 0.65 * lap);
+            foam += u_sea * (1.0 - smoothstep(0.0, 2.6, depth)) * smoothstep(0.55, 0.8, vnoise_hash(w * 0.9 + u_time * 0.3)) * 0.6;
+            foam = clamp(foam, 0.0, 1.0) * smoothstep(0.0, 0.06, depth);
+        }
     }
     vec3 r = reflect(vdir, n);
     r.y = abs(r.y);
