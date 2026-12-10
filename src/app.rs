@@ -125,6 +125,48 @@ fn set_metric(slot: &mut Option<Metric>, v: f32, src: &str, sim_on: bool) -> boo
     true
 }
 
+/// What kind of device a power or cadence reading comes from: the trainer
+/// (or the simulator), or a sensor of its own, such as power pedals, a crank
+/// power meter or a cadence sensor.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Source {
+    Trainer,
+    Sensor,
+}
+
+impl Source {
+    fn of(caps: Option<&[Capability]>) -> Source {
+        match caps {
+            Some(c)
+                if !c.contains(&Capability::SmartTrainer)
+                    && !c.contains(&Capability::LegacyWahoo) =>
+            {
+                Source::Sensor
+            }
+            _ => Source::Trainer,
+        }
+    }
+}
+
+/// Whether a reading from device `src`, of kind `kind`, may take the place
+/// of the one in `slot`. A fresh reading from another device keeps its
+/// place unless the new one is of the kind preferred and the one held is
+/// not, so two devices never take turns in one reading (a trainer and
+/// power pedals rarely agree). When the device held goes quiet for 3 s,
+/// the other takes over.
+fn may_replace(
+    slot: &Option<Metric>,
+    src: &str,
+    kind: Source,
+    kind_of: &dyn Fn(&str) -> Source,
+    preferred: Source,
+) -> bool {
+    match slot.as_ref().filter(|m| m.is_fresh() && m.src != src) {
+        None => true,
+        Some(held) => kind == preferred && kind_of(&held.src) != preferred,
+    }
+}
+
 impl Metrics {
     fn power3s(&self) -> Option<f32> {
         fresh(&self.power)?;
@@ -927,9 +969,24 @@ impl App {
                     {
                         dev.updates.pop_front();
                     }
+                    // Power from a power meter rather than the trainer (unless
+                    // the rider chose the trainer's), cadence from a sensor or
+                    // pedals rather than the trainer. The simulator, when on,
+                    // takes over as before (`set_metric`).
+                    let links = &self.links;
+                    let kind_of = |src: &str| Source::of(links.get(src).map(|l| l.caps.as_slice()));
+                    let kind = kind_of(&id);
+                    let power_from = if self.store.settings.power_from_trainer {
+                        Source::Trainer
+                    } else {
+                        Source::Sensor
+                    };
                     if let Some(p) = reading.power {
                         set_metric(&mut dev.power, p, &id, false);
-                        if set_metric(&mut self.metrics.power, p, &id, sim_on) {
+                        if (sim_on
+                            || may_replace(&self.metrics.power, &id, kind, &kind_of, power_from))
+                            && set_metric(&mut self.metrics.power, p, &id, sim_on)
+                        {
                             self.metrics.recent_power.push_back((now, p));
                             while self.metrics.recent_power.len() > 64 {
                                 self.metrics.recent_power.pop_front();
@@ -942,7 +999,17 @@ impl App {
                     }
                     if let Some(c) = reading.cadence {
                         set_metric(&mut dev.cadence, c, &id, false);
-                        set_metric(&mut self.metrics.cadence, c, &id, sim_on);
+                        if sim_on
+                            || may_replace(
+                                &self.metrics.cadence,
+                                &id,
+                                kind,
+                                &kind_of,
+                                Source::Sensor,
+                            )
+                        {
+                            set_metric(&mut self.metrics.cadence, c, &id, sim_on);
+                        }
                     }
                     if reading.hr_contact.is_some() {
                         dev.hr_contact = reading.hr_contact;
@@ -1614,6 +1681,96 @@ fn find_route(routes: &[Route], want: &str) -> Result<usize, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// With a trainer and power pedals both sending, the live power stays
+    /// with one of them instead of taking turns: the pedals, unless the
+    /// rider chose the trainer, and the other when that one goes quiet.
+    #[test]
+    fn power_comes_from_one_device_at_a_time() {
+        let kind_of = |src: &str| match src {
+            "pedals" => Source::Sensor,
+            _ => Source::Trainer,
+        };
+        let held = |src: &str, secs_ago: u64| {
+            Some(Metric {
+                v: 200.0,
+                at: Instant::now() - std::time::Duration::from_secs(secs_ago),
+                src: src.to_string(),
+            })
+        };
+        let pedals = Source::Sensor;
+        let trainer = Source::Trainer;
+        // The power meter is preferred: it takes over from the trainer, and
+        // the trainer can't take it back while the pedals keep sending.
+        assert!(may_replace(
+            &held("kickr", 0),
+            "pedals",
+            pedals,
+            &kind_of,
+            pedals
+        ));
+        assert!(!may_replace(
+            &held("pedals", 0),
+            "kickr",
+            trainer,
+            &kind_of,
+            pedals
+        ));
+        // Chosen the other way round, the trainer holds.
+        assert!(may_replace(
+            &held("pedals", 0),
+            "kickr",
+            trainer,
+            &kind_of,
+            trainer
+        ));
+        assert!(!may_replace(
+            &held("kickr", 0),
+            "pedals",
+            pedals,
+            &kind_of,
+            trainer
+        ));
+        // A device always updates its own reading, and one gone quiet for
+        // a few seconds hands over to whatever is still sending.
+        assert!(may_replace(
+            &held("kickr", 0),
+            "kickr",
+            trainer,
+            &kind_of,
+            pedals
+        ));
+        assert!(may_replace(
+            &held("pedals", 4),
+            "kickr",
+            trainer,
+            &kind_of,
+            pedals
+        ));
+        assert!(may_replace(&None, "kickr", trainer, &kind_of, pedals));
+        // Two devices of the same kind don't take turns either: the first holds.
+        assert!(!may_replace(
+            &held("kickr", 0),
+            "neo",
+            trainer,
+            &kind_of,
+            pedals
+        ));
+    }
+
+    #[test]
+    fn trainers_and_sensors_are_told_apart() {
+        use Capability::*;
+        assert_eq!(
+            Source::of(Some(&[SmartTrainer, Power, Cadence])),
+            Source::Trainer
+        );
+        assert_eq!(Source::of(Some(&[LegacyWahoo])), Source::Trainer);
+        assert_eq!(Source::of(Some(&[Power, Cadence])), Source::Sensor);
+        assert_eq!(Source::of(Some(&[Cadence])), Source::Sensor);
+        // The simulator has no link of its own: it counts as a trainer.
+        assert_eq!(Source::of(None), Source::Trainer);
+    }
 
     #[test]
     fn routes_are_found_by_id_or_any_part_of_their_name() {

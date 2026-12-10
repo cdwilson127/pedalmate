@@ -150,7 +150,7 @@ Shortcuts: **Space** start/pause, **↑/↓** intensity / slope / difficulty / t
 
 **Sensors and sound**
 
-- Heart rate, power and cadence sensors connect in **Devices**. Heart rate zones come from your max or threshold heart rate (the 20-minute FTP test measures it), and a strap reading nonsense is ignored.
+- Heart rate, power and cadence sensors connect in **Devices**. With power pedals or a crank power meter connected alongside the trainer, your power comes from the power meter (choose **Power from: Trainer** in **Devices** to change it), and cadence from your pedals or cadence sensor. Heart rate zones come from your max or threshold heart rate (the 20-minute FTP test measures it), and a strap reading nonsense is ignored.
 - A 3-2-1 countdown before each interval change, a chime at the end, and a warning if the trainer disconnects.
 
 **Settings worth knowing** (in **Settings → Riding** unless noted)
