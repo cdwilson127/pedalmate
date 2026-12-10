@@ -2077,6 +2077,11 @@ struct GlState {
     /// The haze's colour each way, worked out once a frame (`haze_pass`).
     haze_map: Option<Target>,
     haze_map_failed: bool,
+    /// The final colour pass's tonemap and grade worked out ahead
+    /// (`grade_lut_pass`): the 3D texture, and the look it holds.
+    grade_lut: Option<glow::Texture>,
+    grade_lut_failed: bool,
+    grade_lut_look: Option<[f32; 9]>,
     /// The ground's large-scale noise for the terrain window (`GROUND_MAP`),
     /// and the window origin it was worked out for.
     ground_map: Option<Target>,
@@ -2515,6 +2520,12 @@ const UNIT_SM2: u32 = 13;
 const UNIT_SM2_DEPTH: u32 = 14;
 /// The haze's colour each way (`haze_pass`).
 const UNIT_HAZE: u32 = 15;
+/// `VELOFORGE_GRADE_LUT=off`: the tonemap and grade worked out in every
+/// pixel of the final colour pass, as before the grade table, to compare.
+fn grade_lut_off() -> bool {
+    std::env::var("VELOFORGE_GRADE_LUT").is_ok_and(|v| v == "off")
+}
+
 /// `VELOFORGE_HAZE_MAP=off`: the haze's colour worked out in every pixel,
 /// as before the haze map and `HAZE_VS`, to compare.
 fn haze_off() -> bool {
@@ -2998,7 +3009,8 @@ impl GlState {
             self.compile(gl, "up", &[SCREEN_VS], &[UP_FS], &[])?;
             self.compile(gl, "sky_mask", &[SCREEN_VS], &[SKY_MASK_FS], &[])?;
             self.compile(gl, "rays", &[SCREEN_VS], &[RAYS_FS], &[])?;
-            self.compile(gl, "composite", &[SCREEN_VS], &[COMPOSITE_FS], &[])?;
+            self.compile(gl, "composite", &[SCREEN_VS], &[GRADE, COMPOSITE_FS], &[])?;
+            self.compile(gl, "grade_lut", &[SCREEN_VS], &[GRADE, GRADE_LUT_FS], &[])?;
             self.sky_vao = Some(gl.create_vertex_array()?);
             // For troubleshooting: draw straight to the screen, no post pass.
             self.direct = std::env::var("VELOFORGE_POST").is_ok_and(|v| v == "0");
@@ -4975,6 +4987,112 @@ impl GlState {
         }
     }
 
+    /// Work out the final colour pass's tonemap and grade ahead, into a
+    /// small 3D table (`GRADE_LUT_FS`), whenever the look changes: the
+    /// composite then reads each pixel's colour from it instead of working
+    /// the curves out in each of the screen's pixels. False when there is
+    /// no table (it can't be drawn to here, or `VELOFORGE_GRADE_LUT=off`).
+    unsafe fn grade_lut_pass(&mut self, gl: &glow::Context, f: &FrameData) -> bool {
+        unsafe {
+            if grade_lut_off() {
+                self.grade_lut_failed = true;
+            }
+            if self.grade_lut_failed {
+                return false;
+            }
+            let n = shaders::GRADE_LUT_SIZE;
+            let Some(tex) = self.grade_lut.or_else(|| {
+                Self::drain_errors(gl);
+                let tex = gl.create_texture().ok()?;
+                gl.bind_texture(glow::TEXTURE_3D, Some(tex));
+                gl.tex_image_3d(
+                    glow::TEXTURE_3D,
+                    0,
+                    glow::RGB10_A2 as i32,
+                    n,
+                    n,
+                    n,
+                    0,
+                    glow::RGBA,
+                    glow::UNSIGNED_INT_2_10_10_10_REV,
+                    glow::PixelUnpackData::Slice(None),
+                );
+                for (k, v) in [
+                    (glow::TEXTURE_MIN_FILTER, glow::LINEAR),
+                    (glow::TEXTURE_MAG_FILTER, glow::LINEAR),
+                    (glow::TEXTURE_WRAP_S, glow::CLAMP_TO_EDGE),
+                    (glow::TEXTURE_WRAP_T, glow::CLAMP_TO_EDGE),
+                    (glow::TEXTURE_WRAP_R, glow::CLAMP_TO_EDGE),
+                ] {
+                    gl.tex_parameter_i32(glow::TEXTURE_3D, k, v as i32);
+                }
+                gl.bind_texture(glow::TEXTURE_3D, None);
+                if gl.get_error() != glow::NO_ERROR {
+                    gl.delete_texture(tex);
+                    return None;
+                }
+                self.grade_lut = Some(tex);
+                Some(tex)
+            }) else {
+                self.grade_lut_failed = true;
+                return false;
+            };
+            let l = &f.look;
+            let look = [
+                l.desat,
+                l.grade[0],
+                l.grade[1],
+                l.tint_shadow[0],
+                l.tint_shadow[1],
+                l.tint_shadow[2],
+                l.tint_light[0],
+                l.tint_light[1],
+                l.tint_light[2],
+            ];
+            if self.grade_lut_look == Some(look) {
+                return true;
+            }
+            let Ok(fbo) = gl.create_framebuffer() else {
+                self.grade_lut_failed = true;
+                return false;
+            };
+            gl.bind_framebuffer(glow::FRAMEBUFFER, Some(fbo));
+            gl.viewport(0, 0, n, n);
+            let p = self.programs.get_mut("grade_lut").unwrap();
+            gl.use_program(Some(p.id));
+            p.f1(gl, "u_desat", l.desat);
+            p.v3(gl, "u_grade", l.grade);
+            p.v3(gl, "u_tint_shadow", l.tint_shadow);
+            p.v3(gl, "u_tint_light", l.tint_light);
+            let mut whole = true;
+            for b in 0..n {
+                gl.framebuffer_texture_layer(
+                    glow::FRAMEBUFFER,
+                    glow::COLOR_ATTACHMENT0,
+                    Some(tex),
+                    0,
+                    b,
+                );
+                if b == 0
+                    && gl.check_framebuffer_status(glow::FRAMEBUFFER) != glow::FRAMEBUFFER_COMPLETE
+                {
+                    whole = false;
+                    break;
+                }
+                p.f1(gl, "u_slice", b as f32);
+                gl.draw_arrays(glow::TRIANGLES, 0, 3);
+            }
+            gl.bind_framebuffer(glow::FRAMEBUFFER, None);
+            gl.delete_framebuffer(fbo);
+            if !whole {
+                self.grade_lut_failed = true;
+                return false;
+            }
+            self.grade_lut_look = Some(look);
+            true
+        }
+    }
+
     /// Work out the haze's colour each way once a frame (`HAZE_MAP_FS`),
     /// instead of in every pixel of the scene that the haze reaches.
     /// Without the map (no half floats to draw to), each pixel works it
@@ -5867,6 +5985,9 @@ impl GlState {
                 gl.bind_texture(glow::TEXTURE_2D, None);
             }
             gl.bind_sampler(UNIT_SM2_DEPTH, None);
+            // The grade table (`grade_lut_pass`).
+            gl.active_texture(glow::TEXTURE0 + 4);
+            gl.bind_texture(glow::TEXTURE_3D, None);
             gl.active_texture(glow::TEXTURE0);
             gl.bind_texture(glow::TEXTURE_2D, None);
             gl.depth_mask(true);
@@ -5962,9 +6083,14 @@ impl GlState {
             }
 
             // Composite.
+            let lut = t.hdr && self.grade_lut_pass(gl, f);
             let l = &f.look;
             let bloom = t.up.first().unwrap_or(&t.down[0]);
             let blur = t.up.get(1).unwrap_or(bloom);
+            if lut {
+                gl.active_texture(glow::TEXTURE0 + 4);
+                gl.bind_texture(glow::TEXTURE_3D, self.grade_lut);
+            }
             for (unit, tex) in [
                 (3, t.rays.tex),
                 (2, blur.tex),
@@ -5980,6 +6106,8 @@ impl GlState {
             p.i1(gl, "u_bloom", 1);
             p.i1(gl, "u_blur", 2);
             p.i1(gl, "u_rays", 3);
+            p.i1(gl, "u_lut", 4);
+            p.f1(gl, "u_lut_on", if lut { 1.0 } else { 0.0 });
             p.f1(gl, "u_hdr", if t.hdr { 1.0 } else { 0.0 });
             p.f1(gl, "u_exposure", l.exposure);
             p.f1(gl, "u_desat", l.desat);
