@@ -1693,6 +1693,10 @@ struct Buffers {
 /// `draw`'s instance buffer, which the tuft's vertices then read.
 struct Tufts {
     draw: Buffers,
+    /// Where each block of the patch (`GRASS_GRID` a side, row by row)
+    /// starts among the tufts, and where the last ends: the seeds are
+    /// sorted by block, so a block out of view is skipped in one piece.
+    blocks: Vec<i32>,
     /// The seeds (position in the patch (2), rotation, random), as points
     /// for the tuft pass.
     seeds_vao: glow::VertexArray,
@@ -2532,6 +2536,117 @@ const GRASS_DENSE_SHARE: f32 = 0.87;
 /// Where the grass patch's world grid sits relative to the terrain
 /// window's origin: the origin in the grass shader's (x, -z) frame, as
 /// whole patches and the remainder.
+/// Blocks of grass a side of the patch (`Tufts::blocks`).
+const GRASS_GRID: usize = 16;
+/// How far a tuft may reach from its seed's place, at most: moved up to
+/// 0.8 m each way each time it comes round (`GRASS_TUFT_VS`), plus its
+/// blades' reach and bend (under 4.6 m; see `inside` there).
+const GRASS_REACH: f32 = 4.5;
+
+/// The block (`Tufts::blocks`) of a seed at (`x`, `z`) in a patch `patch`
+/// metres a side.
+fn grass_block(x: f32, z: f32, patch: f32) -> usize {
+    let cell = |v: f32| ((v / patch * GRASS_GRID as f32) as usize).min(GRASS_GRID - 1);
+    cell(x) + GRASS_GRID * cell(z)
+}
+
+/// Which blocks of a grass patch may show in view `vp` from `cam`: the
+/// patch centred on `centre`, its seeds' layout pinned at `pinned` (the
+/// tuft pass's `u_centre + u_shift`). A block is put where the tuft pass
+/// wraps its seeds, widened by how far a tuft reaches, from the lowest to
+/// the highest its grass can stand (`heights`: the ground's lowest and
+/// highest over a box x0, x1, z0, z1, if known; if not, the block is
+/// kept), and kept unless it lies wholly beyond one side of the view or
+/// behind the camera.
+fn grass_blocks_in_view(
+    vp: &M4,
+    cam: V3,
+    fwd: V3,
+    centre: (f32, f32),
+    pinned: (f32, f32),
+    patch: f32,
+    heights: impl Fn(f32, f32, f32, f32) -> Option<(f32, f32)>,
+) -> Vec<bool> {
+    let row = |i: usize| [vp[i], vp[4 + i], vp[8 + i], vp[12 + i]];
+    let (r0, r1, r3) = (row(0), row(1), row(3));
+    let plane = |r: [f32; 4], k: f32| {
+        [
+            r3[0] + k * r[0],
+            r3[1] + k * r[1],
+            r3[2] + k * r[2],
+            r3[3] + k * r[3],
+        ]
+    };
+    let planes = [
+        plane(r0, 1.0),
+        plane(r0, -1.0),
+        plane(r1, 1.0),
+        plane(r1, -1.0),
+        [fwd[0], fwd[1], fwd[2], -dot(fwd, cam)],
+    ];
+    let side = patch / GRASS_GRID as f32;
+    // Where the seeds from `a` to `a + side` along one axis grow, around
+    // `c`: one stretch, or two where the patch wraps round within it.
+    let spans = |a: f32, pin: f32, c: f32| -> Vec<(f32, f32)> {
+        let r = (a - pin).rem_euclid(patch);
+        let at = |lo: f32, hi: f32| {
+            (
+                c + lo - patch * 0.5 - GRASS_REACH,
+                c + hi - patch * 0.5 + GRASS_REACH,
+            )
+        };
+        if r + side <= patch {
+            vec![at(r, r + side)]
+        } else {
+            vec![at(r, patch), at(0.0, r + side - patch)]
+        }
+    };
+    let mut seen = vec![false; GRASS_GRID * GRASS_GRID];
+    for (k, s) in seen.iter_mut().enumerate() {
+        let (i, j) = (k % GRASS_GRID, k / GRASS_GRID);
+        let xs = spans(i as f32 * side, pinned.0, centre.0);
+        let zs = spans(j as f32 * side, pinned.1, centre.1);
+        *s = xs.iter().any(|&(x0, x1)| {
+            zs.iter().any(|&(z0, z1)| {
+                // Tufts stand on the ground (raised up to 0.27 m beside the
+                // road) and reach under 2 m up: a metre to spare each way.
+                let Some((lo, hi)) = heights(x0, x1, z0, z1) else {
+                    return true;
+                };
+                let (y0, y1) = (lo - 1.0, hi + 3.5);
+                // In view unless all eight corners are beyond one side.
+                planes.iter().all(|pl| {
+                    [x0, x1].iter().any(|&x| {
+                        [y0, y1].iter().any(|&y| {
+                            [z0, z1]
+                                .iter()
+                                .any(|&z| pl[0] * x + pl[1] * y + pl[2] * z + pl[3] >= 0.0)
+                        })
+                    })
+                })
+            })
+        });
+    }
+    seen
+}
+
+/// The runs of tufts to draw: the blocks `seen`, neighbours in a row
+/// joined, as (first tuft, how many).
+fn grass_runs(blocks: &[i32], seen: &[bool]) -> Vec<(i32, i32)> {
+    let mut runs: Vec<(i32, i32)> = Vec::new();
+    for (k, _) in seen.iter().enumerate().filter(|(_, s)| **s) {
+        let (a, b) = (blocks[k], blocks[k + 1]);
+        if b <= a {
+            continue;
+        }
+        match runs.last_mut() {
+            Some(last) if last.0 + last.1 == a => last.1 += b - a,
+            _ => runs.push((a, b - a)),
+        }
+    }
+    runs
+}
+
 fn grass_anchor(origin: (f64, f64), patch: f64) -> ((f32, f32), (f32, f32)) {
     let s = (origin.0, -origin.1);
     let lap = ((s.0 / patch).floor(), (s.1 / patch).floor());
@@ -3030,16 +3145,27 @@ impl GlState {
                     if n == 0 {
                         continue;
                     }
-                    let mut seeds = Vec::with_capacity(n * 4);
-                    for _ in 0..n {
-                        seeds.extend_from_slice(&[
-                            next() * patch,
-                            next() * patch,
-                            next() * std::f32::consts::TAU,
-                            next(),
-                        ]);
+                    let mut seeds: Vec<[f32; 4]> = (0..n)
+                        .map(|_| {
+                            [
+                                next() * patch,
+                                next() * patch,
+                                next() * std::f32::consts::TAU,
+                                next(),
+                            ]
+                        })
+                        .collect();
+                    // In blocks, so those out of view are skipped whole.
+                    seeds.sort_by_key(|q| grass_block(q[0], q[1], patch));
+                    let mut blocks = vec![0i32; GRASS_GRID * GRASS_GRID + 1];
+                    for q in &seeds {
+                        blocks[grass_block(q[0], q[1], patch) + 1] += 1;
                     }
-                    let tufts = Self::tufts(gl, &verts, &seeds)?;
+                    for k in 1..blocks.len() {
+                        blocks[k] += blocks[k - 1];
+                    }
+                    let mut tufts = Self::tufts(gl, &verts, seeds.as_flattened())?;
+                    tufts.blocks = blocks;
                     if k == 0 {
                         self.grass.push(tufts);
                     } else {
@@ -3103,6 +3229,7 @@ impl GlState {
             gl.bind_buffer(glow::ARRAY_BUFFER, None);
             Ok(Tufts {
                 draw,
+                blocks: vec![0, n as i32],
                 seeds_vao,
                 seeds: buf,
             })
@@ -5300,6 +5427,10 @@ impl GlState {
                 // Pin the meadow to the world: the window's origin, in the
                 // shader's (x, -z) frame, split into whole patches and the
                 // rest, so it stays exact in single precision.
+                let centre = (f.cam[0] + flat[0] * ahead, f.cam[2] + flat[2] * ahead);
+                // Each set's runs of tufts in view (whole blocks out of
+                // view are skipped), in the order of the sets' tufts.
+                let mut runs: Vec<Vec<(i32, i32)>> = Vec::new();
                 for (patch, outer, set) in [
                     (GRASS_PATCH, 0.0, &self.grass),
                     (GRASS_RING, 1.0, &self.grass_ring),
@@ -5309,21 +5440,65 @@ impl GlState {
                     p.f1(gl, "u_outer", outer);
                     p.f2(gl, "u_shift", shift.0, shift.1);
                     p.f2(gl, "u_lap", lap.0, lap.1);
+                    let pinned = (centre.0 + shift.0, centre.1 + shift.1);
+                    let land = self.land.clone();
+                    let heights = |x0: f32, x1: f32, z0: f32, z1: f32| {
+                        let (ox, oz) = f.origin;
+                        let r = land.as_ref()?.height_range(
+                            x0 as f64 + ox,
+                            x1 as f64 + ox,
+                            oz - z1 as f64,
+                            oz - z0 as f64,
+                        )?;
+                        Some((r.0 as f32, r.1 as f32))
+                    };
+                    let seen =
+                        grass_blocks_in_view(&f.vp, f.cam, f.fwd, centre, pinned, patch, heights);
                     for t in set {
+                        let these = grass_runs(&t.blocks, &seen);
                         gl.bind_vertex_array(Some(t.seeds_vao));
-                        gl.bind_buffer_base(glow::TRANSFORM_FEEDBACK_BUFFER, 0, t.draw.ibo);
-                        gl.begin_transform_feedback(glow::POINTS);
-                        gl.draw_arrays(glow::POINTS, 0, t.draw.instances);
-                        gl.end_transform_feedback();
+                        for &(first, n) in &these {
+                            // What the pass works out for a tuft goes to its
+                            // own place, as when all are worked out.
+                            gl.bind_buffer_range(
+                                glow::TRANSFORM_FEEDBACK_BUFFER,
+                                0,
+                                t.draw.ibo,
+                                first * TUFT_FLOATS as i32 * 4,
+                                n * TUFT_FLOATS as i32 * 4,
+                            );
+                            gl.begin_transform_feedback(glow::POINTS);
+                            gl.draw_arrays(glow::POINTS, first, n);
+                            gl.end_transform_feedback();
+                        }
+                        runs.push(these);
                     }
                 }
                 gl.bind_buffer_base(glow::TRANSFORM_FEEDBACK_BUFFER, 0, None);
                 gl.disable(glow::RASTERIZER_DISCARD);
                 // Then their blades, each vertex only placing itself.
                 self.common(gl, "grass", f);
-                for t in self.grass.iter().chain(&self.grass_ring) {
-                    Self::draw_object(gl, &t.draw, t.draw.instances);
+                let stride = TUFT_FLOATS as i32 * 4;
+                for (t, these) in self.grass.iter().chain(&self.grass_ring).zip(&runs) {
+                    let b = &t.draw;
+                    gl.bind_vertex_array(Some(b.vao));
+                    gl.bind_buffer(glow::ARRAY_BUFFER, b.ibo);
+                    for &(first, n) in these {
+                        // The blades' tufts from this run's first on.
+                        for (k, off) in [0, 4, 8].into_iter().enumerate() {
+                            gl.vertex_attrib_pointer_f32(
+                                2 + k as u32,
+                                4,
+                                glow::FLOAT,
+                                false,
+                                stride,
+                                (first * TUFT_FLOATS as i32 + off) * 4,
+                            );
+                        }
+                        gl.draw_elements_instanced(glow::TRIANGLES, b.count, b.index_type, 0, n);
+                    }
                 }
+                gl.bind_buffer(glow::ARRAY_BUFFER, None);
             }
 
             self.time_stage(gl, 2);
@@ -6016,6 +6191,75 @@ mod tests {
         }
         // Most of a tree's vertices are shared by several triangles.
         assert!(after * 2 < before, "{after} of {before}");
+    }
+
+    #[test]
+    fn grass_blocks_out_of_view_hold_no_tuft_in_view() {
+        let mut next = noise_stream(7);
+        let mut skipped = 0;
+        let mut blocks = 0;
+        for _ in 0..40 {
+            let cam = [
+                next() * 2000.0 - 1000.0,
+                next() * 300.0,
+                next() * 2000.0 - 1000.0,
+            ];
+            let a = next() * std::f32::consts::TAU;
+            let fwd = norm([a.cos(), -0.1 - 0.2 * next(), a.sin()]);
+            let vp = mul(
+                &perspective(0.9, 2540.0 / 1287.0, 0.3, 4000.0),
+                &look_at(cam, add(cam, fwd), [0.0, 1.0, 0.0]),
+            );
+            for patch in [GRASS_PATCH, GRASS_RING] {
+                let flat = norm([fwd[0], 0.0, fwd[2]]);
+                let centre = (cam[0] + flat[0] * 18.0, cam[2] + flat[2] * 18.0);
+                let pinned = (centre.0 + next() * patch, centre.1 + next() * patch);
+                // Rolling land, from 6 to 2 m below the camera.
+                let ground =
+                    |x: f32, z: f32| cam[1] - 4.0 + 2.0 * (x * 0.05).sin() * (z * 0.07).cos();
+                let heights = |_: f32, _: f32, _: f32, _: f32| Some((cam[1] - 6.0, cam[1] - 2.0));
+                let seen = grass_blocks_in_view(&vp, cam, fwd, centre, pinned, patch, heights);
+                blocks += seen.len();
+                skipped += seen.iter().filter(|s| !**s).count();
+                for _ in 0..4000 {
+                    let seed = (next() * patch, next() * patch);
+                    // Where the tuft pass puts it, give or take its jitter.
+                    let jx = (next() - 0.5) * 1.6;
+                    let jz = (next() - 0.5) * 1.6;
+                    let x = centre.0 + (seed.0 - pinned.0).rem_euclid(patch) - patch * 0.5 + jx;
+                    let z = centre.1 + (seed.1 - pinned.1).rem_euclid(patch) - patch * 0.5 + jz;
+                    let y = ground(x, z) + 2.2 * next();
+                    let q = transform(&vp, [x, y, z, 1.0]);
+                    let inside = q[3] > 0.0 && q[0].abs() <= q[3] && q[1].abs() <= q[3];
+                    if inside {
+                        assert!(
+                            seen[grass_block(seed.0, seed.1, patch)],
+                            "tuft at {x} {y} {z} skipped"
+                        );
+                    }
+                }
+            }
+        }
+        // Nearly a third of the blocks are skipped.
+        assert!(skipped * 4 > blocks, "{skipped} of {blocks}");
+    }
+
+    #[test]
+    fn grass_runs_join_neighbouring_blocks() {
+        let blocks = [0, 3, 5, 5, 9];
+        assert_eq!(
+            grass_runs(&blocks, &[true, true, false, true]),
+            vec![(0, 9)]
+        );
+        assert_eq!(
+            grass_runs(&blocks, &[true, false, true, true]),
+            vec![(0, 3), (5, 4)]
+        );
+        assert_eq!(
+            grass_runs(&blocks, &[false, true, true, true]),
+            vec![(3, 6)]
+        );
+        assert_eq!(grass_runs(&blocks, &[false; 4]), vec![]);
     }
 
     #[test]
