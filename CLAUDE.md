@@ -62,6 +62,7 @@ show what is drawn but their timings mean nothing. Ask the owner to run
 | 1.8.1 | 30.1 | 22.0 | 3.0 | 5.2 | 3.2 | 4.3 |
 | 1.15.0 | 29.9 | 23.1 | 3.3 | 5.4 | 3.3 | 4.4 |
 | 1.17.0 | 35.3 | 23.0 | 3.5 | 5.7 | 3.2 | 4.6 |
+| 1.18.0 | 53.8 | 13.3 | 2.5 | 3.3 | 1.2 | 2.1 |
 
 1.8.0 added 3.8 ms (land to the horizon, retaining walls, oaks and maples,
 dry-stone walls and bales, 3D banner lettering). 1.8.1 took back 6.8 ms:
@@ -80,6 +81,11 @@ walls beyond 300 m are a far wall of 138 triangles (1,172 nearer), and go
 into the close-up shadow map only where their shadow can fall into it;
 the first run on the MX250 read trees and objects 5.4, shadows 2.8, 22.3
 in all.
+1.18.0 took 9.7 ms off 1.17.0, the picture unchanged: indexed tree and
+object meshes, grass worked out once per tuft and none out of view, far
+shadows every other frame, packed colour buffers, cheaper clouds, and
+haze and road detail worked out per corner or once rather than per pixel
+(at 2540x1287).
 
 ## What each graphics setting saves (MX250, 2540x1287, Valley Loop)
 
