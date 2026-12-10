@@ -2227,16 +2227,16 @@ fn bytes_u32(v: &[u32]) -> &[u8] {
     unsafe { std::slice::from_raw_parts(v.as_ptr() as *const u8, std::mem::size_of_val(v)) }
 }
 
-/// A model's triangles (`mesh::VERTEX_STRIDE` floats a vertex, three
-/// vertices a triangle) as each different vertex once, in the order first
-/// met, and the triangles as indices into them. A vertex shared by several
-/// triangles (most of a tree's are) is then worked out once for them all
+/// A model's triangles (`N` floats a vertex, three vertices a triangle) as
+/// each different vertex once, in the order first met, and the triangles
+/// as indices into them. A vertex shared by several triangles (most of a
+/// tree's or a grass blade's are) is then worked out once for them all
 /// rather than once for each; the triangles and their order are unchanged.
-fn weld(v: &[f32]) -> (Vec<f32>, Vec<u32>) {
-    let mut seen: HashMap<[u32; mesh::VERTEX_STRIDE], u32> = HashMap::new();
+fn weld<const N: usize>(v: &[f32]) -> (Vec<f32>, Vec<u32>) {
+    let mut seen: HashMap<[u32; N], u32> = HashMap::new();
     let mut unique = Vec::new();
-    let mut indices = Vec::with_capacity(v.len() / mesh::VERTEX_STRIDE);
-    for vert in v.as_chunks::<{ mesh::VERTEX_STRIDE }>().0 {
+    let mut indices = Vec::with_capacity(v.len() / N);
+    for vert in v.as_chunks::<N>().0 {
         let key = vert.map(f32::to_bits);
         let next = seen.len() as u32;
         let i = *seen.entry(key).or_insert_with(|| {
@@ -2894,7 +2894,7 @@ impl GlState {
                     self.objects.push(b);
                     continue;
                 }
-                let (unique, indices) = weld(&m.v);
+                let (unique, indices) = weld::<{ mesh::VERTEX_STRIDE }>(&m.v);
                 let mut b = Self::buffers(
                     gl,
                     &[(3, 0), (3, 3), (3, 6), (1, 9)],
@@ -2993,7 +2993,7 @@ impl GlState {
                 let b = t.draw;
                 gl.delete_vertex_array(b.vao);
                 gl.delete_buffer(b.vbo);
-                if let Some(i) = b.ibo {
+                for i in [b.ibo, b.ebo].into_iter().flatten() {
                     gl.delete_buffer(i);
                 }
                 gl.delete_vertex_array(t.seeds_vao);
@@ -3059,13 +3059,32 @@ impl GlState {
         unsafe {
             let n = seeds.len() / 4;
             let f = TUFT_FLOATS as i32;
+            // Each blade's five corners worked out once, not nine times
+            // (once for each of its three triangles that meets there).
+            let (unique, indices) = weld::<{ mesh::GRASS_STRIDE }>(verts);
             let mut draw = Self::buffers(
                 gl,
                 &[(3, 0), (3, 3)],
                 mesh::GRASS_STRIDE as i32,
-                verts,
+                &unique,
                 Some(&[(4, 0), (4, 4), (4, f - 4)]),
             )?;
+            let short: Vec<u16> = indices.iter().map(|&i| i as u16).collect();
+            let ebo = gl.create_buffer()?;
+            gl.bind_vertex_array(Some(draw.vao));
+            gl.bind_buffer(glow::ELEMENT_ARRAY_BUFFER, Some(ebo));
+            gl.buffer_data_u8_slice(
+                glow::ELEMENT_ARRAY_BUFFER,
+                &short
+                    .iter()
+                    .flat_map(|i| i.to_ne_bytes())
+                    .collect::<Vec<u8>>(),
+                glow::STATIC_DRAW,
+            );
+            gl.bind_vertex_array(None);
+            draw.ebo = Some(ebo);
+            draw.index_type = glow::UNSIGNED_SHORT;
+            draw.count = indices.len() as i32;
             gl.bind_buffer(glow::ARRAY_BUFFER, draw.ibo);
             gl.buffer_data_size(
                 glow::ARRAY_BUFFER,
@@ -5303,9 +5322,7 @@ impl GlState {
                 // Then their blades, each vertex only placing itself.
                 self.common(gl, "grass", f);
                 for t in self.grass.iter().chain(&self.grass_ring) {
-                    let b = &t.draw;
-                    gl.bind_vertex_array(Some(b.vao));
-                    gl.draw_arrays_instanced(glow::TRIANGLES, 0, b.count, b.instances);
+                    Self::draw_object(gl, &t.draw, t.draw.instances);
                 }
             }
 
@@ -5987,7 +6004,7 @@ mod tests {
         let mut after = 0;
         for kind in &terrain::OBJECTS {
             let m = (kind.model)();
-            let (unique, indices) = weld(&m.v);
+            let (unique, indices) = weld::<{ mesh::VERTEX_STRIDE }>(&m.v);
             let s = mesh::VERTEX_STRIDE;
             let again: Vec<f32> = indices
                 .iter()
@@ -5999,6 +6016,30 @@ mod tests {
         }
         // Most of a tree's vertices are shared by several triangles.
         assert!(after * 2 < before, "{after} of {before}");
+    }
+
+    #[test]
+    fn welded_grass_draws_the_same_blades_from_fewer_vertices() {
+        let s = mesh::GRASS_STRIDE;
+        for (blades, flowers, seeding, seed) in
+            [(6, 0, false, 1), (5, 0, true, 3), (4, 2, false, 4)]
+        {
+            let v = mesh::grass_tuft(blades, flowers, seeding, seed);
+            let (unique, indices) = weld::<{ mesh::GRASS_STRIDE }>(&v);
+            let again: Vec<f32> = indices
+                .iter()
+                .flat_map(|&i| unique[i as usize * s..(i as usize + 1) * s].to_vec())
+                .collect();
+            assert_eq!(again, v);
+            assert!(unique.len() / s <= u16::MAX as usize);
+            // A blade's three triangles share its five corners.
+            assert!(
+                unique.len() * 3 < v.len() * 2,
+                "{} of {}",
+                unique.len() / s,
+                v.len() / s
+            );
+        }
     }
 
     #[test]
