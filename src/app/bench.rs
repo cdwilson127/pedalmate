@@ -34,6 +34,16 @@ impl App {
                     events,
                 });
             } else {
+                // Behind the loading card: the slowest frame after the
+                // first one drawn (which starts the 3D view itself, and
+                // after a rebuild waits seconds for its shaders).
+                if b.loading_frames >= 2 {
+                    let ms = now.duration_since(b.last).as_secs_f32() * 1000.0;
+                    if ms > b.early_worst.0 {
+                        b.early_worst = (ms, events.clone());
+                    }
+                }
+                b.loading_frames += 1;
                 b.early.extend(events);
             }
             b.last = now;
@@ -116,6 +126,10 @@ pub(super) struct Bench {
     /// What reached the graphics card before the land was ready (hidden
     /// behind the loading card).
     early: Vec<String>,
+    /// The slowest frame behind the loading card after the first, and what
+    /// arrived in it.
+    early_worst: (f32, Vec<String>),
+    loading_frames: u32,
     /// Where along the route the ride started (`--km`).
     pub(super) from_km: f64,
 }
@@ -170,6 +184,8 @@ impl Bench {
             measuring: false,
             warm: Vec::new(),
             early: Vec::new(),
+            early_worst: (0.0, Vec::new()),
+            loading_frames: 0,
             from_km: 0.0,
         }
     }
@@ -388,7 +404,16 @@ impl Bench {
         if self.early.is_empty() {
             return String::new();
         }
-        format!("While loading: {}\n", summarise(&self.early))
+        let (ms, what) = &self.early_worst;
+        let worst = match (*ms > 0.0, what.is_empty()) {
+            (false, _) => String::new(),
+            (true, true) => format!("  slowest frame behind the card {ms:.0} ms, nothing new\n"),
+            (true, false) => format!(
+                "  slowest frame behind the card {ms:.0} ms, as {} arrived\n",
+                summarise(what)
+            ),
+        };
+        format!("While loading: {}\n{worst}", summarise(&self.early))
     }
 
     /// What the frames that missed the screen's pace had around them.
