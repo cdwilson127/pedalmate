@@ -2478,6 +2478,12 @@ const UNIT_SM2: u32 = 13;
 const UNIT_SM2_DEPTH: u32 = 14;
 /// The haze's colour each way (`haze_pass`).
 const UNIT_HAZE: u32 = 15;
+/// `VELOFORGE_HAZE_MAP=off`: the haze's colour worked out in every pixel,
+/// as before the haze map and `HAZE_VS`, to compare.
+fn haze_off() -> bool {
+    std::env::var("VELOFORGE_HAZE_MAP").is_ok_and(|v| v == "off")
+}
+
 /// Width and height of the noise texture (texels): its pattern repeats
 /// every this many cells of the finest noise, 24 m of tarmac grain.
 const NOISE_SIZE: usize = 1024;
@@ -2650,6 +2656,14 @@ impl GlState {
             // The ground and road, and the clouds (in the sky, mirrored in
             // the water and their shadows), read their noise from a texture.
             let noise_tex = format!("#define NOISE_TEX\n#define NOISE_SIZE {NOISE_SIZE}.0\n");
+            // The haze's colour at each vertex of the ground, road, trees,
+            // objects and riders (`HAZE_VS`), unless asked to work it out
+            // in every pixel as before (`haze_off`).
+            let (hn, hl, hv, hf) = if haze_off() {
+                ("", "", "", "")
+            } else {
+                (NOISE, LIGHT, HAZE_VS, "#define HAZE_VERTEX\n")
+            };
             self.compile(
                 gl,
                 "sky",
@@ -2676,8 +2690,9 @@ impl GlState {
             self.compile(
                 gl,
                 "terrain",
-                &[TERRAIN_VS],
+                &[hn, hl, hv, TERRAIN_VS],
                 &[
+                    hf,
                     &noise_tex,
                     NOISE,
                     LIGHT,
@@ -2705,16 +2720,16 @@ impl GlState {
             self.compile(
                 gl,
                 "road",
-                &[ROAD_VS],
-                &[&noise_tex, NOISE, LIGHT, GROUND_MAP, ROAD_FS],
+                &[hn, hl, hv, ROAD_VS],
+                &[hf, &noise_tex, NOISE, LIGHT, GROUND_MAP, ROAD_FS],
                 &["a_pos", "a_uv"],
             )?;
             self.noise_tex = Some(Self::noise_texture(gl)?);
             self.compile(
                 gl,
                 "object",
-                &[NOISE, WIND, OBJECT_VS],
-                &[NOISE, LIGHT, FOLIAGE, OBJECT_FS],
+                &[NOISE, hl, hv, WIND, OBJECT_VS],
+                &[hf, NOISE, LIGHT, FOLIAGE, OBJECT_FS],
                 &object_attribs,
             )?;
             let mut fade_attribs = object_attribs.to_vec();
@@ -2722,8 +2737,8 @@ impl GlState {
             self.compile(
                 gl,
                 "object_fade",
-                &[LOD_FADE, NOISE, WIND, OBJECT_VS],
-                &[LOD_FADE, NOISE, LIGHT, FOLIAGE, LOD_FS, OBJECT_FS],
+                &[LOD_FADE, NOISE, hl, hv, WIND, OBJECT_VS],
+                &[hf, LOD_FADE, NOISE, LIGHT, FOLIAGE, LOD_FS, OBJECT_FS],
                 &fade_attribs,
             )?;
             let card_attribs = ["a_corner", "i_pos_rot", "i_scale", "i_tint", "i_lod"];
@@ -2803,8 +2818,8 @@ impl GlState {
             self.compile(
                 gl,
                 "skinned",
-                &[SKINNED_VS],
-                &[NOISE, LIGHT, FOLIAGE, OBJECT_FS],
+                &[hn, hl, hv, SKINNED_VS],
+                &[hf, NOISE, LIGHT, FOLIAGE, OBJECT_FS],
                 &skinned_attribs,
             )?;
             self.compile(
@@ -4771,9 +4786,7 @@ impl GlState {
     /// out itself.
     unsafe fn haze_pass(&mut self, gl: &glow::Context, f: &FrameData) {
         unsafe {
-            // `VELOFORGE_HAZE_MAP=off` works it out in every pixel, as before,
-            // to compare.
-            if std::env::var("VELOFORGE_HAZE_MAP").is_ok_and(|v| v == "off") {
+            if haze_off() {
                 self.haze_map_failed = true;
             }
             if self.haze_map.is_none() && !self.haze_map_failed {
