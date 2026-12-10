@@ -253,6 +253,24 @@ impl Paths {
     }
 }
 
+/// Keep a log on disk for troubleshooting, rotated at 2 MB.
+pub fn append_log(path: &Path, line: &str) {
+    use std::io::Write;
+    if std::fs::metadata(path).is_ok_and(|m| m.len() > 2_000_000) {
+        let _ = std::fs::rename(path, path.with_extension("log.old"));
+    }
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    {
+        let _ = writeln!(f, "{line}");
+    }
+}
+
 impl Store {
     /// Forget climb times set in workouts (rides with a workout), from
     /// before climbs were timed only on free rides: the trainer held the

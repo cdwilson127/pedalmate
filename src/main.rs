@@ -6,6 +6,7 @@ mod app;
 mod awake;
 mod builder;
 mod charts;
+mod crash;
 #[cfg(test)]
 mod demo_data;
 mod devices;
@@ -88,6 +89,7 @@ fn run(attempt: usize) -> eframe::Result {
 }
 
 fn main() -> eframe::Result {
+    crash::install();
     let attempt: usize = std::env::var("VELOFORGE_GL")
         .ok()
         .and_then(|v| v.parse().ok())
@@ -103,6 +105,10 @@ fn main() -> eframe::Result {
                 .status()
                 .expect("relaunch");
             std::process::exit(status.code().unwrap_or(1));
+        }
+        Err(e) => {
+            crash::log_startup_error(&e);
+            Err(e)
         }
         r => r,
     }
