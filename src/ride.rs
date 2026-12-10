@@ -92,6 +92,84 @@ pub enum State {
     Paused,
 }
 
+/// ERG holds a power whatever your cadence, so as your legs slow the
+/// trainer pushes back harder on each pedal stroke (the same watts at half
+/// the cadence is twice the force) until you grind to a stop. Below an
+/// easing cadence this lowers the power so the force on the pedals stays
+/// what it was at that cadence, and gives the power back gently as you
+/// spin up again. A dip shorter than `HOLD` (a dropped reading, a moment
+/// out of the saddle) changes nothing.
+#[derive(Debug, Clone, Copy)]
+pub struct CadenceEase {
+    /// The share of the target power the trainer is asked for (1: all).
+    share: f32,
+    /// Seconds the cadence has been below the easing cadence.
+    low_for: f64,
+}
+
+impl Default for CadenceEase {
+    fn default() -> Self {
+        CadenceEase {
+            share: 1.0,
+            low_for: 0.0,
+        }
+    }
+}
+
+impl CadenceEase {
+    /// Below this cadence (rpm) the power eases, unless the workout asks
+    /// for a slower one.
+    pub const EASE_RPM: f32 = 55.0;
+    /// The least share of the target kept, however slow the pedals.
+    const FLOOR: f32 = 0.3;
+    /// Seconds below the easing cadence before the power eases.
+    const HOLD: f64 = 2.0;
+    /// How quickly the power eases off, and comes back (time constants, s).
+    const DOWN_SECS: f32 = 1.0;
+    const UP_SECS: f32 = 4.0;
+
+    /// The cadence below which the power eases: `EASE_RPM`, or 10 rpm
+    /// under a slower cadence the workout asks for (strength intervals).
+    pub fn threshold(target_cadence: Option<f32>) -> f32 {
+        target_cadence.map_or(Self::EASE_RPM, |t| (t - 10.0).clamp(30.0, Self::EASE_RPM))
+    }
+
+    /// Advance by `dt` seconds with the cadence `rpm` (None: no cadence
+    /// from anything, so nothing to go by); returns the share of the
+    /// target power to ask for.
+    pub fn update(&mut self, dt: f64, rpm: Option<f32>, threshold: f32) -> f32 {
+        let want = match rpm {
+            Some(r) if r < threshold => {
+                self.low_for += dt;
+                if self.low_for >= Self::HOLD {
+                    (r / threshold).clamp(Self::FLOOR, 1.0)
+                } else {
+                    self.share
+                }
+            }
+            _ => {
+                self.low_for = 0.0;
+                1.0
+            }
+        };
+        let secs = if want < self.share {
+            Self::DOWN_SECS
+        } else {
+            Self::UP_SECS
+        };
+        self.share += (want - self.share) * (1.0 - (-dt as f32 / secs).exp());
+        if self.share > 0.999 {
+            self.share = 1.0;
+        }
+        self.share
+    }
+
+    /// The share of the target power asked for just now.
+    pub fn share(&self) -> f32 {
+        self.share
+    }
+}
+
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Live {
     pub power: f32,
@@ -128,6 +206,9 @@ pub struct Physics {
     /// whatever the road does) as if the road were flat: speed and distance
     /// ignore the hills (their climbing never counts; see `update`).
     pub flat_workouts: bool,
+    /// Where the trainer holds a power (ERG), ease it while your cadence
+    /// is low, so you don't grind to a stop (see `CadenceEase`).
+    pub ease_low_cadence: bool,
 }
 
 /// The share of air drag saved riding `gap` metres behind another rider:
@@ -433,6 +514,8 @@ pub struct Ride {
     shifted_at: Option<f64>,
     /// Whether the last command sent was a shift's.
     sent_shifting: bool,
+    /// Eases an ERG target while your cadence is low, so you don't stall.
+    ease: CadenceEase,
 }
 
 /// Coasting riders hold their pedals level: ease the crank angle (0 with
@@ -487,6 +570,7 @@ impl Ride {
             last_gear: None,
             shifted_at: None,
             sent_shifting: false,
+            ease: CadenceEase::default(),
         }
     }
 
@@ -559,6 +643,16 @@ impl Ride {
             return self.hr_control.power.map(f32::round);
         }
         self.target().filter(|t| !t.1).map(|t| (t.0 * ftp).round())
+    }
+
+    /// While a low cadence has the trainer easing off the target: the
+    /// power it is asking for instead.
+    pub fn eased_watts(&self, ftp: f32) -> Option<f32> {
+        if self.ease.share() > 0.98 {
+            return None;
+        }
+        self.target_watts(ftp)
+            .map(|t| (t * self.ease.share()).round())
     }
 
     /// Jump the workout clock (used by `--demo --workout`).
@@ -765,9 +859,24 @@ impl Ride {
         };
         let road = ((road_grade * difficulty as f64 - draft) as f32).clamp(-10.0, 20.0);
         let erg = |w: f32| Control::Erg(w.round().clamp(0.0, 2000.0) as u16);
+        // Where the trainer holds a power for you, a low cadence eases it.
+        let holds_power = running
+            && phys.ease_low_cadence
+            && match self.mode {
+                Mode::Workout => matches!(self.target(), Some((_, false))),
+                Mode::HeartRate => true,
+                _ => false,
+            };
+        let share = if holds_power {
+            let threshold = CadenceEase::threshold(self.target_cadence());
+            self.ease.update(dt, live.cadence, threshold)
+        } else {
+            self.ease = CadenceEase::default();
+            1.0
+        };
         let (desired, geared) = match self.mode {
             Mode::Workout if running => match self.target() {
-                Some((p, false)) => (erg(p * ftp), false),
+                Some((p, false)) => (erg(p * ftp * share), false),
                 _ => self.free_ride(road, live, &phys, dt),
             },
             // Before starting / while paused in a workout keep resistance light.
@@ -776,7 +885,7 @@ impl Ride {
             Mode::Slope => self.free_ride(self.manual_grade, live, &phys, dt),
             Mode::HeartRate if running => {
                 let p = self.hr_control.update(self.clock, dt, live.hr, ftp);
-                (erg(p), false)
+                (erg(p * share), false)
             }
             Mode::HeartRate => (Control::Grade(0.0), false),
         };
@@ -1132,6 +1241,7 @@ mod tests {
             trainer_speed: true,
             drafting: true,
             flat_workouts: false,
+            ease_low_cadence: true,
         }
     }
 
@@ -1197,6 +1307,114 @@ mod tests {
             }
         }
         assert!(sent <= 10, "{sent}");
+    }
+
+    /// `secs` of riding at `rpm` in 20 Hz steps; the share at the end.
+    fn ease_for(e: &mut CadenceEase, secs: f64, rpm: Option<f32>) -> f32 {
+        let mut share = e.share();
+        for _ in 0..(secs * 20.0).round() as usize {
+            share = e.update(0.05, rpm, CadenceEase::EASE_RPM);
+        }
+        share
+    }
+
+    #[test]
+    fn a_low_cadence_eases_the_power_and_gives_it_back_gently() {
+        let mut e = CadenceEase::default();
+        assert_eq!(ease_for(&mut e, 10.0, Some(90.0)), 1.0);
+        // A dropped reading or a moment out of the saddle changes nothing.
+        assert_eq!(ease_for(&mut e, 1.5, Some(0.0)), 1.0);
+        assert_eq!(ease_for(&mut e, 1.0, Some(90.0)), 1.0);
+        // Grinding at 40 rpm: the force on the pedals held to what 55 rpm
+        // needed, within a few seconds.
+        let s = ease_for(&mut e, 3.0, Some(40.0));
+        assert!(s < 0.85, "{s}");
+        let s = ease_for(&mut e, 5.0, Some(40.0));
+        assert!((s - 40.0 / 55.0).abs() < 0.01, "{s}");
+        // Stopped: never below the floor.
+        let s = ease_for(&mut e, 10.0, Some(0.0));
+        assert!((s - CadenceEase::FLOOR).abs() < 0.01, "{s}");
+        // Spinning up again, the power comes back over seconds, not at once.
+        let s = ease_for(&mut e, 1.0, Some(90.0));
+        assert!(s < 0.5, "{s}");
+        let s = ease_for(&mut e, 5.0, Some(90.0));
+        assert!((0.75..0.95).contains(&s), "{s}");
+        assert_eq!(ease_for(&mut e, 30.0, Some(90.0)), 1.0);
+        // No cadence from anything: nothing to go by, so no easing.
+        assert_eq!(ease_for(&mut e, 10.0, None), 1.0);
+    }
+
+    #[test]
+    fn a_slow_cadence_the_workout_asks_for_is_not_eased() {
+        assert_eq!(CadenceEase::threshold(None), CadenceEase::EASE_RPM);
+        assert_eq!(CadenceEase::threshold(Some(95.0)), CadenceEase::EASE_RPM);
+        assert_eq!(CadenceEase::threshold(Some(50.0)), 40.0);
+        assert_eq!(CadenceEase::threshold(Some(20.0)), 30.0);
+    }
+
+    #[test]
+    fn erg_eases_when_cadence_drops_and_the_road_does_not() {
+        let r = &route::builtin()[0];
+        let wk = workout::builtin()
+            .into_iter()
+            .find(|w| w.id == "thr-2x20")
+            .unwrap();
+        let mut ride = Ride::new(Mode::Workout, Some(wk), None);
+        ride.start();
+        ride.skip_to(20.0 * 60.0);
+        let at = |rpm: f32| Live {
+            power: 200.0,
+            cadence: Some(rpm),
+            hr: None,
+            speed_kmh: None,
+        };
+        let mut last = None;
+        for _ in 0..(10 * 20) {
+            if let Some(c) = ride.update(0.05, at(90.0), r, phys(), 250.0, 0.5, true) {
+                last = Some(c);
+            }
+        }
+        let target = ride.target_watts(250.0).unwrap();
+        assert_eq!(last, Some(Control::Erg(target as u16)));
+        assert_eq!(ride.eased_watts(250.0), None);
+        for _ in 0..(10 * 20) {
+            if let Some(c) = ride.update(0.05, at(40.0), r, phys(), 250.0, 0.5, true) {
+                last = Some(c);
+            }
+        }
+        let target = ride.target_watts(250.0).unwrap();
+        let want = target * 40.0 / 55.0;
+        let Some(Control::Erg(w)) = last else {
+            panic!("{last:?}")
+        };
+        assert!((w as f32 - want).abs() <= 3.0, "{w} vs {want}");
+        let eased = ride.eased_watts(250.0).unwrap();
+        assert!((eased - want).abs() <= 3.0, "{eased} vs {want}");
+
+        // With the setting off, the trainer holds the target however slow
+        // the pedals.
+        let off = Physics {
+            ease_low_cadence: false,
+            ..phys()
+        };
+        for _ in 0..(10 * 20) {
+            if let Some(c) = ride.update(0.05, at(40.0), r, off, 250.0, 0.5, true) {
+                last = Some(c);
+            }
+        }
+        let target = ride.target_watts(250.0).unwrap();
+        assert_eq!(last, Some(Control::Erg(target as u16)));
+        assert_eq!(ride.eased_watts(250.0), None);
+
+        // A free ride follows the road, and the gears already follow your
+        // cadence: neither is eased.
+        let mut ride = Ride::new(Mode::Route, None, None);
+        ride.start();
+        for _ in 0..(10 * 20) {
+            ride.update(0.05, at(30.0), r, phys(), 250.0, 1.0, true);
+        }
+        assert_eq!(ride.eased_watts(250.0), None);
+        assert_eq!(ride.ease.share(), 1.0);
     }
 
     #[test]

@@ -1008,12 +1008,17 @@ impl App {
                 "W",
                 theme::measure::POWER,
             );
-            // Its zone in the note, as the power tile's.
-            sub(
-                tiles[1],
-                format!("{:.0}% FTP", t / ftp * 100.0),
-                charts::zone_color(t / ftp),
-            );
+            // Its zone in the note, as the power tile's; or, while a low
+            // cadence eases it, what the trainer asks for instead.
+            if let Some(e) = self.ride.eased_watts(ftp) {
+                sub(tiles[1], format!("eased to {e:.0} · spin up"), theme::WARN);
+            } else {
+                sub(
+                    tiles[1],
+                    format!("{:.0}% FTP", t / ftp * 100.0),
+                    charts::zone_color(t / ftp),
+                );
+            }
         } else {
             let g = if self.ride.mode == Mode::Slope {
                 self.ride.manual_grade as f64

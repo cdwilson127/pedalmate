@@ -49,6 +49,8 @@ pub struct Settings {
     pub power_from_trainer: bool,
     /// Ride workouts as if the road were flat.
     pub flat_workouts: bool,
+    /// Ease the power the trainer holds (ERG) while your cadence is low.
+    pub ease_low_cadence: bool,
     /// Metric or imperial units on screen.
     pub units: crate::units::Units,
     pub max_hr: f32,
@@ -173,6 +175,7 @@ impl Default for Settings {
             drafting: true,
             power_from_trainer: false,
             flat_workouts: false,
+            ease_low_cadence: true,
             units: Default::default(),
             max_hr: 185.0,
             lthr: 0.0,

@@ -280,6 +280,9 @@ struct Sim {
     t: f32,
     /// Simulated spindown: (stage, seconds in stage, wheel speed km/h).
     spindown: Option<(ftms::SpinDownStatus, f32, f32)>,
+    /// `VELOFORGE_SIM_GRIND=1`: the rider bogs down to about 40 rpm for
+    /// 20 s of every minute, to try how ERG eases off a low cadence.
+    grind: bool,
 }
 
 /// The simulated rider's heart rate for a power: it rises with the effort
@@ -318,7 +321,15 @@ impl Sim {
         let cadence = if coasting {
             0.0
         } else {
-            (88.0 + self.noise() * 2.0 + (self.t * 0.05).sin() * 3.0).max(0.0)
+            // How far into a grind (0 to 1): slowing over 5 s, held, and
+            // spinning up again over the last 5 s.
+            let p = self.t % 60.0;
+            let dip = if self.grind && (30.0..55.0).contains(&p) {
+                ((p - 30.0) / 5.0).min((55.0 - p) / 5.0).min(1.0)
+            } else {
+                0.0
+            };
+            (88.0 - 48.0 * dip + self.noise() * 2.0 + (self.t * 0.05).sin() * 3.0).max(0.0)
         };
         let hr_target = sim_heart_rate(power);
         self.hr += (hr_target - self.hr) * (dt * 0.04).min(1.0);
@@ -460,6 +471,7 @@ async fn run(mut cmd_rx: UnboundedReceiver<Cmd>, ui: Ui) {
             rng: 0x9E37_79B9_7F4A_7C15,
             t: 0.0,
             spindown: None,
+            grind: std::env::var("VELOFORGE_SIM_GRIND").is_ok_and(|v| v == "1"),
         },
     };
     let mut tick = tokio::time::interval(Duration::from_millis(250));
