@@ -320,6 +320,7 @@ impl App {
 
     /// Save the ride so far, so a crash or power cut loses at most a minute.
     pub(super) fn checkpoint(&mut self) {
+        let started = Instant::now();
         let (tcx, meta) = self.checkpoint_paths();
         let info = serde_json::json!({
             "name": self.ride.title(),
@@ -336,6 +337,9 @@ impl App {
             self.log_line(format!("Could not save ride checkpoint: {e}"));
         }
         self.last_checkpoint = Instant::now();
+        if let Some(b) = &mut self.bench {
+            b.checkpoint_saved(started.elapsed().as_secs_f32() * 1000.0);
+        }
     }
 
     fn clear_checkpoint(&self) {
