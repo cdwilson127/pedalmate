@@ -80,6 +80,16 @@ float fbm3(vec2 p) {
     }
     return s / 0.875;
 }
+float fbm_hash(vec2 p) {
+    float s = 0.0;
+    float a = 0.5;
+    for (int i = 0; i < 5; i++) {
+        s += a * vnoise_hash(p);
+        p = p * 2.03 + vec2(17.1, 9.2);
+        a *= 0.5;
+    }
+    return s / 0.96875;
+}
 float fbm3_hash(vec2 p) {
     float s = 0.0;
     float a = 0.5;
@@ -459,7 +469,7 @@ void main() {
         if (u_stars > 0.0) {
             // The Milky Way: a faint, dusty band of light across the sky.
             float band = exp(-pow(dot(d, normalize(vec3(0.5, 0.45, -0.74))) * 4.0, 2.0));
-            float dust = fbm(vec2(atan(d.x, d.z) * 6.0, d.y * 9.0));
+            float dust = fbm_hash(vec2(atan(d.x, d.z) * 6.0, d.y * 9.0));
             c += vec3(0.5, 0.56, 0.75) * band * (0.35 + 0.9 * dust * dust) * 0.035 * u_stars * rise;
             float st = star_layer(d, 150.0, 0.982) * 1.6 + star_layer(d, 310.0, 0.975 - 0.02 * band) * 0.55;
             vec3 tint = mix(vec3(1.0, 0.85, 0.7), vec3(0.75, 0.86, 1.0), hash12(floor(d.xz * 400.0)));
@@ -473,7 +483,7 @@ void main() {
             float r = length(m);
             if (s > 0.0 && r < 1.0) {
                 float limb = sqrt(max(1.0 - r * r, 0.0));
-                float maria = smoothstep(0.42, 0.62, fbm(m * 2.3 + 4.0));
+                float maria = smoothstep(0.42, 0.62, fbm_hash(m * 2.3 + 4.0));
                 c += u_disk * (0.55 + 0.45 * limb) * (1.0 - 0.45 * maria) * smoothstep(1.0, 0.94, r);
             }
             c += u_disk * 0.06 * pow(max(s, 0.0), 900.0);
@@ -1534,9 +1544,9 @@ void main() {
     // Ripples flatten out with distance so the far water stays calm.
     float calm = 1.0 / (1.0 + dist * 0.004);
     float swell = mix(0.7, 1.6, u_sea);
-    vec2 g = vec2(fbm(w * 0.07 + vec2(u_time * 0.07, 0.0)), fbm(w * 0.07 + vec2(7.0, -u_time * 0.06))) - 0.5;
-    g += 0.55 * (vec2(vnoise(w * 0.55 + u_time * 0.45), vnoise(w * 0.55 - u_time * 0.4 + 3.0)) - 0.5);
-    g += 0.3 * (vec2(vnoise(w * 2.3 - u_time * 0.9), vnoise(w * 2.3 + u_time * 0.8 + 5.0)) - 0.5) * calm;
+    vec2 g = vec2(fbm_hash(w * 0.07 + vec2(u_time * 0.07, 0.0)), fbm_hash(w * 0.07 + vec2(7.0, -u_time * 0.06))) - 0.5;
+    g += 0.55 * (vec2(vnoise_hash(w * 0.55 + u_time * 0.45), vnoise_hash(w * 0.55 - u_time * 0.4 + 3.0)) - 0.5);
+    g += 0.3 * (vec2(vnoise_hash(w * 2.3 - u_time * 0.9), vnoise_hash(w * 2.3 + u_time * 0.8 + 5.0)) - 0.5) * calm;
     // Long swell rolling in from the open sea.
     g += u_sea * 0.25 * vec2(cos(dot(w, vec2(0.05, 0.03)) + u_time * 0.8), cos(dot(w, vec2(-0.03, 0.06)) + u_time * 0.6));
     vec3 n = normalize(vec3(g.x * 0.3 * swell, 1.0, g.y * 0.3 * swell));
@@ -1566,9 +1576,9 @@ void main() {
         // Foam where waves meet the shore: none further out than it reaches
         // (1.4 m deep on a lake, 2.6 m on the sea), so nothing to work out.
         if (depth < max(0.5 + 0.9 * u_sea, 2.6 * u_sea)) {
-            float lap = sin(depth * 5.0 - u_time * 1.6 + fbm3(w * 0.2) * 6.0) * 0.5 + 0.5;
+            float lap = sin(depth * 5.0 - u_time * 1.6 + fbm3_hash(w * 0.2) * 6.0) * 0.5 + 0.5;
             foam = (1.0 - smoothstep(0.0, 0.5 + 0.9 * u_sea, depth)) * (0.35 + 0.65 * lap);
-            foam += u_sea * (1.0 - smoothstep(0.0, 2.6, depth)) * smoothstep(0.55, 0.8, vnoise(w * 0.9 + u_time * 0.3)) * 0.6;
+            foam += u_sea * (1.0 - smoothstep(0.0, 2.6, depth)) * smoothstep(0.55, 0.8, vnoise_hash(w * 0.9 + u_time * 0.3)) * 0.6;
             foam = clamp(foam, 0.0, 1.0) * smoothstep(0.0, 0.06, depth);
         }
     }

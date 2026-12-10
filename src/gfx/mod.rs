@@ -2636,18 +2636,19 @@ impl GlState {
                 "i_scale",
                 "i_tint",
             ];
-            self.compile(gl, "sky", &[SCREEN_VS], &[NOISE, LIGHT, SKY_FS], &[])?;
+            // The ground and road, and the clouds (in the sky, mirrored in
+            // the water and their shadows), read their noise from a texture.
+            let noise_tex = format!("#define NOISE_TEX\n#define NOISE_SIZE {NOISE_SIZE}.0\n");
+            self.compile(gl, "sky", &[SCREEN_VS], &[&noise_tex, NOISE, LIGHT, SKY_FS], &[])?;
             self.compile(
                 gl,
                 "cloud_map",
                 &[SCREEN_VS],
-                &[NOISE, LIGHT, CLOUD_MAP_FS],
+                &[&noise_tex, NOISE, LIGHT, CLOUD_MAP_FS],
                 &[],
             )?;
             self.compile(gl, "ground_map", &[SCREEN_VS], &[NOISE, GROUND_MAP_FS], &[])?;
             self.compile(gl, "touch", &[SCREEN_VS], &[TOUCH_FS], &[])?;
-            // The ground and road read their noise from a texture.
-            let noise_tex = format!("#define NOISE_TEX\n#define NOISE_SIZE {NOISE_SIZE}.0\n");
             self.compile(
                 gl,
                 "terrain",
@@ -2749,7 +2750,7 @@ impl GlState {
                 gl,
                 "water",
                 &[WATER_VS],
-                &[NOISE, LIGHT, WATER_FS],
+                &[&noise_tex, NOISE, LIGHT, WATER_FS],
                 &["a_pos"],
             )?;
             self.compile(
