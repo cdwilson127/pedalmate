@@ -1077,14 +1077,22 @@ async fn setup(
     ui: Ui,
     (gen_cell, generation): (Arc<AtomicU32>, u32),
 ) -> anyhow::Result<Option<Controller>> {
-    if p.is_connected().await? {
+    // On Windows, `is_connected` is only a flag that the link's status
+    // callback sets: after a failed connect the link can come up a moment
+    // later and set it, while btleplug holds no device to talk to. Trusting
+    // it there skips every later connect and the device never comes back,
+    // so Windows always connects (btleplug returns at once when it already
+    // holds a connected device).
+    let trust_link = !cfg!(windows);
+    if trust_link && p.is_connected().await? {
         // Connected by the system (e.g. paired in the desktop's Bluetooth
         // settings): BlueZ may still be resolving its services.
         ui.log(format!("{name}: already connected by the system"));
     } else {
         // BlueZ sometimes finishes connecting well before the connect call
         // returns, so also check every second and carry on as soon as the
-        // device is connected.
+        // device is connected (not on Windows, where only the connect call
+        // returning means btleplug can talk to the device).
         let connect = p.connect_with_timeout(Duration::from_secs(20));
         tokio::pin!(connect);
         let mut poll = tokio::time::interval(Duration::from_secs(1));
@@ -1096,7 +1104,7 @@ async fn setup(
                     break;
                 }
                 _ = poll.tick() => {
-                    if p.is_connected().await.unwrap_or(false) {
+                    if trust_link && p.is_connected().await.unwrap_or(false) {
                         break;
                     }
                 }
