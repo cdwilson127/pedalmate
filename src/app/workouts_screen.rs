@@ -279,54 +279,71 @@ impl App {
         });
     }
 
-    /// Bringing in a workout (.zwo) or a route (.gpx): from a file chosen,
+    /// Bringing in a workout (.zwo, .erg, .mrc, .fit) or a route (.gpx,
+    /// .tcx, .fit): from a file chosen,
     /// or a path typed in.
     fn import_menu(&mut self, ui: &mut egui::Ui) {
-        ui.menu_button("Import", |ui| {
-            ui.set_min_width(280.0);
-            if ui
-                .add_enabled(self.picking.is_none(), egui::Button::new("Choose a file…"))
-                .on_hover_text("A workout (.zwo) or a route (.gpx)")
-                .clicked()
-            {
-                self.pick_file(
-                    "Import a workout or route",
-                    &[
-                        ("Workouts and routes", &["zwo", "gpx"]),
-                        ("Workouts (.zwo)", &["zwo"]),
-                        ("Routes (.gpx)", &["gpx"]),
-                    ],
-                );
-                ui.close();
-            }
-            ui.add_space(4.0);
-            ui.label(RichText::new("or its path:").color(theme::TEXT_DIM));
-            ui.horizontal(|ui| {
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.import_path)
-                        .hint_text("/path/to/file.zwo")
-                        .desired_width(200.0),
-                );
-                if ui.button("Import").clicked() {
-                    let p = self.import_path.trim().to_string();
-                    let p = if let Some(rest) = p.strip_prefix("~/") {
-                        std::env::var("HOME")
-                            .map(|h| format!("{h}/{rest}"))
-                            .unwrap_or(p)
-                    } else {
-                        p
-                    };
-                    self.import_file(Path::new(&p), None);
+        // Clicks inside (into the path box) keep the menu open; the
+        // buttons close it themselves.
+        let config = egui::containers::menu::MenuConfig::new()
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+        egui::containers::menu::MenuButton::new("Import")
+            .config(config)
+            .ui(ui, |ui| {
+                ui.set_min_width(280.0);
+                if ui
+                    .add_enabled(self.picking.is_none(), egui::Button::new("Choose a file…"))
+                    .on_hover_text(
+                        "A workout (.zwo, .erg, .mrc, .fit) or a route (.gpx, .tcx, .fit)",
+                    )
+                    .clicked()
+                {
+                    self.pick_file(
+                        "Import a workout or route",
+                        &[
+                            (
+                                "Workouts and routes",
+                                &["zwo", "erg", "mrc", "fit", "gpx", "tcx"],
+                            ),
+                            (
+                                "Workouts (.zwo, .erg, .mrc, .fit)",
+                                &["zwo", "erg", "mrc", "fit"],
+                            ),
+                            ("Routes (.gpx, .tcx, .fit)", &["gpx", "tcx", "fit"]),
+                        ],
+                    );
                     ui.close();
                 }
+                ui.add_space(4.0);
+                ui.label(RichText::new("or its path:").color(theme::TEXT_DIM));
+                ui.horizontal(|ui| {
+                    let field = ui.add(
+                        egui::TextEdit::singleline(&mut self.import_path)
+                            .hint_text("/path/to/file.zwo")
+                            .align(egui::Align2::LEFT_CENTER)
+                            .desired_width(200.0),
+                    );
+                    let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                    if ui.button("Import").clicked() || enter {
+                        let p = self.import_path.trim().to_string();
+                        let p = if let Some(rest) = p.strip_prefix("~/") {
+                            std::env::var("HOME")
+                                .map(|h| format!("{h}/{rest}"))
+                                .unwrap_or(p)
+                        } else {
+                            p
+                        };
+                        self.import_file(Path::new(&p), None);
+                        ui.close();
+                    }
+                });
+                ui.add_space(4.0);
+                ui.label(
+                    RichText::new("You can also drop a file onto the window.")
+                        .small()
+                        .color(theme::TEXT_FAINT),
+                );
             });
-            ui.add_space(4.0);
-            ui.label(
-                RichText::new("You can also drop a file onto the window.")
-                    .small()
-                    .color(theme::TEXT_FAINT),
-            );
-        });
     }
 
     /// Save `w` as a .zwo file in the Downloads folder (or the data folder),
@@ -341,9 +358,7 @@ impl App {
             .map(|c| if c.is_alphanumeric() { c } else { '_' })
             .collect();
         let path = dir.join(format!("{}.zwo", slug.trim_matches('_')));
-        match std::fs::create_dir_all(&dir)
-            .and_then(|_| std::fs::write(&path, crate::workout::to_zwo(w)))
-        {
+        match crate::disk::write(&path, crate::workout::to_zwo(w).as_bytes()) {
             Ok(()) => {
                 self.log_line(format!("Exported {} to {}", w.name, path.display()));
                 self.notify(format!("Saved {}", path.display()));

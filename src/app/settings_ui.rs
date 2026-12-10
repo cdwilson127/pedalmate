@@ -1399,12 +1399,12 @@ impl App {
         card_tip(
             ui,
             "Imported routes",
-            "Ride a real route: import a .gpx file from Strava, Komoot, RideWithGPS… or drop \
-             one onto the window. A route that ends away from its start is ridden point to \
+            "Ride a real route: import a .gpx, .tcx or .fit file from Strava, Komoot, \
+             RideWithGPS, Garmin Connect… or drop one onto the window. A route that ends away from its start is ridden point to \
              point.",
             |ui| {
                 if ui
-                    .add_enabled(!picking, egui::Button::new("Import a GPX route…"))
+                    .add_enabled(!picking, egui::Button::new("Import a route…"))
                     .clicked()
                 {
                     pick = true;
@@ -1463,7 +1463,10 @@ impl App {
             },
         );
         if pick {
-            self.pick_file("Import a route", &[("Routes (.gpx)", &["gpx"])]);
+            self.pick_file(
+                "Import a route",
+                &[("Routes (.gpx, .tcx, .fit)", &["gpx", "tcx", "fit"])],
+            );
         }
         if let Some((id, name)) = renamed {
             for r in self.routes.iter_mut().filter(|r| r.base_id() == id) {

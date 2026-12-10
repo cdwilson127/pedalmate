@@ -11,7 +11,7 @@ A free, local indoor-cycling app for Linux, Windows and macOS: smart trainer con
 **Train**
 
 - **Controls your smart trainer** over Bluetooth: ERG holds a target power, simulation follows the road. Standard FTMS trainers, and older Wahoo KICKR / SNAP firmware.
-- **Structured workouts**: about 30 built in, a drag-and-drop builder for your own, and `.zwo` import and export.
+- **Structured workouts**: about 30 built in, a drag-and-drop builder for your own, import of `.zwo`, `.erg`, `.mrc` and Garmin `.fit` workouts, and `.zwo` export.
 - **Training plans** on the days you ride, in a calendar that moves a missed workout and suggests an easier ride when you're tired.
 - **Heart-rate rides**: the trainer sets the power that holds your target heart rate.
 - **Virtual shifting** for a single-cog bike such as a **Zwift Cog**, with a **Zwift Click**, the keyboard or your phone.
@@ -20,7 +20,7 @@ A free, local indoor-cycling app for Linux, Windows and macOS: smart trainer con
 
 - **A 3D world**: farmland, lakes, mountains, an island coast, a hairpin climb and the Japanese countryside, by day, at sunset or at night, in any weather.
 - **Your rider** on an aero or classic bike, in the kit colours you choose, climbing out of the saddle and tucking on descents.
-- **Routes**: the built-in ones, a random route whenever you like, or any `.gpx` file. Every climb is a timed segment.
+- **Routes**: the built-in ones, a random route whenever you like, or any `.gpx`, `.tcx` or `.fit` course. Every climb is a timed segment.
 - **Ride with someone**: a pacer or a ghost of your best ride, and draft behind them.
 - **A dashboard** of big numbers instead of the 3D view, and a **phone remote** over your home Wi-Fi.
 
@@ -138,7 +138,7 @@ Shortcuts: **Space** start/pause, **↑/↓** intensity / slope / difficulty / t
 
 **Routes and riding with others**
 
-- Ride a built-in route, make a **random route** (choose the scenery, length, how hilly and whether it loops), or import any `.gpx` file (**Settings → Routes → Import a GPX route…**).
+- Ride a built-in route, make a **random route** (choose the scenery, length, how hilly and whether it loops), or import any `.gpx`, `.tcx` or `.fit` course, or the track of an outdoor ride in `.fit` (**Settings → Routes → Import a route…**).
 - A route that ends away from its start, like a climb to a summit, is ridden **point to point**: it finishes at the top, and if your workout is still going the road carries on.
 - Every climb is a timed **segment**: your time and your best show as you ride, a new record is cheered, and **Progress** keeps them.
 - **Ride with** a **pacer** at a steady power, or against a **ghost** of one of your earlier rides on the route; the gap shows in metres or seconds. Sit a few metres behind and you **draft**: up to a third less air to push (switch it off in **Settings → Riding**).
@@ -150,7 +150,7 @@ Shortcuts: **Space** start/pause, **↑/↓** intensity / slope / difficulty / t
 
 **Sensors and sound**
 
-- Heart rate, power and cadence sensors connect in **Devices**. Heart rate zones come from your max or threshold heart rate (the 20-minute FTP test measures it), and a strap reading nonsense is ignored.
+- Heart rate, power and cadence sensors connect in **Devices**. With power pedals or a crank power meter connected alongside the trainer, your power comes from the power meter (choose **Power from: Trainer** in **Devices** to change it), and cadence from your pedals or cadence sensor. Heart rate zones come from your max or threshold heart rate (the 20-minute FTP test measures it), and a strap reading nonsense is ignored.
 - A 3-2-1 countdown before each interval change, a chime at the end, and a warning if the trainer disconnects.
 
 **Settings worth knowing** (in **Settings → Riding** unless noted)
@@ -184,7 +184,7 @@ For a bike with a single cog on the trainer, like a **Zwift Cog**. Leave it off 
 - **Missed and tired**: when you miss a planned workout, the calendar offers to move it to your next free day or skip it. When your form (Progress tab) shows you're very tired, the Ride screen suggests an easier ride for today.
 - **intervals.icu**: in **Settings → Connections → intervals.icu**, enter your athlete ID and API key (on intervals.icu: Settings → Developer Settings). Rides you plan on intervals.icu for the next four weeks appear in the calendar, and finished rides are uploaded automatically (or with **Upload** in History).
 - **Strava**: connect once in **Settings → Connections → Strava**, through your own free Strava API application (VeloForge shows you how). Finished rides then upload by themselves, as indoor rides.
-- **Other sources**: download a workout as **Zwift (.zwo)** from intervals.icu, TrainerRoad, WhatsOnZwift or elsewhere, and drag the file onto the VeloForge window.
+- **Other sources**: download a workout as **Zwift (.zwo)**, **ERG/MRC** or **Garmin (.fit)** from intervals.icu, TrainerRoad, TrainingPeaks, Garmin Connect, WhatsOnZwift or elsewhere, and drag the file onto the VeloForge window. An `.erg` file in watts uses the FTP in the file, or yours; `.fit` steps that end by distance, heart rate or the lap button are left out (you're told how many).
 
 ### Phone remote
 
@@ -244,8 +244,8 @@ VeloForge is written in Rust with [egui](https://github.com/emilk/egui) for the 
 | `src/ride.rs` | Ride engine: virtual speed, drafting, ERG/gradient decisions, heart-rate control, pacer and ghost, recording, TCX export, summaries |
 | `src/gears.rs` | Virtual shifting: the gears, and the power a cadence in a gear needs on the road |
 | `src/zwift.rs` | The Zwift Click's Bluetooth messages: handshake, buttons, device types |
-| `src/fit.rs` | FIT files for saved rides |
-| `src/workout.rs` | Workout model, built-in library, `.zwo` import and export, training load, interval cues |
+| `src/fit.rs` | FIT files: writing saved rides, reading workouts and courses |
+| `src/workout.rs` | Workout model, built-in library, import (`.zwo`, `.erg`, `.mrc`, `.fit`), `.zwo` export, training load, interval cues |
 | `src/builder.rs` | The visual workout builder |
 | `src/plan.rs` | Plan generator, calendar helpers, missed workouts and easier options |
 | `src/progress.rs` | Fitness, fatigue and form, power curves, weekly and monthly totals |
@@ -253,7 +253,7 @@ VeloForge is written in Rust with [egui](https://github.com/emilk/egui) for the 
 | `src/strava.rs` | Strava connection and uploads |
 | `src/remote.rs` | Phone remote: a small web server on the local network |
 | `src/update.rs` | The check for a newer version |
-| `src/route.rs` | Built-in routes (including the hairpin climb) and GPX import |
+| `src/route.rs` | Built-in routes (including the hairpin climb) and GPX, TCX and FIT course import |
 | `src/routegen.rs` | Random routes: bends, hills and names from a seed |
 | `src/scenery.rs` | Each scenery's settings in one entry: sky, water, land, fields, fences and walls, what grows, random routes, simple-view colours |
 | `src/segment.rs` | Climbs found on each route, timing and personal records |

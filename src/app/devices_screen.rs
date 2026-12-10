@@ -198,6 +198,7 @@ impl App {
                 for id in ids {
                     self.connection_card(ui, &id);
                 }
+                self.power_source_row(ui);
                 if !shown.is_empty() {
                     ui.add_space(6.0);
                     ui.label(
@@ -222,6 +223,43 @@ impl App {
                 self.simulator_row(ui);
             });
         ui.add_space(14.0);
+    }
+
+    /// With a trainer and a power meter both connected: which of them gives
+    /// your power (the power meter unless you choose the trainer).
+    fn power_source_row(&mut self, ui: &mut egui::Ui) {
+        let connected = |want: Source| {
+            self.links.values().any(|l| {
+                l.link == Link::Connected
+                    && Source::of(Some(l.caps.as_slice())) == want
+                    && match want {
+                        Source::Sensor => l.caps.contains(&Capability::Power),
+                        Source::Trainer => true,
+                    }
+            })
+        };
+        if !(connected(Source::Sensor) && connected(Source::Trainer)) {
+            return;
+        }
+        ui.add_space(6.0);
+        let before = self.store.settings.power_from_trainer;
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Power from").color(theme::TEXT));
+            let s = &mut self.store.settings;
+            ui.selectable_value(&mut s.power_from_trainer, false, "Power meter");
+            ui.selectable_value(&mut s.power_from_trainer, true, "Trainer");
+            help_tip(
+                ui,
+                "A trainer and a power meter rarely read the same, so your power comes from \
+                 one of them: the power meter (your pedals or crank) unless you choose the \
+                 trainer. If the one chosen stops sending, the other takes over after a few \
+                 seconds. Cadence comes from your pedals or a cadence sensor when there is \
+                 one.\n\nIn ERG the trainer still holds the target by its own reading.",
+            );
+        });
+        if self.store.settings.power_from_trainer != before {
+            self.mark_dirty();
+        }
     }
 
     /// The simulated trainer: on or off, and how hard the make-believe
