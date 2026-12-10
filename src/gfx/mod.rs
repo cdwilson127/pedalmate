@@ -2037,6 +2037,9 @@ struct GlState {
     /// Cloud shadows for the deck above the view, made once per frame.
     cloud_map: Option<Target>,
     cloud_map_failed: bool,
+    /// The haze's colour each way, worked out once a frame (`haze_pass`).
+    haze_map: Option<Target>,
+    haze_map_failed: bool,
     /// The ground's large-scale noise for the terrain window (`GROUND_MAP`),
     /// and the window origin it was worked out for.
     ground_map: Option<Target>,
@@ -2473,6 +2476,8 @@ const UNIT_SM2: u32 = 13;
 /// The close-up map again, read as depths (through `depth_sampler`) to find
 /// how far a shadow lies from what casts it.
 const UNIT_SM2_DEPTH: u32 = 14;
+/// The haze's colour each way (`haze_pass`).
+const UNIT_HAZE: u32 = 15;
 /// Width and height of the noise texture (texels): its pattern repeats
 /// every this many cells of the finest noise, 24 m of tarmac grain.
 const NOISE_SIZE: usize = 1024;
@@ -2529,6 +2534,12 @@ const GROUND_MAP_PIECE: i64 = 256 * 1024;
 /// across, several texels.
 const CLOUD_MAP_SIZE: i32 = 256;
 const CLOUD_MAP_HALF: f32 = 1500.0;
+/// The haze map's texels: all the way round, and from straight down to
+/// straight up. A texel spans 0.7 degrees round and less than 1 near the
+/// horizon, where the haze's colour changes slowly enough that reading
+/// between texels matches working it out to within a few thousandths.
+const HAZE_MAP_W: i32 = 512;
+const HAZE_MAP_H: i32 = 128;
 
 /// Deterministic random numbers in 0..1 for instance buffers.
 fn noise_stream(seed: u64) -> impl FnMut() -> f32 {
@@ -2654,6 +2665,13 @@ impl GlState {
                 &[],
             )?;
             self.compile(gl, "ground_map", &[SCREEN_VS], &[NOISE, GROUND_MAP_FS], &[])?;
+            self.compile(
+                gl,
+                "haze_map",
+                &[SCREEN_VS],
+                &[NOISE, LIGHT, HAZE_MAP_FS],
+                &[],
+            )?;
             self.compile(gl, "touch", &[SCREEN_VS], &[TOUCH_FS], &[])?;
             self.compile(
                 gl,
@@ -4307,6 +4325,9 @@ impl GlState {
             p.i1(gl, "u_sm2_depth", UNIT_SM2_DEPTH as i32);
             p.i1(gl, "u_cloud_map", UNIT_CLOUD as i32);
             p.v3(gl, "u_cloud_box", self.cloud_box);
+            p.i1(gl, "u_haze", UNIT_HAZE as i32);
+            let haze = self.haze_map.is_some() && name != "haze_map";
+            p.f1(gl, "u_haze_on", if haze { 1.0 } else { 0.0 });
             p.i1(gl, "u_ground", UNIT_GROUND as i32);
             p.i1(gl, "u_noise", UNIT_NOISE as i32);
             let ground = self.ground_map.is_some() && self.ground_min.is_some();
@@ -4744,6 +4765,49 @@ impl GlState {
         }
     }
 
+    /// Work out the haze's colour each way once a frame (`HAZE_MAP_FS`),
+    /// instead of in every pixel of the scene that the haze reaches.
+    /// Without the map (no half floats to draw to), each pixel works it
+    /// out itself.
+    unsafe fn haze_pass(&mut self, gl: &glow::Context, f: &FrameData) {
+        unsafe {
+            // `VELOFORGE_HAZE_MAP=off` works it out in every pixel, as before,
+            // to compare.
+            if std::env::var("VELOFORGE_HAZE_MAP").is_ok_and(|v| v == "off") {
+                self.haze_map_failed = true;
+            }
+            if self.haze_map.is_none() && !self.haze_map_failed {
+                Self::drain_errors(gl);
+                match Self::target(gl, HAZE_MAP_W, HAZE_MAP_H, Colour::Half) {
+                    Ok(t) => {
+                        gl.bind_texture(glow::TEXTURE_2D, Some(t.tex));
+                        gl.tex_parameter_i32(
+                            glow::TEXTURE_2D,
+                            glow::TEXTURE_WRAP_S,
+                            glow::REPEAT as i32,
+                        );
+                        gl.bind_texture(glow::TEXTURE_2D, None);
+                        self.haze_map = Some(t);
+                    }
+                    Err(_) => self.haze_map_failed = true,
+                }
+                Self::drain_errors(gl);
+            }
+            let Some(fbo) = self.haze_map.as_ref().map(|m| m.fbo) else {
+                return;
+            };
+            gl.bind_framebuffer(glow::FRAMEBUFFER, Some(fbo));
+            gl.viewport(0, 0, HAZE_MAP_W, HAZE_MAP_H);
+            gl.disable(glow::DEPTH_TEST);
+            self.common(gl, "haze_map", f);
+            gl.bind_vertex_array(self.sky_vao);
+            gl.draw_arrays(glow::TRIANGLES, 0, 3);
+            gl.active_texture(glow::TEXTURE0 + UNIT_HAZE);
+            gl.bind_texture(glow::TEXTURE_2D, self.haze_map.as_ref().map(|m| m.tex));
+            gl.active_texture(glow::TEXTURE0);
+        }
+    }
+
     /// Work out the ground's large-scale noise once (`GROUND_MAP_FS`),
     /// instead of in every ground pixel, every frame. The map is pinned to
     /// the world and wraps round, so as the terrain window moves only the
@@ -5047,6 +5111,7 @@ impl GlState {
 
             self.time_stage(gl, 0);
             self.cloud_pass(gl, f);
+            self.haze_pass(gl, f);
             self.ground_pass(gl, f);
             let shadows = f.graphics.shadows != Graphics::OFF && f.look.shadow > 0.0;
             if shadows {
@@ -5421,6 +5486,7 @@ impl GlState {
                 UNIT_SM2,
                 UNIT_SM2_DEPTH,
                 UNIT_CLOUD,
+                UNIT_HAZE,
             ] {
                 gl.active_texture(glow::TEXTURE0 + unit);
                 gl.bind_texture(glow::TEXTURE_2D, None);

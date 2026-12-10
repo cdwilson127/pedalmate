@@ -209,6 +209,25 @@ vec3 sky_color(vec3 d) {
     return c;
 }
 
+// The colour of the haze seen in direction `d` (a unit vector): the sky
+// low over the horizon that way.
+vec3 haze_sky(vec3 d) {
+    return sky_color(normalize(vec3(d.x, max(d.y, 0.0) * 0.25 + 0.015, d.z)));
+}
+// `haze_sky` worked out once a frame for every way round and up and down
+// (`HAZE_MAP_FS`), read here instead of in every pixel of the haze; or
+// worked out here when there is no map.
+uniform sampler2D u_haze;
+uniform float u_haze_on;
+vec3 haze_color(vec3 d) {
+    if (u_haze_on > 0.0) {
+        float x = abs(d.x) + abs(d.z) > 1.0e-6 ? d.x : 1.0e-6;
+        vec2 uv = vec2(atan(d.z, x) * (0.5 / 3.14159265) + 0.5, d.y * 0.5 + 0.5);
+        return texture(u_haze, uv).rgb;
+    }
+    return haze_sky(d);
+}
+
 // Cloud cover (0..1) at a world position on the cloud deck: the large
 // noise `fbm(q * 0.0009)` with finer noise added, through a smoothstep.
 // The large noise is summed octave by octave, as `fbm` does; the octaves
@@ -384,8 +403,7 @@ vec3 apply_fog(vec3 col, vec3 p) {
     vec3 v = p - u_cam;
     float dist = length(v);
     vec3 d = v / max(dist, 0.001);
-    vec3 fc = sky_color(normalize(vec3(d.x, max(d.y, 0.0) * 0.25 + 0.015, d.z)));
-    return mix(col, fc, clamp(fog_amount(p), 0.0, 1.0));
+    return mix(col, haze_color(d), clamp(fog_amount(p), 0.0, 1.0));
 }
 // Bike headlight: a forward cone from just in front of the rider.
 vec3 lamp_light(vec3 p, vec3 n) {
@@ -1640,7 +1658,7 @@ vec3 mountain_haze(vec3 col, vec3 p) {
     float density = u_fog * exp(-max(p.y - u_cam.y + 30.0, 0.0) * u_fog_falloff);
     float low = 1.0 - exp(-(dist - v_beyond * 0.85) * density);
     float air = 1.0 - exp(-v_beyond * 3.5e-5);
-    vec3 fc = sky_color(normalize(vec3(d.x, max(d.y, 0.0) * 0.25 + 0.015, d.z)));
+    vec3 fc = haze_color(d);
     return mix(col, fc, clamp(1.0 - (1.0 - low) * (1.0 - air), 0.0, 1.0));
 }
 void main() {
@@ -1676,6 +1694,20 @@ in vec2 v_uv;
 out vec4 frag;
 void main() {
     frag = vec4(cloud_light(u_cloud_box.xy + (v_uv * 2.0 - 1.0) * u_cloud_box.z));
+}
+"#;
+
+/// Fills the haze map (`haze_color`, after `LIGHT`): each texel the
+/// direction it stands for, all the way round (across) and from straight
+/// down to straight up (up the map), worked out exactly at its centre.
+pub const HAZE_MAP_FS: &str = r#"
+in vec2 v_uv;
+out vec4 frag;
+void main() {
+    float a = (v_uv.x - 0.5) * 2.0 * 3.14159265;
+    float y = clamp(v_uv.y * 2.0 - 1.0, -1.0, 1.0);
+    float r = sqrt(max(1.0 - y * y, 0.0));
+    frag = vec4(haze_sky(vec3(cos(a) * r, y, sin(a) * r)), 1.0);
 }
 "#;
 
