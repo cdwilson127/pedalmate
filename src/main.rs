@@ -9,6 +9,7 @@ mod charts;
 #[cfg(test)]
 mod demo_data;
 mod devices;
+mod disk;
 mod fit;
 mod gears;
 mod gfx;

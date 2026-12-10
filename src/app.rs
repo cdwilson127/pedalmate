@@ -246,6 +246,8 @@ pub struct App {
     /// a real ride, so it is not saved.
     ride_simulated: bool,
     last_checkpoint: Instant,
+    /// Saves the state and the ride checkpoint off the frame loop.
+    disk: crate::disk::Writer,
     /// Rides whose power curve could not be computed (missing file).
     curve_failed: std::collections::HashSet<String>,
     /// "Keep the plan" was chosen for today's tiredness suggestion.
@@ -425,6 +427,7 @@ impl App {
             gears_arg: false,
             presses: Default::default(),
             last_checkpoint: Instant::now(),
+            disk: crate::disk::Writer::new(),
             curve_failed: Default::default(),
             demo: false,
             bench: None,
@@ -746,8 +749,9 @@ impl App {
 
     fn save_now(&mut self) {
         self.record_ftp();
-        if let Err(e) = self.store.save(&self.paths.state_file()) {
-            self.notify(format!("Could not save: {e}"));
+        match self.store.to_json() {
+            Ok(json) => self.disk.write(self.paths.state_file(), json),
+            Err(e) => self.notify(format!("Could not save: {e}")),
         }
         self.dirty = false;
         self.last_save = Instant::now();
@@ -1245,6 +1249,10 @@ impl eframe::App for App {
         if self.dirty && self.last_save.elapsed().as_secs_f32() > 2.0 {
             self.save_now();
         }
+        for failed in self.disk.failures() {
+            self.log_line(format!("Could not save {failed}"));
+            self.notify(format!("Could not save {failed}"));
+        }
         self.pump_remote(ctx);
         self.awake.set(crate::awake::wanted(
             self.store.settings.keep_awake,
@@ -1282,8 +1290,10 @@ impl eframe::App for App {
         }
         self.dev.send(Cmd::Control(devices::Control::Grade(0.0)));
         if self.dirty {
-            let _ = self.store.save(&self.paths.state_file());
+            self.save_now();
         }
+        // Closing waits for the files still being written.
+        self.disk.flush();
         self.awake.stop();
     }
 }
