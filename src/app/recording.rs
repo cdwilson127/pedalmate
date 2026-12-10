@@ -5,9 +5,9 @@
 use super::*;
 
 impl App {
-    /// Open the system's file dialog for a workout (.zwo) or route (.gpx),
-    /// as `filters` (a name and its extensions) allow, and import what is
-    /// chosen. The dialog runs on a thread of its own so the rest keeps
+    /// Open the system's file dialog for a workout or route, as `filters`
+    /// (a name and its extensions) allow, and import what is chosen. Each
+    /// extension is matched in capitals too (a Garmin writes `.FIT`). The dialog runs on a thread of its own so the rest keeps
     /// going (on macOS it must be the main thread: there it waits).
     pub(crate) fn pick_file(&mut self, title: &str, filters: &[(&str, &[&str])]) {
         if self.picking.is_some() {
@@ -15,7 +15,11 @@ impl App {
         }
         let mut dialog = rfd::FileDialog::new().set_title(title);
         for (name, exts) in filters {
-            dialog = dialog.add_filter(*name, exts);
+            let both: Vec<String> = exts
+                .iter()
+                .flat_map(|e| [e.to_string(), e.to_ascii_uppercase()])
+                .collect();
+            dialog = dialog.add_filter(*name, &both);
         }
         if let Some(dir) =
             directories::UserDirs::new().and_then(|u| u.download_dir().map(Path::to_path_buf))
@@ -421,13 +425,18 @@ impl App {
             .and_then(|e| e.to_str())
             .unwrap_or("")
             .to_ascii_lowercase();
-        let text = match bytes {
-            Some(b) => String::from_utf8_lossy(b).into_owned(),
-            None => match std::fs::read_to_string(path) {
-                Ok(t) => t,
+        let read;
+        let bytes = match bytes {
+            Some(b) => b,
+            None => match std::fs::read(path) {
+                Ok(b) => {
+                    read = b;
+                    &read[..]
+                }
                 Err(e) => return self.notify(format!("Cannot read {}: {e}", path.display())),
             },
         };
+        let text = String::from_utf8_lossy(bytes);
         let stem = path
             .file_stem()
             .and_then(|s| s.to_str())
@@ -448,32 +457,71 @@ impl App {
             stem.to_lowercase()
                 .replace(|c: char| !c.is_ascii_alphanumeric(), "-")
         );
+        let ftp = self.store.settings.ftp;
         match ext.as_str() {
-            "zwo" => match workout::parse_zwo(&text, &id) {
-                Ok(w) => {
-                    let name = w.name.clone();
-                    self.store.custom_workouts.retain(|x| x.id != id);
-                    self.store.custom_workouts.push(w);
-                    self.selected_workout = Some(id);
-                    self.tab = Tab::Workouts;
-                    self.mark_dirty();
-                    self.notify(format!("Imported workout “{name}”"));
+            "zwo" => {
+                let w = workout::parse_zwo(&text, &id);
+                self.add_workout(w.map(|w| (w, 0)));
+            }
+            "erg" | "mrc" => {
+                let w = workout::parse_erg(&text, &id, &title, ftp, ext == "mrc");
+                self.add_workout(w.map(|w| (w, 0)));
+            }
+            "gpx" => self.add_route(route::parse_gpx(&text, &id, &title)),
+            "tcx" => self.add_route(route::parse_tcx(&text, &id, &title)),
+            // A FIT file is a workout, or a course (or a ride outdoors,
+            // whose track is ridden as a route).
+            "fit" => match crate::fit::read(bytes) {
+                Ok(m) if crate::fit::file_type(&m) == Some(5) => {
+                    self.add_workout(workout::parse_fit_workout(&m, &id, &title, ftp))
                 }
-                Err(e) => self.notify(format!("Could not import workout: {e:#}")),
+                Ok(m) => self.add_route(route::parse_fit_course(&m, &id, &title)),
+                Err(e) => self.notify(format!("Could not import {}: {e:#}", path.display())),
             },
-            "gpx" => match route::parse_gpx(&text, &id, &title) {
-                Ok(g) => {
-                    let name = g.name.clone();
-                    self.store.gpx_routes.retain(|x| x.id != id);
-                    self.store.gpx_routes.push(g);
-                    self.store.settings.route_id = id;
-                    self.rebuild_routes();
-                    self.mark_dirty();
-                    self.notify(format!("Imported route “{name}”"));
-                }
-                Err(e) => self.notify(format!("Could not import route: {e:#}")),
-            },
-            _ => self.notify("Drop a .zwo workout or a .gpx route"),
+            _ => {
+                self.notify("Drop a workout (.zwo, .erg, .mrc, .fit) or a route (.gpx, .tcx, .fit)")
+            }
+        }
+    }
+
+    /// Keep an imported workout (and how many of its steps were left out)
+    /// and show it in the Workouts tab.
+    fn add_workout(&mut self, w: anyhow::Result<(workout::Workout, usize)>) {
+        match w {
+            Ok((w, skipped)) => {
+                let (id, name) = (w.id.clone(), w.name.clone());
+                self.store.custom_workouts.retain(|x| x.id != id);
+                self.store.custom_workouts.push(w);
+                self.selected_workout = Some(id);
+                self.tab = Tab::Workouts;
+                self.mark_dirty();
+                self.notify(match skipped {
+                    0 => format!("Imported workout “{name}”"),
+                    1 => format!(
+                        "Imported workout “{name}”, leaving out 1 step that doesn't end by time"
+                    ),
+                    n => format!(
+                        "Imported workout “{name}”, leaving out {n} steps that don't end by time"
+                    ),
+                });
+            }
+            Err(e) => self.notify(format!("Could not import workout: {e:#}")),
+        }
+    }
+
+    /// Keep an imported route and choose it.
+    fn add_route(&mut self, g: anyhow::Result<route::GpxRoute>) {
+        match g {
+            Ok(g) => {
+                let (id, name) = (g.id.clone(), g.name.clone());
+                self.store.gpx_routes.retain(|x| x.id != id);
+                self.store.gpx_routes.push(g);
+                self.store.settings.route_id = id;
+                self.rebuild_routes();
+                self.mark_dirty();
+                self.notify(format!("Imported route “{name}”"));
+            }
+            Err(e) => self.notify(format!("Could not import route: {e:#}")),
         }
     }
 }
