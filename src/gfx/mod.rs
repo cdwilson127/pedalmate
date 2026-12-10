@@ -1704,6 +1704,15 @@ struct Tufts {
 const TUFT_FLOATS: usize = 12;
 
 /// A texture that can be drawn into.
+/// The road map (`ROAD_MAP`): two textures filled together.
+struct RoadMap {
+    fbo: glow::Framebuffer,
+    /// Grain, patches, the patches' finest octaves and wear.
+    a: glow::Texture,
+    /// The noise the cracks follow.
+    b: glow::Texture,
+}
+
 struct Target {
     fbo: glow::Framebuffer,
     tex: glow::Texture,
@@ -2054,6 +2063,13 @@ struct GlState {
     /// Cloud shadows for the deck above the view, made once per frame.
     cloud_map: Option<Target>,
     cloud_map_failed: bool,
+    /// The road's slowly changing noise near the rider (`road_pass`), the
+    /// first row its window holds (rows counted from the route's start,
+    /// `ROAD_MAP_PER_M` a metre), and where along the road it can be read.
+    road_map: Option<RoadMap>,
+    road_map_failed: bool,
+    road_g0: Option<i64>,
+    road_win: [f32; 2],
     /// The haze's colour each way, worked out once a frame (`haze_pass`).
     haze_map: Option<Target>,
     haze_map_failed: bool,
@@ -2561,6 +2577,15 @@ const CLOUD_MAP_HALF: f32 = 1500.0;
 /// straight up. A texel spans 0.7 degrees round and less than 1 near the
 /// horizon, where the haze's colour changes slowly enough that reading
 /// between texels matches working it out to within a few thousandths.
+/// The road map (`ROAD_MAP` in the shaders): texels across (32 a metre,
+/// 12 m) and along (8 a metre, 256 m).
+const ROAD_MAP_COLS: i32 = 384;
+const ROAD_MAP_ROWS: i64 = 2048;
+const ROAD_MAP_PER_M: f64 = 8.0;
+/// Units the road reads its map from while it is drawn (the finishing
+/// pass binds its own textures there later).
+const UNIT_ROAD_A: u32 = 2;
+const UNIT_ROAD_B: u32 = 3;
 const HAZE_MAP_W: i32 = 512;
 const HAZE_MAP_H: i32 = 128;
 
@@ -2698,6 +2723,13 @@ impl GlState {
             self.compile(gl, "ground_map", &[SCREEN_VS], &[NOISE, GROUND_MAP_FS], &[])?;
             self.compile(
                 gl,
+                "road_map",
+                &[SCREEN_VS],
+                &[&noise_tex, NOISE, GROUND_MAP, ROAD_MAP, ROAD_MAP_FS],
+                &[],
+            )?;
+            self.compile(
+                gl,
                 "haze_map",
                 &[SCREEN_VS],
                 &[NOISE, LIGHT, HAZE_MAP_FS],
@@ -2738,7 +2770,7 @@ impl GlState {
                 gl,
                 "road",
                 &[hn, hl, hv, ROAD_VS],
-                &[hf, &noise_tex, NOISE, LIGHT, GROUND_MAP, ROAD_FS],
+                &[hf, &noise_tex, NOISE, LIGHT, GROUND_MAP, ROAD_MAP, ROAD_FS],
                 &["a_pos", "a_uv"],
             )?;
             self.noise_tex = Some(Self::noise_texture(gl)?);
@@ -4838,6 +4870,123 @@ impl GlState {
         }
     }
 
+    /// Work out the road's slowly changing noise once (`ROAD_MAP_FS`) for
+    /// the 256 m of road around the rider, instead of in every pixel of it,
+    /// every frame. The map wraps round along the road, so as the rider
+    /// moves on only the rows newly ahead are worked out. Past the map, or
+    /// without it, each pixel works the noise out itself.
+    unsafe fn road_pass(&mut self, gl: &glow::Context, f: &FrameData) {
+        unsafe {
+            self.road_win = [1.0, 0.0];
+            // `VELOFORGE_ROAD_MAP=off` works it out in every pixel, as
+            // before, to compare.
+            if std::env::var("VELOFORGE_ROAD_MAP").is_ok_and(|v| v == "off") {
+                self.road_map_failed = true;
+            }
+            if self.road_map.is_none() && !self.road_map_failed {
+                self.road_map = Self::make_road_map(gl).ok();
+                self.road_map_failed = self.road_map.is_none();
+            }
+            let Some(fbo) = self.road_map.as_ref().map(|m| m.fbo) else {
+                return;
+            };
+            // From just behind where the road drawn this frame begins.
+            let start = f
+                .road
+                .iter()
+                .skip(4)
+                .step_by(5)
+                .fold(f32::INFINITY, |a, &v| a.min(v));
+            if !start.is_finite() {
+                return;
+            }
+            let g0 = (start as f64 * ROAD_MAP_PER_M).floor() as i64 - 16;
+            let (from, to) = match self.road_g0 {
+                Some(old) if g0 >= old && g0 - old < ROAD_MAP_ROWS => {
+                    (old + ROAD_MAP_ROWS, g0 + ROAD_MAP_ROWS)
+                }
+                _ => (g0, g0 + ROAD_MAP_ROWS),
+            };
+            self.road_g0 = Some(g0);
+            self.road_win = [
+                ((g0 + 1) as f64 / ROAD_MAP_PER_M) as f32,
+                ((g0 + ROAD_MAP_ROWS - 1) as f64 / ROAD_MAP_PER_M) as f32,
+            ];
+            if from >= to {
+                return;
+            }
+            gl.bind_framebuffer(glow::FRAMEBUFFER, Some(fbo));
+            gl.viewport(0, 0, ROAD_MAP_COLS, ROAD_MAP_ROWS as i32);
+            let mut egui_box = [0i32; 4];
+            gl.get_parameter_i32_slice(glow::SCISSOR_BOX, &mut egui_box);
+            gl.enable(glow::SCISSOR_TEST);
+            gl.disable(glow::DEPTH_TEST);
+            self.common(gl, "road_map", f);
+            let p = self.programs.get_mut("road_map").unwrap();
+            p.f1(gl, "u_g0", g0 as f32);
+            gl.active_texture(glow::TEXTURE0 + UNIT_NOISE);
+            gl.bind_texture(glow::TEXTURE_2D, self.noise_tex);
+            gl.active_texture(glow::TEXTURE0);
+            gl.bind_vertex_array(self.sky_vao);
+            // The rows wrap round: one stretch, or two either side of the end.
+            let mut g = from;
+            while g < to {
+                let r = g.rem_euclid(ROAD_MAP_ROWS);
+                let n = (to - g).min(ROAD_MAP_ROWS - r);
+                gl.scissor(0, r as i32, ROAD_MAP_COLS, n as i32);
+                gl.draw_arrays(glow::TRIANGLES, 0, 3);
+                g += n;
+            }
+            gl.disable(glow::SCISSOR_TEST);
+            let [bx, by, bw, bh] = egui_box;
+            gl.scissor(bx, by, bw, bh);
+        }
+    }
+
+    unsafe fn make_road_map(gl: &glow::Context) -> Result<RoadMap, String> {
+        unsafe {
+            Self::drain_errors(gl);
+            let rows = ROAD_MAP_ROWS as i32;
+            let a = Self::texture(
+                gl,
+                ROAD_MAP_COLS,
+                rows,
+                glow::RGBA16F,
+                glow::RGBA,
+                glow::HALF_FLOAT,
+                glow::LINEAR,
+            )?;
+            gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_WRAP_T, glow::REPEAT as i32);
+            let b = Self::texture(
+                gl,
+                ROAD_MAP_COLS,
+                rows,
+                glow::R16F,
+                glow::RED,
+                glow::HALF_FLOAT,
+                glow::LINEAR,
+            )?;
+            gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_WRAP_T, glow::REPEAT as i32);
+            gl.bind_texture(glow::TEXTURE_2D, None);
+            let fbo = gl.create_framebuffer()?;
+            gl.bind_framebuffer(glow::FRAMEBUFFER, Some(fbo));
+            for (k, t) in [(glow::COLOR_ATTACHMENT0, a), (glow::COLOR_ATTACHMENT1, b)] {
+                gl.framebuffer_texture_2d(glow::FRAMEBUFFER, k, glow::TEXTURE_2D, Some(t), 0);
+            }
+            gl.draw_buffers(&[glow::COLOR_ATTACHMENT0, glow::COLOR_ATTACHMENT1]);
+            let complete =
+                gl.check_framebuffer_status(glow::FRAMEBUFFER) == glow::FRAMEBUFFER_COMPLETE;
+            gl.bind_framebuffer(glow::FRAMEBUFFER, None);
+            if !complete || gl.get_error() != glow::NO_ERROR {
+                gl.delete_framebuffer(fbo);
+                gl.delete_texture(a);
+                gl.delete_texture(b);
+                return Err("road map not supported".into());
+            }
+            Ok(RoadMap { fbo, a, b })
+        }
+    }
+
     /// Work out the ground's large-scale noise once (`GROUND_MAP_FS`),
     /// instead of in every ground pixel, every frame. The map is pinned to
     /// the world and wraps round, so as the terrain window moves only the
@@ -5142,6 +5291,7 @@ impl GlState {
             self.time_stage(gl, 0);
             self.cloud_pass(gl, f);
             self.haze_pass(gl, f);
+            self.road_pass(gl, f);
             self.ground_pass(gl, f);
             let shadows = f.graphics.shadows != Graphics::OFF && f.look.shadow > 0.0;
             if shadows {
@@ -5323,6 +5473,16 @@ impl GlState {
             self.common(gl, "road", f);
             let p = self.programs.get_mut("road").unwrap();
             p.f1(gl, "u_snow", f.snow);
+            p.i1(gl, "u_road_a", UNIT_ROAD_A as i32);
+            p.i1(gl, "u_road_b", UNIT_ROAD_B as i32);
+            p.f2(gl, "u_road_win", self.road_win[0], self.road_win[1]);
+            if let Some(m) = &self.road_map {
+                for (unit, t) in [(UNIT_ROAD_A, m.a), (UNIT_ROAD_B, m.b)] {
+                    gl.active_texture(glow::TEXTURE0 + unit);
+                    gl.bind_texture(glow::TEXTURE_2D, Some(t));
+                }
+                gl.active_texture(glow::TEXTURE0);
+            }
             gl.bind_vertex_array(Some(rvao));
             gl.draw_arrays(glow::TRIANGLES, 0, rcount);
             gl.disable(glow::POLYGON_OFFSET_FILL);
