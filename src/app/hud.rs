@@ -469,12 +469,24 @@ impl App {
         if let Some(t) = self.hud_target() {
             rule(y);
             let mid = y + 18.0;
+            // While a low cadence eases the target, show what the trainer
+            // asks for instead, and why.
+            let eased = self.ride.eased_watts(ftp);
+            let t = eased.unwrap_or(t);
             theme::caption(
                 painter,
                 Pos2::new(x0, mid),
                 Align2::LEFT_CENTER,
-                "TARGET",
-                theme::TEXT_DIM,
+                if eased.is_some() {
+                    "EASED · SPIN UP"
+                } else {
+                    "TARGET"
+                },
+                if eased.is_some() {
+                    theme::WARN
+                } else {
+                    theme::TEXT_DIM
+                },
             );
             let tr = painter.text(
                 Pos2::new(x1, mid),
