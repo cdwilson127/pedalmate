@@ -174,6 +174,7 @@ mod tests {
             trainer_speed: true,
             drafting: false,
             flat_workouts: false,
+            ease_low_cadence: true,
         }
     }
 

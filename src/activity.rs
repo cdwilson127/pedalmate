@@ -252,6 +252,7 @@ mod tests {
             drafting: false,
             trainer_speed: true,
             flat_workouts: false,
+            ease_low_cadence: true,
         };
         for i in 0..900 {
             let live = Live {

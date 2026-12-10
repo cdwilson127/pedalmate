@@ -1052,6 +1052,7 @@ impl App {
             trainer_speed: s.trainer_speed,
             drafting: s.drafting,
             flat_workouts: s.flat_workouts,
+            ease_low_cadence: s.ease_low_cadence,
         };
         self.ride.gear = self.gears_on().then(|| crate::gears::clamp(s.gear));
         let route = &self.routes[self.route_idx];

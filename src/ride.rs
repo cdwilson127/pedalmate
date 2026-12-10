@@ -206,6 +206,9 @@ pub struct Physics {
     /// whatever the road does) as if the road were flat: speed and distance
     /// ignore the hills (their climbing never counts; see `update`).
     pub flat_workouts: bool,
+    /// Where the trainer holds a power (ERG), ease it while your cadence
+    /// is low, so you don't grind to a stop (see `CadenceEase`).
+    pub ease_low_cadence: bool,
 }
 
 /// The share of air drag saved riding `gap` metres behind another rider:
@@ -846,6 +849,7 @@ impl Ride {
         let erg = |w: f32| Control::Erg(w.round().clamp(0.0, 2000.0) as u16);
         // Where the trainer holds a power for you, a low cadence eases it.
         let holds_power = running
+            && phys.ease_low_cadence
             && match self.mode {
                 Mode::Workout => matches!(self.target(), Some((_, false))),
                 Mode::HeartRate => true,
@@ -1222,6 +1226,7 @@ mod tests {
             trainer_speed: true,
             drafting: true,
             flat_workouts: false,
+            ease_low_cadence: true,
         }
     }
 
@@ -1370,6 +1375,21 @@ mod tests {
         assert!((w as f32 - want).abs() <= 3.0, "{w} vs {want}");
         let eased = ride.eased_watts(250.0).unwrap();
         assert!((eased - want).abs() <= 3.0, "{eased} vs {want}");
+
+        // With the setting off, the trainer holds the target however slow
+        // the pedals.
+        let off = Physics {
+            ease_low_cadence: false,
+            ..phys()
+        };
+        for _ in 0..(10 * 20) {
+            if let Some(c) = ride.update(0.05, at(40.0), r, off, 250.0, 0.5, true) {
+                last = Some(c);
+            }
+        }
+        let target = ride.target_watts(250.0).unwrap();
+        assert_eq!(last, Some(Control::Erg(target as u16)));
+        assert_eq!(ride.eased_watts(250.0), None);
 
         // A free ride follows the road, and the gears already follow your
         // cadence: neither is eased.

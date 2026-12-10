@@ -574,6 +574,21 @@ impl App {
                     .changed()
                 },
             );
+            changed |= row(
+                ui,
+                "Low cadence",
+                "Holding a power, the trainer pushes harder on each pedal stroke as your \
+                 legs slow, until you grind to a stop. With this on, below 55 rpm (or 10 rpm \
+                 under a slower cadence the workout asks for) the power eases so each stroke \
+                 is no harder, and comes back over a few seconds as you spin up.",
+                |ui| {
+                    ui.checkbox(
+                        &mut s.ease_low_cadence,
+                        "Ease the power when your cadence drops",
+                    )
+                    .changed()
+                },
+            );
         });
         card_tip(
             ui,
