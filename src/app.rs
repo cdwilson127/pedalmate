@@ -262,6 +262,9 @@ pub struct App {
     picking: Option<std::sync::mpsc::Receiver<Result<Option<std::path::PathBuf>, String>>>,
     /// "Keep riding" was chosen: this ride finishes when you say.
     keep_riding: bool,
+    /// The ride just finished, kept for a short while so a Finish pressed
+    /// by mistake can be taken back (Resume).
+    finished: Option<recording::Finished>,
     /// Where along the route the ride was last frame, to see the finish
     /// line crossed.
     last_route_pos: f64,
@@ -431,6 +434,7 @@ impl App {
             auto_finish: None,
             picking: None,
             keep_riding: false,
+            finished: None,
             awake: Default::default(),
             last_route_pos: 0.0,
             land_cover: 1.0,
@@ -785,14 +789,15 @@ impl App {
     }
 
     /// Swap in a new ride, keeping whoever you were riding with.
-    fn replace_ride(&mut self, mut ride: Ride) {
+    /// Put a new ride in place of this one, and give back the old one.
+    fn replace_ride(&mut self, mut ride: Ride) -> Ride {
         ride.companion = self.ride.companion.as_ref().map(ride::Companion::restarted);
         ride.hr_control.target_bpm = self.ride.hr_control.target_bpm;
-        self.ride = ride;
         self.seg_tracker.reset();
         self.ride_efforts.clear();
         self.seg_flash = None;
         self.ride_simulated = false;
+        std::mem::replace(&mut self.ride, ride)
     }
 
     // ------------------------------------------------------------------
@@ -1222,6 +1227,7 @@ impl eframe::App for App {
                 .start_land(&self.routes[self.route_idx], d, s.camera);
         }
         self.check_auto_finish();
+        self.check_resume_window();
         self.check_picked_file();
         self.pump_icu();
         self.pump_strava();
@@ -1276,6 +1282,8 @@ impl eframe::App for App {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        // A ride finished just before: its uploads go now.
+        self.settle_finish();
         // Never lose a ride by closing the window.
         if self.ride_active() && self.ride.samples.len() >= 10 {
             self.finish_ride();
@@ -1376,6 +1384,7 @@ impl App {
         });
         self.modals(&ctx);
         self.auto_finish_card(&ctx);
+        self.resume_card(&ctx);
 
         if let Some((msg, at)) = &self.toast {
             if at.elapsed().as_secs_f32() < 4.0 {

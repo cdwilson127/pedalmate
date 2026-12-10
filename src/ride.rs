@@ -601,6 +601,13 @@ impl Ride {
         self.state = State::Running;
     }
 
+    /// Bring back a ride that was finished: paused where it stopped, its
+    /// trainer command sent afresh (the trainer was set flat on Finish).
+    pub fn resume(&mut self) {
+        self.state = State::Paused;
+        self.last_sent = None;
+    }
+
     /// Advance the ride by `dt` seconds. Returns a trainer command when one
     /// needs to be sent.
     #[allow(clippy::too_many_arguments)]
