@@ -386,6 +386,42 @@ impl App {
                                         },
                                     );
                                 }
+                                if let Some(g) = s.ftp_suggestion {
+                                    let f = g.ftp;
+                                    let from = if g.secs == 3600 {
+                                        format!("Your best hour on this ride was {:.0} W.", g.watts)
+                                    } else {
+                                        format!(
+                                            "95% of your best 20 minutes on this ride ({:.0} W).",
+                                            g.watts
+                                        )
+                                    };
+                                    let set = (self.store.settings.ftp - f).abs() < 0.5;
+                                    let now = if set {
+                                        format!("Your FTP is {f:.0} W now, up from {:.0} W.", g.was)
+                                    } else {
+                                        format!(
+                                            "It is set to {:.0} W now. Zones and workout targets \
+                                             follow your FTP.",
+                                            self.store.settings.ftp
+                                        )
+                                    };
+                                    news_card(
+                                        ui,
+                                        &format!("Your FTP looks higher: {f:.0} W"),
+                                        &format!("{from} {now}"),
+                                        |ui| {
+                                            if !set
+                                                && ui
+                                                    .button(format!("Set my FTP to {f:.0} W"))
+                                                    .clicked()
+                                            {
+                                                self.store.settings.ftp = f;
+                                                self.mark_dirty();
+                                            }
+                                        },
+                                    );
+                                }
                                 if let Some(t) = s.lthr_estimate {
                                     let set = &self.store.settings;
                                     let now = if set.lthr > 0.0 {

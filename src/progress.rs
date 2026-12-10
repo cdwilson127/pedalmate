@@ -13,6 +13,40 @@ pub struct FtpEntry {
     pub ftp: f32,
 }
 
+/// A higher FTP than the one set, read from a ride's power curve.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct FtpSuggestion {
+    /// The suggested FTP, whole watts.
+    pub ftp: f32,
+    /// The effort it comes from: 1200 (95% of the best 20 minutes) or 3600
+    /// (the best hour).
+    pub secs: u32,
+    /// Average power of that effort.
+    pub watts: f32,
+    /// The FTP set when the ride was saved.
+    pub was: f32,
+}
+
+/// What a ride's best 20 minutes and best hour say about FTP: 95% of the
+/// best 20 minutes (as the 20 minute test reads it), or the best hour if
+/// that is higher. Only a rise is suggested, of at least 1% and 2 W: one
+/// ride that isn't flat out says nothing about FTP having fallen.
+pub fn suggest_ftp(best: &[(u32, f32)], ftp: f32) -> Option<FtpSuggestion> {
+    let at = |secs| best.iter().find(|(s, _)| *s == secs).map(|&(_, w)| w);
+    let twenty = at(1200).map(|w| (1200, w, (w * 0.95).round()));
+    let hour = at(3600).map(|w| (3600, w, w.round()));
+    let (secs, watts, est) = [twenty, hour]
+        .into_iter()
+        .flatten()
+        .max_by(|a, b| a.2.total_cmp(&b.2))?;
+    (est - ftp >= (ftp * 0.01).max(2.0)).then_some(FtpSuggestion {
+        ftp: est,
+        secs,
+        watts,
+        was: ftp,
+    })
+}
+
 /// Best average power for each power-curve duration the ride is long enough for.
 pub fn best_curve(samples: &[Sample]) -> Vec<(u32, f32)> {
     let p: Vec<f32> = samples.iter().map(|s| s.power).collect();
@@ -155,6 +189,38 @@ mod tests {
     use super::*;
     use chrono::{Local, TimeZone};
 
+    #[test]
+    fn a_hard_twenty_minutes_suggests_a_higher_ftp() {
+        let best = [(300, 320.0), (1200, 276.0), (1800, 262.0)];
+        let s = suggest_ftp(&best, 250.0).unwrap();
+        assert_eq!((s.ftp, s.secs, s.watts, s.was), (262.0, 1200, 276.0, 250.0));
+        // Already set to it, or near enough: nothing to suggest.
+        assert_eq!(suggest_ftp(&best, 262.0), None);
+        assert_eq!(suggest_ftp(&best, 260.0), None);
+        // A lower FTP is never suggested.
+        assert_eq!(suggest_ftp(&best, 300.0), None);
+        // Under 20 minutes says nothing.
+        assert_eq!(suggest_ftp(&[(600, 300.0)], 200.0), None);
+    }
+
+    #[test]
+    fn a_hard_hour_beats_its_twenty_minutes() {
+        // Evenly paced: the hour reads higher than 95% of the 20 minutes.
+        let best = [(1200, 270.0), (3600, 262.0)];
+        let s = suggest_ftp(&best, 240.0).unwrap();
+        assert_eq!((s.ftp, s.secs), (262.0, 3600));
+    }
+
+    #[test]
+    fn a_small_rise_needs_one_percent_and_two_watts() {
+        // 95% of 200 is 190: 188 rises 2 W (just), 189 rises 1 W.
+        assert!(suggest_ftp(&[(1200, 200.0)], 188.0).is_some());
+        assert!(suggest_ftp(&[(1200, 200.0)], 189.0).is_none());
+        // At 400 W, 1% is 4 W.
+        assert!(suggest_ftp(&[(1200, 425.0)], 400.0).is_some()); // 404
+        assert!(suggest_ftp(&[(1200, 423.0)], 400.0).is_none()); // 402
+    }
+
     fn ride(date: NaiveDate, secs: f32, tss: f32, best: Vec<(u32, f32)>) -> Summary {
         Summary {
             start: Local
@@ -173,6 +239,7 @@ mod tests {
             avg_cadence: None,
             file: String::new(),
             ftp_estimate: None,
+            ftp_suggestion: None,
             lthr_estimate: None,
             hr_zones: vec![],
             power_zones: vec![],
