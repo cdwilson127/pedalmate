@@ -2639,7 +2639,13 @@ impl GlState {
             // The ground and road, and the clouds (in the sky, mirrored in
             // the water and their shadows), read their noise from a texture.
             let noise_tex = format!("#define NOISE_TEX\n#define NOISE_SIZE {NOISE_SIZE}.0\n");
-            self.compile(gl, "sky", &[SCREEN_VS], &[&noise_tex, NOISE, LIGHT, SKY_FS], &[])?;
+            self.compile(
+                gl,
+                "sky",
+                &[SCREEN_VS],
+                &[&noise_tex, NOISE, LIGHT, SKY_FS],
+                &[],
+            )?;
             self.compile(
                 gl,
                 "cloud_map",
