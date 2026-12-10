@@ -2573,9 +2573,8 @@ fn grass_block(x: f32, z: f32, patch: f32) -> usize {
 /// the highest its grass can stand (`heights`: the ground's lowest and
 /// highest over a box x0, x1, z0, z1, if known; if not, the block is
 /// kept), and kept unless it lies wholly beyond one side of the view or
-/// behind the camera; and how far each block's middle is from the camera
-/// across the ground (its nearest piece, where it wraps).
-fn grass_blocks_seen(
+/// behind the camera.
+fn grass_blocks_in_view(
     vp: &M4,
     cam: V3,
     fwd: V3,
@@ -2583,7 +2582,7 @@ fn grass_blocks_seen(
     pinned: (f32, f32),
     patch: f32,
     heights: impl Fn(f32, f32, f32, f32) -> Option<(f32, f32)>,
-) -> (Vec<bool>, Vec<f32>) {
+) -> Vec<bool> {
     let row = |i: usize| [vp[i], vp[4 + i], vp[8 + i], vp[12 + i]];
     let (r0, r1, r3) = (row(0), row(1), row(3));
     let plane = |r: [f32; 4], k: f32| {
@@ -2619,17 +2618,10 @@ fn grass_blocks_seen(
         }
     };
     let mut seen = vec![false; GRASS_GRID * GRASS_GRID];
-    let mut far = vec![f32::MAX; GRASS_GRID * GRASS_GRID];
     for (k, s) in seen.iter_mut().enumerate() {
         let (i, j) = (k % GRASS_GRID, k / GRASS_GRID);
         let xs = spans(i as f32 * side, pinned.0, centre.0);
         let zs = spans(j as f32 * side, pinned.1, centre.1);
-        for &(x0, x1) in &xs {
-            for &(z0, z1) in &zs {
-                let d = (0.5 * (x0 + x1) - cam[0]).hypot(0.5 * (z0 + z1) - cam[2]);
-                far[k] = far[k].min(d);
-            }
-        }
         *s = xs.iter().any(|&(x0, x1)| {
             zs.iter().any(|&(z0, z1)| {
                 // Tufts stand on the ground (raised up to 0.27 m beside the
@@ -2651,32 +2643,7 @@ fn grass_blocks_seen(
             })
         });
     }
-    (seen, far)
-}
-
-/// Where whole blocks of grass out of view are skipped
-/// (`VELOFORGE_GRASS_SKIP=off`, `blades` or `both`, to compare): nowhere,
-/// in drawing the blades only, or in the tuft pass too.
-#[derive(Clone, Copy, PartialEq)]
-enum GrassSkip {
-    Off,
-    Blades,
-    Both,
-}
-fn grass_skip() -> GrassSkip {
-    static SKIP: std::sync::OnceLock<GrassSkip> = std::sync::OnceLock::new();
-    *SKIP.get_or_init(|| match std::env::var("VELOFORGE_GRASS_SKIP").as_deref() {
-        Ok("off") => GrassSkip::Off,
-        Ok("both") => GrassSkip::Both,
-        _ => GrassSkip::Blades,
-    })
-}
-
-/// `VELOFORGE_GRASS_ORDER=near`: grass drawn block by block, nearest
-/// first, to compare.
-fn grass_nearest_first() -> bool {
-    static NEAR: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *NEAR.get_or_init(|| std::env::var("VELOFORGE_GRASS_ORDER").is_ok_and(|v| v == "near"))
+    seen
 }
 
 /// The runs of tufts to draw: the blocks `seen`, neighbours in a row
@@ -5635,48 +5602,18 @@ impl GlState {
                         )?;
                         Some((r.0 as f32, r.1 as f32))
                     };
-                    let skip = grass_skip();
-                    let (mut seen, far) =
-                        grass_blocks_seen(&f.vp, f.cam, f.fwd, centre, pinned, patch, heights);
-                    if skip == GrassSkip::Off {
-                        seen.fill(true);
-                    }
-                    let nearest = grass_nearest_first();
-                    let mut order: Vec<usize> = (0..seen.len()).filter(|&k| seen[k]).collect();
-                    order.sort_by(|&a, &b| far[a].total_cmp(&far[b]));
+                    let seen =
+                        grass_blocks_in_view(&f.vp, f.cam, f.fwd, centre, pinned, patch, heights);
                     for t in set {
-                        let these = if nearest {
-                            // Block by block, nearest first, so blades
-                            // behind nearer ones fail the depth test.
-                            order
-                                .iter()
-                                .map(|&k| (t.blocks[k], t.blocks[k + 1] - t.blocks[k]))
-                                .filter(|r| r.1 > 0)
-                                .collect()
-                        } else {
-                            grass_runs(&t.blocks, &seen)
-                        };
-                        let all = [(0, t.draw.instances)];
-                        let pass: &[(i32, i32)] = if skip == GrassSkip::Both {
-                            &these
-                        } else {
-                            &all
-                        };
+                        // Every tuft, in one go: the pass in pieces (block
+                        // by block) cost more than it saved.
                         gl.bind_vertex_array(Some(t.seeds_vao));
-                        for &(first, n) in pass {
-                            // What the pass works out for a tuft goes to its
-                            // own place, as when all are worked out.
-                            gl.bind_buffer_range(
-                                glow::TRANSFORM_FEEDBACK_BUFFER,
-                                0,
-                                t.draw.ibo,
-                                first * TUFT_FLOATS as i32 * 4,
-                                n * TUFT_FLOATS as i32 * 4,
-                            );
-                            gl.begin_transform_feedback(glow::POINTS);
-                            gl.draw_arrays(glow::POINTS, first, n);
-                            gl.end_transform_feedback();
-                        }
+                        gl.bind_buffer_base(glow::TRANSFORM_FEEDBACK_BUFFER, 0, t.draw.ibo);
+                        gl.begin_transform_feedback(glow::POINTS);
+                        gl.draw_arrays(glow::POINTS, 0, t.draw.instances);
+                        gl.end_transform_feedback();
+                        // Only the blades of blocks in view are drawn.
+                        let these = grass_runs(&t.blocks, &seen);
                         runs.push(these);
                     }
                 }
@@ -6434,7 +6371,7 @@ mod tests {
                 let ground =
                     |x: f32, z: f32| cam[1] - 4.0 + 2.0 * (x * 0.05).sin() * (z * 0.07).cos();
                 let heights = |_: f32, _: f32, _: f32, _: f32| Some((cam[1] - 6.0, cam[1] - 2.0));
-                let seen = grass_blocks_seen(&vp, cam, fwd, centre, pinned, patch, heights).0;
+                let seen = grass_blocks_in_view(&vp, cam, fwd, centre, pinned, patch, heights);
                 blocks += seen.len();
                 skipped += seen.iter().filter(|s| !**s).count();
                 for _ in 0..4000 {
