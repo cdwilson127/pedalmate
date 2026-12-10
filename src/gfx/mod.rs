@@ -2099,15 +2099,18 @@ const MARK_END: usize = 3;
 
 /// Stages of a frame timed on the GPU: shadows, trees and objects, ground
 /// and road (with the mountains), grass, the rest of the scene (shadow
-/// blobs, sky, water, rain), and the finishing pass in four: resolving the
-/// smoothed scene, the blur pyramid (glow and frosted glass), the light
-/// shafts, and combining it all onto the screen.
-pub const STAGES: usize = 9;
+/// blobs), the sky, the water (with its copy of the scene, and rain), and
+/// the finishing pass in four: resolving the smoothed scene, the blur
+/// pyramid (glow and frosted glass), the light shafts, and combining it all
+/// onto the screen.
+pub const STAGES: usize = 11;
+pub const STAGE_SKY: usize = 5;
+pub const STAGE_WATER: usize = 6;
 /// The first of the finishing pass's stages.
-pub const STAGE_FINISHING: usize = 5;
-const STAGE_BLUR: usize = 6;
-const STAGE_RAYS: usize = 7;
-const STAGE_COMBINE: usize = 8;
+pub const STAGE_FINISHING: usize = 7;
+const STAGE_BLUR: usize = 8;
+const STAGE_RAYS: usize = 9;
+const STAGE_COMBINE: usize = 10;
 
 /// GPU timer queries for the stages of a frame, a few frames deep so
 /// results are read without waiting for the GPU.
@@ -5324,6 +5327,7 @@ impl GlState {
 
             // Sky: after everything solid, so it is worked out only where it
             // shows. It sits at the far end of the depth range, behind all.
+            self.time_stage(gl, STAGE_SKY);
             gl.depth_mask(false);
             self.common(gl, "sky", f);
             let p = self.programs.get_mut("sky").unwrap();
@@ -5333,6 +5337,7 @@ impl GlState {
             gl.depth_mask(true);
 
             // Water sees what lies beneath it through a copy of the scene so far.
+            self.time_stage(gl, STAGE_WATER);
             let water = self
                 .water
                 .as_ref()

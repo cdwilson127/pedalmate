@@ -222,11 +222,12 @@ impl Bench {
             let avg = |i: usize| self.gpu.iter().map(|g| g[i]).sum::<f32>() / k;
             let st: Vec<f32> = (0..crate::gfx::STAGES).map(avg).collect();
             let all: f32 = st.iter().sum();
-            let scene = st[1] + st[2] + st[3] + st[4];
+            let scene: f32 = st[1..crate::gfx::STAGE_FINISHING].iter().sum();
             let fin = &st[crate::gfx::STAGE_FINISHING..];
             out += &format!(
                 "Graphics card time per frame: {all:.1} ms (shadows {:.1}, scene {scene:.1}, finishing {:.1})\n\
-                 The scene: trees and objects {:.1}, ground and road {:.1}, grass {:.1}, sky, water and the rest {:.1}\n\
+                 The scene: trees and objects {:.1}, ground and road {:.1}, grass {:.1}, sky {:.1}, water {:.1}, \
+                 the rest {:.1}\n\
                  Finishing: resolving the smoothed scene {:.1}, glow and glass blur {:.1}, light shafts {:.1}, \
                  combining onto the screen {:.1}\n\
                  Graphics card busy: {:.0}% at 30 fps, {:.0}% at 60 fps\n",
@@ -235,6 +236,8 @@ impl Bench {
                 st[1],
                 st[2],
                 st[3],
+                st[crate::gfx::STAGE_SKY],
+                st[crate::gfx::STAGE_WATER],
                 st[4],
                 fin[0],
                 fin[1],
@@ -288,12 +291,15 @@ impl Bench {
             for (what, unit, v) in rows {
                 out += &format!(
                     "{what} ({unit}): {:.1} (shadows {:.1}, trees and objects {:.1}, \
-                     ground and road {:.1}, grass {:.1}, sky, water and the rest {:.1}, finishing {:.1})\n",
+                     ground and road {:.1}, grass {:.1}, sky {:.1}, water {:.1}, the rest {:.1}, \
+                     finishing {:.1})\n",
                     v.iter().sum::<f64>(),
                     v[0],
                     v[1],
                     v[2],
                     v[3],
+                    v[crate::gfx::STAGE_SKY],
+                    v[crate::gfx::STAGE_WATER],
                     v[4],
                     v[crate::gfx::STAGE_FINISHING..].iter().sum::<f64>(),
                 );
