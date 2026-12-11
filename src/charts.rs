@@ -310,14 +310,16 @@ pub fn elevation_profile(
     }
 }
 
-/// Simple multi-series line chart with a shared y range.
+/// Simple multi-series line chart with a shared y range, a few values up
+/// the side and `x_labels` (point, text: a month, say) along the bottom.
 /// `hover`: the pointer, if over the chart; `describe` gives the label's
 /// title (a date, say) and any lines below the series' values for point `i`.
-#[allow(clippy::type_complexity)]
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
 pub fn lines(
     painter: &Painter,
     rect: Rect,
     series: &[(&str, Color32, Vec<f32>)],
+    x_labels: &[(usize, String)],
     bg: Color32,
     text: Color32,
     hover: Option<Pos2>,
@@ -343,19 +345,67 @@ pub fn lines(
         .iter()
         .flat_map(|s| s.2.iter().copied())
         .fold(10.0f32, f32::max);
-    let inner = rect.shrink2(eframe::egui::vec2(8.0, 20.0));
+    // Room for the values on the left and the labels along the bottom.
+    let inner = Rect::from_min_max(
+        rect.min + eframe::egui::vec2(36.0, 22.0),
+        rect.max - eframe::egui::vec2(10.0, 20.0),
+    );
     let x = |i: usize| inner.left() + i as f32 / (n - 1) as f32 * inner.width();
     let y = |v: f32| inner.bottom() - (v - lo) / (hi - lo) * inner.height();
-    if lo < 0.0 {
+    let small = FontId::proportional(11.0);
+    let axis_text = Color32::from_gray(140);
+    // A faint line at each round value, at most about four of them, and a
+    // brighter one at zero.
+    let step = [5.0, 10.0, 20.0, 25.0, 50.0, 100.0]
+        .into_iter()
+        .find(|s| (hi - lo) / s <= 4.0)
+        .unwrap_or(200.0);
+    let mut v = (lo / step).ceil() * step;
+    while v <= hi {
+        let zero = v == 0.0;
         painter.line_segment(
             [
-                Pos2::new(inner.left(), y(0.0)),
-                Pos2::new(inner.right(), y(0.0)),
+                Pos2::new(inner.left(), y(v)),
+                Pos2::new(inner.right(), y(v)),
             ],
-            Stroke::new(1.0, text.gamma_multiply(0.3)),
+            Stroke::new(
+                1.0,
+                if zero {
+                    text.gamma_multiply(0.3)
+                } else {
+                    Color32::from_white_alpha(14)
+                },
+            ),
         );
+        painter.text(
+            Pos2::new(inner.left() - 8.0, y(v)),
+            Align2::RIGHT_CENTER,
+            format!("{v:.0}"),
+            small.clone(),
+            axis_text,
+        );
+        v += step;
     }
-    let mut lx = rect.left() + 8.0;
+    // Each label starts at its point, with a faint line up the chart.
+    for (i, label) in x_labels {
+        if *i >= n {
+            continue;
+        }
+        let lx = x(*i);
+        let g = painter.layout_no_wrap(label.clone(), small.clone(), axis_text);
+        if lx + g.size().x > rect.right() - 4.0 {
+            continue;
+        }
+        painter.line_segment(
+            [
+                Pos2::new(lx, inner.top()),
+                Pos2::new(lx, inner.bottom() + 4.0),
+            ],
+            Stroke::new(1.0, Color32::from_white_alpha(14)),
+        );
+        painter.galley(Pos2::new(lx + 3.0, inner.bottom() + 4.0), g, axis_text);
+    }
+    let mut lx = inner.left();
     for (name, col, vals) in series {
         let pts: Vec<Pos2> = vals
             .iter()
@@ -901,13 +951,17 @@ pub fn ride_chart(
     hover_card(painter, rect, px, inner.top() + 18.0, &card);
 }
 
-/// Vertical bars with a label under each and a value above.
+/// Vertical bars with a label under each and a value above. With
+/// `last_unfinished`, the last bar is a period still going on (this week,
+/// say), drawn striped so it doesn't read as a poor one.
 /// `hover`: the pointer, if over the chart; `describe` gives the label's
 /// lines for bar `i`.
+#[allow(clippy::too_many_arguments)]
 pub fn bars(
     painter: &Painter,
     rect: Rect,
     items: &[(String, f32, String)],
+    last_unfinished: bool,
     color: Color32,
     bg: Color32,
     hover: Option<Pos2>,
@@ -954,7 +1008,11 @@ pub fn bars(
             } else {
                 color
             };
-            painter.rect_filled(r, 3.0, c);
+            if last_unfinished && i + 1 == items.len() {
+                unfinished_bar(painter, r, c);
+            } else {
+                painter.rect_filled(r, 3.0, c);
+            }
             painter.text(
                 Pos2::new(cx, r.top() - 3.0),
                 Align2::CENTER_BOTTOM,
@@ -997,6 +1055,30 @@ pub fn bars(
     }
 }
 
+/// A bar for a period still going on: faint, striped across, and outlined.
+fn unfinished_bar(painter: &Painter, r: Rect, c: Color32) {
+    painter.rect_filled(r, 3.0, c.gamma_multiply(0.22));
+    let clip = painter.with_clip_rect(r.intersect(painter.clip_rect()));
+    let gap = 6.0;
+    let mut x0 = r.left() - r.height();
+    while x0 < r.right() {
+        clip.line_segment(
+            [
+                Pos2::new(x0, r.bottom()),
+                Pos2::new(x0 + r.height(), r.top()),
+            ],
+            Stroke::new(1.5, c.gamma_multiply(0.7)),
+        );
+        x0 += gap;
+    }
+    painter.rect_stroke(
+        r,
+        3.0,
+        Stroke::new(1.0, c),
+        eframe::egui::StrokeKind::Inside,
+    );
+}
+
 /// A time along a chart's axis, written out so it can't be read as metres:
 /// "10 min", "1 h", "1 h 30".
 fn axis_time(secs: u32) -> String {
@@ -1008,10 +1090,12 @@ fn axis_time(secs: u32) -> String {
     }
 }
 
-/// A named power curve: (name, colour, (seconds, watts) points).
-pub type PowerCurveSeries<'a> = (&'a str, Color32, Vec<(u32, f32)>);
+/// A named power curve: (name, colour, dashed, (seconds, watts) points).
+pub type PowerCurveSeries<'a> = (&'a str, Color32, bool, Vec<(u32, f32)>);
 
-/// Power curve on a logarithmic duration axis: `curves` are (name, colour, points).
+/// Power curve on a logarithmic duration axis: `curves` are (name, colour,
+/// dashed, points). Later curves are drawn over earlier ones, so a dashed
+/// one after a solid one still shows where the two are the same.
 pub fn power_curve(
     painter: &Painter,
     rect: Rect,
@@ -1024,7 +1108,7 @@ pub fn power_curve(
     let inner = rect.shrink2(eframe::egui::vec2(46.0, 26.0));
     let pts: Vec<f32> = curves
         .iter()
-        .flat_map(|c| c.2.iter().map(|p| p.1))
+        .flat_map(|c| c.3.iter().map(|p| p.1))
         .collect();
     if pts.is_empty() {
         painter.text(
@@ -1097,26 +1181,41 @@ pub fn power_curve(
         FontId::proportional(11.0),
         crate::theme::measure::POWER,
     );
-    // Back to front, so the first curve stays on top where they meet.
-    for (_, col, points) in curves.iter().rev() {
+    let draw = |line: Vec<Pos2>, col: Color32, dashed: bool| {
+        if dashed {
+            painter.extend(Shape::dashed_line(&line, Stroke::new(2.0, col), 7.0, 5.0));
+        } else {
+            // A little wider, so it edges a dashed line drawn over it.
+            painter.add(Shape::line(line, Stroke::new(3.0, col)));
+        }
+    };
+    for (_, col, dashed, points) in curves {
         if points.len() > 1 {
             let line: Vec<Pos2> = points.iter().map(|&(s, w)| Pos2::new(x(s), y(w))).collect();
-            painter.add(Shape::line(line, Stroke::new(2.2, *col)));
+            draw(line, *col, *dashed);
         }
         for &(s, w) in points {
-            painter.circle_filled(Pos2::new(x(s), y(w)), 3.0, *col);
+            let r = if *dashed { 2.2 } else { 3.0 };
+            painter.circle_filled(Pos2::new(x(s), y(w)), r, *col);
         }
     }
-    let mut lx = rect.left() + 10.0;
-    for (name, col, _) in curves {
+    // The key: a short stretch of each line, then its name.
+    let mut lx = inner.left();
+    for (name, col, dashed, _) in curves {
+        let ly = rect.top() + 13.0;
+        draw(
+            vec![Pos2::new(lx, ly), Pos2::new(lx + 24.0, ly)],
+            *col,
+            *dashed,
+        );
         let r = painter.text(
-            Pos2::new(lx, rect.top() + 6.0),
-            Align2::LEFT_TOP,
+            Pos2::new(lx + 30.0, ly),
+            Align2::LEFT_CENTER,
             *name,
             FontId::proportional(12.0),
             *col,
         );
-        lx = r.right() + 16.0;
+        lx = r.right() + 18.0;
     }
     // Under the pointer: the nearest duration, each curve's best there.
     let Some(at) = hover.filter(|p| inner.expand(12.0).contains(*p)) else {
@@ -1125,7 +1224,7 @@ pub fn power_curve(
     let Some(secs) = crate::progress::CURVE_SECS
         .iter()
         .copied()
-        .filter(|s| curves.iter().any(|c| c.2.iter().any(|p| p.0 == *s)))
+        .filter(|s| curves.iter().any(|c| c.3.iter().any(|p| p.0 == *s)))
         .min_by(|a, b| (x(*a) - at.x).abs().total_cmp(&(x(*b) - at.x).abs()))
     else {
         return;
@@ -1136,7 +1235,7 @@ pub fn power_curve(
         Stroke::new(1.0, Color32::from_white_alpha(90)),
     );
     let mut lines = vec![(duration_label(secs), Color32::from_gray(200))];
-    for (name, col, points) in curves {
+    for (name, col, _, points) in curves {
         if let Some(&(_, w)) = points.iter().find(|p| p.0 == secs) {
             painter.circle_filled(Pos2::new(px, y(w)), 5.0, *col);
             let share = if ftp > 0.0 {

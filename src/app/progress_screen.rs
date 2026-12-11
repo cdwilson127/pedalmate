@@ -203,12 +203,25 @@ impl App {
                 } else {
                     vec![
                         ("Fitness", theme::measure::LOAD, fit.ctl[skip..].to_vec()),
-                        ("Fatigue", theme::measure::WORK, fit.atl[skip..].to_vec()),
+                        ("Fatigue", theme::measure::FATIGUE, fit.atl[skip..].to_vec()),
                         ("Form", theme::TEXT, fit.tsb[skip..].to_vec()),
                     ]
                 };
                 // Point i is `days - i` days before today.
                 let days = fit.ctl.len() - 1 - skip;
+                let day = |i: usize| today - Duration::days((days - i) as i64);
+                // Along the bottom: each month as it starts, or each Monday
+                // where the chart is too short to start two months.
+                let mut x_labels: Vec<(usize, String)> = (0..=days)
+                    .filter(|&i| day(i).day() == 1)
+                    .map(|i| (i, day(i).format("%b").to_string()))
+                    .collect();
+                if x_labels.len() < 2 {
+                    x_labels = (0..=days)
+                        .filter(|&i| day(i).weekday() == chrono::Weekday::Mon)
+                        .map(|i| (i, day(i).format("%-d %b").to_string()))
+                        .collect();
+                }
                 let describe = |i: usize| {
                     let day = today - Duration::days((days - i) as i64);
                     let rides: Vec<String> = history
@@ -222,6 +235,7 @@ impl App {
                     ui.painter(),
                     r,
                     &series,
+                    &x_labels,
                     theme::WELL,
                     Color32::from_gray(160),
                     resp.hover_pos(),
@@ -252,7 +266,11 @@ impl App {
                     ui.allocate_exact_size(Vec2::new(ui.available_width(), 200.0), Sense::hover());
                 let describe = |i: usize| {
                     let (start, t) = &weeks[i];
-                    let mut lines = vec![format!("Week of {}", start.format("%-d %B"))];
+                    let mut lines = vec![if i + 1 == weeks.len() {
+                        "This week so far".to_string()
+                    } else {
+                        format!("Week of {}", start.format("%-d %B"))
+                    }];
                     if t.rides == 0 {
                         lines.push("No rides".to_string());
                     } else {
@@ -276,6 +294,8 @@ impl App {
                     ui.painter(),
                     r,
                     &items,
+                    // The last week is this one, still going on.
+                    true,
                     theme::measure::TIME,
                     theme::WELL,
                     resp.hover_pos(),
@@ -380,8 +400,8 @@ impl App {
         panel(
             ui,
             "Power curve",
-            "Your best power for each duration, from all your rides (bright) and from the \
-             last six weeks (darker).",
+            "Your best power for each duration, from all your rides (solid line) and from \
+             the last six weeks (dashed).",
             "",
             |ui| {
                 let (r, resp) =
@@ -390,10 +410,14 @@ impl App {
                     ui.painter(),
                     r,
                     &[
-                        ("All time", theme::measure::POWER, all.clone()),
+                        ("All time", theme::measure::POWER, false, all.clone()),
                         (
                             "Last 6 weeks",
-                            theme::measure::POWER.gamma_multiply(0.5),
+                            // Darker, and solid (not see-through), so its
+                            // dashes show over the bright line where the
+                            // two are the same.
+                            theme::WELL.lerp_to_gamma(theme::measure::POWER, 0.55),
+                            true,
                             recent.clone(),
                         ),
                     ],
@@ -546,6 +570,21 @@ impl App {
             );
             return;
         }
+        // Every card's columns start at the same place: the first as wide
+        // as the longest climb or lap in any card, the rest sharing what is
+        // left.
+        let font = egui::TextStyle::Body.resolve(ui.style());
+        let width = |t: String| {
+            ui.painter()
+                .layout_no_wrap(t, font.clone(), Color32::WHITE)
+                .size()
+                .x
+        };
+        let name_w = routes
+            .iter()
+            .flat_map(|r| crate::segment::for_route(r))
+            .map(|seg| width(seg.name.clone()) + 8.0 + width(seg.describe(units)))
+            .fold(0.0f32, f32::max);
         let card = |ui: &mut egui::Ui, route: &route::Route| {
             let efforts: Vec<&crate::segment::Effort> = self
                 .store
@@ -556,43 +595,85 @@ impl App {
             let name = units.route_name(&route.name);
             let (title, detail) = name.split_once(" · ").unwrap_or((&name, ""));
             panel(ui, title, "", detail, |ui| {
-                egui::Grid::new(("records", route.id.as_str()))
-                    .striped(true)
-                    .num_columns(5)
-                    .spacing([22.0, 7.0])
-                    .min_col_width((ui.available_width() - 4.0 * 22.0) / 6.0)
-                    .show(ui, |ui| {
-                        for h in ["", "Best", "Power", "When", "Ridden"] {
-                            ui.label(RichText::new(h).color(theme::TEXT_FAINT));
-                        }
-                        ui.end_row();
-                        for seg in crate::segment::for_route(route) {
-                            let Some(best) =
-                                crate::segment::best(&self.store.efforts, &route.id, &seg.key)
-                            else {
-                                continue;
-                            };
-                            let count = efforts.iter().filter(|e| e.key == seg.key).count();
-                            ui.horizontal(|ui| {
-                                ui.label(&seg.name);
-                                ui.label(
-                                    RichText::new(seg.describe(units)).color(theme::TEXT_FAINT),
-                                );
-                            });
-                            ui.label(
-                                RichText::new(fmt_time(best.secs))
-                                    .strong()
-                                    .color(theme::TEXT),
-                            );
-                            ui.label(format!("{:.0} W", best.avg_power));
-                            ui.label(best.date.format("%-d %b %Y").to_string());
-                            ui.label(match count {
-                                1 => "once".to_string(),
-                                n => format!("{n} times"),
-                            });
-                            ui.end_row();
-                        }
-                    });
+                let pad = 10.0;
+                let w = ui.available_width();
+                let first = (name_w + 28.0).min(w * 0.45);
+                let rest = ((w - 2.0 * pad - first) / 4.0).max(0.0);
+                let col_x = |c: usize| {
+                    pad + if c == 0 {
+                        0.0
+                    } else {
+                        first + rest * (c - 1) as f32
+                    }
+                };
+                let row = |ui: &mut egui::Ui, h: f32, stripe: bool, cells: &[(String, Color32)]| {
+                    let (r, _) = ui.allocate_exact_size(Vec2::new(w, h), Sense::hover());
+                    let p = ui.painter();
+                    if stripe {
+                        p.rect_filled(r, 6.0, ui.visuals().faint_bg_color);
+                    }
+                    let mut x = r.left() + col_x(0);
+                    for (c, (t, colour)) in cells.iter().enumerate() {
+                        // The first column's two parts: the name, then its
+                        // length and grade.
+                        let at = match c {
+                            0 => x,
+                            1 => x + 8.0,
+                            c => r.left() + col_x(c - 1),
+                        };
+                        let g = p.text(
+                            Pos2::new(at, r.center().y),
+                            egui::Align2::LEFT_CENTER,
+                            t,
+                            font.clone(),
+                            *colour,
+                        );
+                        x = g.right();
+                    }
+                };
+                let faint = |t: &str| (t.to_string(), theme::TEXT_FAINT);
+                row(
+                    ui,
+                    24.0,
+                    false,
+                    &[
+                        faint(""),
+                        faint(""),
+                        faint("Best"),
+                        faint("Power"),
+                        faint("When"),
+                        faint("Ridden"),
+                    ],
+                );
+                let mut k = 0;
+                for seg in crate::segment::for_route(route) {
+                    let Some(best) = crate::segment::best(&self.store.efforts, &route.id, &seg.key)
+                    else {
+                        continue;
+                    };
+                    let count = efforts.iter().filter(|e| e.key == seg.key).count();
+                    let text = ui.visuals().text_color();
+                    row(
+                        ui,
+                        30.0,
+                        k % 2 == 0,
+                        &[
+                            (seg.name.clone(), theme::TEXT),
+                            faint(&seg.describe(units)),
+                            (fmt_time(best.secs), theme::TEXT),
+                            (format!("{:.0} W", best.avg_power), text),
+                            (best.date.format("%-d %b %Y").to_string(), text),
+                            (
+                                match count {
+                                    1 => "once".to_string(),
+                                    n => format!("{n} times"),
+                                },
+                                text,
+                            ),
+                        ],
+                    );
+                    k += 1;
+                }
             });
         };
         if ui.available_width() > 1100.0 {
