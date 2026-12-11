@@ -39,6 +39,10 @@ impl Status {
     }
 }
 
+/// The width the Home setup bar's choices need in one row with the kind
+/// of ride as segments; narrower, the kind of ride is a menu.
+const WIDE_SETUP: f32 = 960.0;
+
 /// How fresh or tired the form figure says you are.
 fn form_word(tsb: f32) -> &'static str {
     match tsb {
@@ -122,28 +126,28 @@ impl App {
                             });
                             return;
                         }
-                        // The choices and a line saying what is set up on
-                        // the left; a big Ride button on the right.
+                        // The choices on the left, in one row (the picture
+                        // above says what they set up); the Ride button on the
+                        // right starts it. On a narrow window the kind of ride
+                        // is a menu rather than a row of segments.
                         ui.horizontal(|ui| {
-                            let left = (ui.available_width() - 150.0).max(200.0);
+                            let left = (ui.available_width() - 140.0).max(200.0);
+                            let compact = left < WIDE_SETUP;
                             ui.allocate_ui_with_layout(
                                 Vec2::new(left, 0.0),
-                                egui::Layout::top_down(egui::Align::LEFT),
+                                // Narrower than the narrowest row (the
+                                // smallest window), the row wraps.
+                                egui::Layout::left_to_right(egui::Align::Center)
+                                    .with_main_wrap(true),
                                 |ui| {
-                                    ui.horizontal_wrapped(|ui| {
-                                        ui.spacing_mut().item_spacing.x = 6.0;
-                                        self.ride_setup(ui);
-                                    });
-                                    ui.add_space(6.0);
-                                    ui.label(
-                                        RichText::new(self.setup_summary()).color(theme::TEXT_DIM),
-                                    );
+                                    ui.spacing_mut().item_spacing.x = 6.0;
+                                    self.ride_setup(ui, compact);
                                 },
                             );
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
-                                    if big_play_button(ui, "Ride", Vec2::new(132.0, 56.0))
+                                    if big_play_button(ui, "Ride", Vec2::new(124.0, 46.0))
                                         .on_hover_text("Open the ride and start it")
                                         .clicked()
                                     {
@@ -221,28 +225,11 @@ impl App {
         }
     }
 
-    /// The ride as set up, in a line: its kind and route.
-    fn setup_summary(&self) -> String {
-        let what = match self.ride.mode {
-            Mode::Workout => self
-                .ride
-                .workout
-                .as_ref()
-                .map_or("Workout".to_string(), |w| w.name.clone()),
-            Mode::Route => "Free ride: the trainer follows the road".to_string(),
-            Mode::Slope => "Slope: a gradient you choose".to_string(),
-            Mode::HeartRate => "Heart rate ride: the trainer holds your heart rate".to_string(),
-        };
-        let units = self.store.settings.units;
-        format!(
-            "{what} · {}",
-            units.route_name(&self.routes[self.route_idx].name)
-        )
-    }
-
     /// The card at the top: a postcard of the route, painted for the time
-    /// of day, with a greeting, today's workout (and its profile) or a free
-    /// ride, the route's figures, and a button to start.
+    /// of day, with a greeting and the ride the bar below is set to (a
+    /// workout and its profile, a free ride, a slope or a heart rate ride)
+    /// and the route's figures. The bar's Ride button starts it; when today
+    /// has a planned workout the bar is not set to, a button here sets it up.
     fn hero(&mut self, ui: &mut egui::Ui, todays: Option<&(PlannedWorkout, Workout)>) {
         let hour = Local::now().hour();
         let greeting = match hour {
@@ -250,8 +237,18 @@ impl App {
             12..=17 => "Good afternoon",
             _ => "Good evening",
         };
-        let done = todays.is_some_and(|(p, _)| p.done);
-        let height = if todays.is_some() { 262.0 } else { 232.0 };
+        let workout = match self.ride.mode {
+            Mode::Workout => self.ride.workout.clone(),
+            _ => None,
+        };
+        let planned_done = todays.is_some_and(|(p, _)| p.done);
+        // Today's planned workout, while it is still to ride.
+        let to_ride = todays.filter(|(p, _)| !p.done);
+        let set_up = to_ride.is_some_and(|(_, w)| workout.as_ref().is_some_and(|r| r.id == w.id));
+        let offer = to_ride.filter(|_| !set_up && !self.ride_active());
+        // The same height whatever the ride, so the page does not jump when
+        // the bar changes (a workout needs the room for its profile).
+        let height = 262.0;
         let (rect, _) =
             ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::hover());
         if !ui.is_rect_visible(rect) {
@@ -271,29 +268,49 @@ impl App {
         let left = rect.left() + 28.0;
         let room = (rect.width() - 230.0).max(160.0);
 
-        let (caption, title, line) = match todays {
-            Some((p, w)) => {
-                let (ifac, tss) = w.load();
-                (
-                    if p.done {
-                        "Done today"
-                    } else {
-                        "Planned for today"
-                    },
-                    w.name.clone(),
-                    format!(
-                        "{} · {:.0} TSS · IF {:.2} · {}",
-                        fmt_dur(w.duration()),
-                        tss,
-                        ifac,
-                        w.category.label()
-                    ),
-                )
-            }
-            None => (
-                "Nothing planned today",
+        let caption = if set_up {
+            "Planned for today"
+        } else if planned_done {
+            "Today's workout done"
+        } else if to_ride.is_some() {
+            "Your ride"
+        } else {
+            "Nothing planned today"
+        };
+        let (title, line) = match self.ride.mode {
+            Mode::Workout => match &workout {
+                Some(w) => {
+                    let (ifac, tss) = w.load();
+                    (
+                        w.name.clone(),
+                        format!(
+                            "{} · {:.0} TSS · IF {:.2} · {}",
+                            fmt_dur(w.duration()),
+                            tss,
+                            ifac,
+                            w.category.label()
+                        ),
+                    )
+                }
+                None => (
+                    "Workout".to_string(),
+                    "Choose a workout in the bar below.".to_string(),
+                ),
+            },
+            Mode::Route => (
                 "Free ride".to_string(),
                 "Ride the road at your own pace: the trainer follows its climbs.".to_string(),
+            ),
+            Mode::Slope => (
+                "Slope".to_string(),
+                "The trainer holds a gradient you choose on the ride.".to_string(),
+            ),
+            Mode::HeartRate => (
+                "Heart rate ride".to_string(),
+                format!(
+                    "The trainer holds your heart rate at {:.0} bpm.",
+                    self.ride.hr_control.target_bpm
+                ),
             ),
         };
         let mut y = rect.top() + 24.0;
@@ -301,7 +318,11 @@ impl App {
             p,
             format!("{greeting}  ·  {caption}").to_uppercase(),
             theme::semibold(12.0),
-            if done { theme::GOOD } else { white(190) },
+            if planned_done && !set_up {
+                theme::GOOD
+            } else {
+                white(190)
+            },
             room,
         );
         y += g.size().y;
@@ -355,8 +376,8 @@ impl App {
             x = r.right() + 8.0;
         }
 
-        // Today's workout, step by step.
-        if let Some((_, w)) = todays {
+        // The workout, step by step.
+        if let Some(w) = &workout {
             let r = Rect::from_min_size(
                 Pos2::new(left, rect.bottom() - 74.0),
                 Vec2::new((rect.width() * 0.5).min(560.0).min(room), 52.0),
@@ -373,24 +394,41 @@ impl App {
             );
         }
 
-        // Start.
-        let label = if todays.is_some() && !done {
-            "Start workout"
-        } else {
-            "Ride"
-        };
-        let size = Vec2::new(if label == "Ride" { 150.0 } else { 196.0 }, 58.0);
-        let r = Rect::from_min_size(rect.right_bottom() - size - Vec2::new(24.0, 24.0), size);
-        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(r));
-        if big_play_button(&mut child, label, size)
-            .on_hover_text("Open the ride and start it")
-            .clicked()
-        {
-            match todays {
-                Some((p, w)) if !done => self.load_ride(Some(w.id.clone()), Some(p.date)),
-                _ => self.load_ride(None, None),
+        // Today's planned workout, when the bar is set to something else:
+        // a button to set it up (the bar's Ride button then starts it).
+        if let Some((plan, w)) = offer {
+            let text = format!("Today: {}  ·  Set it up", w.name);
+            let font = theme::medium(14.0);
+            let width = p
+                .layout_no_wrap(text.clone(), font.clone(), white(240))
+                .size()
+                .x;
+            let size = Vec2::new((width + 32.0).min(rect.width() - 56.0), 40.0);
+            let r = Rect::from_min_size(rect.right_bottom() - size - Vec2::new(24.0, 24.0), size);
+            let resp = ui
+                .interact(r, ui.scope_id().with("hero-today"), Sense::click())
+                .on_hover_text("Set the ride up for today's planned workout");
+            let p = ui.painter();
+            let fill = if resp.hovered() {
+                Color32::from_black_alpha(150)
+            } else {
+                Color32::from_black_alpha(110)
+            };
+            p.rect_filled(r, CornerRadius::same(255), fill);
+            p.rect_stroke(
+                r,
+                CornerRadius::same(255),
+                Stroke::new(1.0, white(60)),
+                egui::StrokeKind::Inside,
+            );
+            let g = one_line(p, text, font, white(240), size.x - 32.0);
+            p.galley(r.center() - g.size() / 2.0, g, white(240));
+            if resp
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .clicked()
+            {
+                self.load_ride(Some(w.id.clone()), Some(plan.date));
             }
-            self.go_ride();
         }
     }
 
