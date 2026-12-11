@@ -22,4 +22,4 @@ pub const UPSTREAM_NAME: &str = "VeloForge";
 pub const UPSTREAM_ID: &str = "veloforge";
 pub const UPSTREAM_DATA_ENV: &str = "VELOFORGE_DATA";
 /// The release this one was last merged from.
-pub const UPSTREAM_VERSION: &str = "1.16.0";
+pub const UPSTREAM_VERSION: &str = "1.18.0";

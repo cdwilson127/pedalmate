@@ -1,4 +1,5 @@
-Inter (https://github.com/rsms/inter), subset to Latin with tabular figures as the default digits.
+Inter (https://github.com/rsms/inter), subset to Latin with tabular figures as the default digits
+(the hyphen keeps its usual width: U+002D maps to the proportional hyphen).
 
 Copyright 2016-2023 The Inter Project Authors (https://github.com/rsms/inter)
 

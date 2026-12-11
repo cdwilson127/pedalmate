@@ -10,9 +10,11 @@ mod builder;
 mod catalogue;
 mod challenges;
 mod charts;
+mod crash;
 #[cfg(test)]
 mod demo_data;
 mod devices;
+mod disk;
 mod earn;
 mod fit;
 mod gears;
@@ -35,6 +37,7 @@ mod segment;
 mod sound;
 mod store;
 mod strava;
+mod text;
 mod theme;
 mod units;
 mod update;
@@ -98,6 +101,7 @@ fn run(attempt: usize) -> eframe::Result {
 }
 
 fn main() -> eframe::Result {
+    crash::install();
     let attempt: usize = std::env::var("VELOFORGE_GL")
         .ok()
         .and_then(|v| v.parse().ok())
@@ -118,6 +122,10 @@ fn main() -> eframe::Result {
                 .status()
                 .expect("relaunch");
             std::process::exit(status.code().unwrap_or(1));
+        }
+        Err(e) => {
+            crash::log_startup_error(&e);
+            Err(e)
         }
         r => r,
     }

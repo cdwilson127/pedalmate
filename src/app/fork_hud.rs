@@ -795,7 +795,7 @@ impl App {
             1,
             y,
             "TIME",
-            fmt_dur(self.ride.elapsed as f32),
+            crate::workout::fmt_clock(self.ride.elapsed),
             "",
             theme::measure::TIME,
         );
@@ -966,10 +966,10 @@ impl App {
                 theme::ACCENT,
             );
             let next = match self.ride.segs.get(i + 1) {
-                Some(n) if n.free => format!("Next: {} free ride", fmt_dur(n.secs)),
+                Some(n) if n.free => format!("Next: {} free ride", crate::text::duration(n.secs)),
                 Some(n) => format!(
                     "Next: {} at {:.0} W",
-                    fmt_dur(n.secs),
+                    crate::text::duration(n.secs),
                     n.from * self.ride.intensity * s.ftp
                 ),
                 None => "Last interval".to_string(),
@@ -1019,7 +1019,7 @@ impl App {
             1,
             0,
             "TIME",
-            fmt_dur(self.ride.elapsed as f32),
+            crate::workout::fmt_clock(self.ride.elapsed),
             "",
             theme::measure::TIME,
         );

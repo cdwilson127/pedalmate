@@ -8,6 +8,9 @@ use chrono::{DateTime, Utc};
 pub struct Activity {
     pub name: Option<String>,
     pub samples: Vec<Sample>,
+    /// Where each lap starts, as indices into `samples` (empty without laps).
+    /// VeloForge starts a lap at every workout step ridden.
+    pub laps: Vec<usize>,
 }
 
 pub fn parse_tcx(xml: &str) -> Result<Activity> {
@@ -21,6 +24,8 @@ pub fn parse_tcx(xml: &str) -> Result<Activity> {
     let num =
         |n: roxmltree::Node, tag: &str| child_text(n, tag).and_then(|t| t.parse::<f64>().ok());
     let mut samples = Vec::new();
+    let mut laps = Vec::new();
+    let mut lap = None;
     for (i, tp) in doc
         .descendants()
         .filter(|n| n.has_tag_name("Trackpoint"))
@@ -41,6 +46,14 @@ pub fn parse_tcx(xml: &str) -> Result<Activity> {
                 .and_then(|c| c.text())
                 .and_then(|t| t.trim().parse::<f32>().ok())
         };
+        let in_lap = tp
+            .ancestors()
+            .find(|n| n.has_tag_name("Lap"))
+            .map(|n| n.id());
+        if in_lap.is_some() && in_lap != lap {
+            laps.push(samples.len());
+            lap = in_lap;
+        }
         samples.push(Sample {
             time: time.with_timezone(&Utc),
             elapsed: i as f32,
@@ -58,7 +71,11 @@ pub fn parse_tcx(xml: &str) -> Result<Activity> {
         .and_then(|n| n.text())
         .map(|t| t.trim().to_string())
         .filter(|t| !t.is_empty());
-    Ok(Activity { name, samples })
+    Ok(Activity {
+        name,
+        samples,
+        laps,
+    })
 }
 
 /// Move a file to the Recycle Bin, so it can be restored from there.
@@ -235,6 +252,7 @@ mod tests {
             drafting: false,
             trainer_speed: true,
             flat_workouts: false,
+            ease_low_cadence: true,
         };
         for i in 0..900 {
             let live = Live {

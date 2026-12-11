@@ -84,6 +84,7 @@ fn ride_one(
         trainer_speed: false,
         drafting: false,
         flat_workouts: false,
+        ease_low_cadence: true,
     };
     let segs = segment::for_route(route);
     let mut tracker = segment::Tracker::default();

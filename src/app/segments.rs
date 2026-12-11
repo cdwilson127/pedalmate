@@ -219,7 +219,7 @@ impl App {
     }
 
     pub(super) fn ghost_label(h: &ride::Summary) -> String {
-        h.start.format("%a %d %b, %H:%M").to_string()
+        text::short_date_time(h.start.naive_local())
     }
 
     pub(super) fn load_ghost(&mut self, h: &ride::Summary) {
@@ -272,7 +272,7 @@ impl App {
             ride::Companion::Ghost(g) => match self.ride.ghost_time_gap() {
                 Some(t) if self.ride.elapsed > 1.0 => (
                     "GHOST".to_string(),
-                    fmt_dur(t.abs().round() as f32),
+                    fmt_clock(t.abs().round()),
                     if t > 0.5 { "behind" } else { "ahead" }.to_string(),
                 ),
                 _ if self.ride.elapsed > g.duration() => (

@@ -1,5 +1,6 @@
-//! FIT activity files: Garmin's compact binary format, which Strava,
-//! intervals.icu, TrainingPeaks and Garmin Connect read best.
+//! FIT files, Garmin's compact binary format: rides written as activities
+//! (which Strava, intervals.icu, TrainingPeaks and Garmin Connect read
+//! best), and workouts and courses read from other apps.
 //!
 //! A file is a header, then messages, then a checksum. Each kind of message
 //! is described once by a definition (its fields' numbers, sizes and types)
@@ -397,6 +398,255 @@ pub fn activity(samples: &[Sample], lap_starts: &[usize], np: f32) -> Vec<u8> {
     w.finish()
 }
 
+// ---------------------------------------------------------------------------
+// Reading: workouts and courses made elsewhere (Garmin Connect, TrainingPeaks,
+// intervals.icu, Komoot, RideWithGPS…).
+
+/// One field of a message read from a file: its number, base type, the
+/// bytes as written and whether they are big-endian.
+#[derive(Debug, Clone)]
+pub struct ReadField {
+    pub num: u8,
+    pub ty: u8,
+    pub bytes: Vec<u8>,
+    pub big_endian: bool,
+}
+
+/// A data message read from a file: its global number and its fields.
+#[derive(Debug, Clone)]
+pub struct Message {
+    pub global: u16,
+    pub fields: Vec<ReadField>,
+}
+
+/// Bytes in one value of a base type.
+fn base_size(ty: u8) -> usize {
+    match ty & 0x1F {
+        3 | 4 | 11 => 2,
+        5 | 6 | 8 | 12 => 4,
+        9 | 14..=16 => 8,
+        _ => 1,
+    }
+}
+
+impl Message {
+    fn field(&self, num: u8) -> Option<&ReadField> {
+        self.fields.iter().find(|f| f.num == num)
+    }
+
+    /// The raw bits of a field's first value, and its size in bytes.
+    fn bits(&self, num: u8) -> Option<(u64, usize, u8)> {
+        let f = self.field(num)?;
+        let n = base_size(f.ty);
+        let b = f.bytes.get(..n)?;
+        let mut v = 0u64;
+        for i in 0..n {
+            let byte = if f.big_endian { b[i] } else { b[n - 1 - i] };
+            v = (v << 8) | byte as u64;
+        }
+        Some((v, n, f.ty & 0x1F))
+    }
+
+    /// A whole-number field, `None` when it holds the type's "invalid"
+    /// marker (or is missing).
+    pub fn int(&self, num: u8) -> Option<i64> {
+        let (v, n, ty) = self.bits(num)?;
+        let bits = n as u32 * 8;
+        match ty {
+            // Signed: sint8, sint16, sint32, sint64.
+            1 | 3 | 5 | 14 => {
+                let max = (1u64 << (bits - 1)) - 1;
+                if v == max {
+                    return None;
+                }
+                let shift = 64 - bits;
+                Some(((v << shift) as i64) >> shift)
+            }
+            // Unsigned with 0 as invalid: uint8z, uint16z, uint32z, uint64z.
+            10..=12 | 16 => (v != 0).then_some(v as i64),
+            // Strings, floats and bytes are not whole numbers.
+            7 | 8 | 9 | 13 => None,
+            _ => {
+                let max = if bits == 64 {
+                    u64::MAX
+                } else {
+                    (1u64 << bits) - 1
+                };
+                (v != max).then_some(v as i64)
+            }
+        }
+    }
+
+    /// A string field (up to its first zero byte), `None` if empty.
+    pub fn text(&self, num: u8) -> Option<String> {
+        let f = self.field(num)?;
+        if f.ty & 0x1F != 7 {
+            return None;
+        }
+        let end = f
+            .bytes
+            .iter()
+            .position(|&b| b == 0)
+            .unwrap_or(f.bytes.len());
+        let s = String::from_utf8_lossy(&f.bytes[..end]).trim().to_string();
+        (!s.is_empty()).then_some(s)
+    }
+}
+
+/// A message's layout, from its definition.
+#[derive(Clone)]
+struct Layout {
+    global: u16,
+    big_endian: bool,
+    /// (field number, size in bytes, base type); developer fields have
+    /// number 255 and are skipped.
+    fields: Vec<(u8, usize, u8)>,
+}
+
+/// Read every data message of a FIT file (or of several chained one after
+/// another). The checksum is not checked: some apps write none.
+pub fn read(data: &[u8]) -> anyhow::Result<Vec<Message>> {
+    use anyhow::{bail, ensure, Context};
+    let mut out = Vec::new();
+    let mut at = 0usize;
+    while at + 12 <= data.len() {
+        let header = data[at] as usize;
+        ensure!(
+            header >= 12 && data.get(at + 8..at + 12) == Some(b".FIT".as_slice()),
+            "not a FIT file"
+        );
+        let size = u32::from_le_bytes(data[at + 4..at + 8].try_into()?) as usize;
+        let start = at + header;
+        // A file cut short is read as far as it goes.
+        let end = (start + size).min(data.len());
+        let mut layouts: [Option<Layout>; 16] = Default::default();
+        let mut i = start;
+        while i < end {
+            let h = data[i];
+            i += 1;
+            if h & 0x80 == 0 && h & 0x40 != 0 {
+                // Definition message.
+                let local = (h & 0x0F) as usize;
+                let dev = h & 0x20 != 0;
+                let fixed = data.get(i..i + 5).context("file ends in a definition")?;
+                let big_endian = fixed[1] == 1;
+                let global = if big_endian {
+                    u16::from_be_bytes([fixed[2], fixed[3]])
+                } else {
+                    u16::from_le_bytes([fixed[2], fixed[3]])
+                };
+                let n = fixed[4] as usize;
+                i += 5;
+                let mut fields = Vec::with_capacity(n);
+                for _ in 0..n {
+                    let f = data.get(i..i + 3).context("file ends in a definition")?;
+                    fields.push((f[0], f[1] as usize, f[2]));
+                    i += 3;
+                }
+                if dev {
+                    let nd = *data.get(i).context("file ends in a definition")? as usize;
+                    i += 1;
+                    for _ in 0..nd {
+                        let f = data.get(i..i + 3).context("file ends in a definition")?;
+                        fields.push((255, f[1] as usize, 0x0D));
+                        i += 3;
+                    }
+                }
+                layouts[local] = Some(Layout {
+                    global,
+                    big_endian,
+                    fields,
+                });
+            } else {
+                // Data message (a compressed-timestamp header names its
+                // local message in bits 5-6).
+                let local = if h & 0x80 != 0 {
+                    ((h >> 5) & 0x03) as usize
+                } else {
+                    (h & 0x0F) as usize
+                };
+                let Some(layout) = layouts[local].clone() else {
+                    bail!("a message comes before its definition");
+                };
+                let mut fields = Vec::with_capacity(layout.fields.len());
+                for &(num, len, ty) in &layout.fields {
+                    let Some(bytes) = data.get(i..i + len) else {
+                        // Cut short: keep what was read whole.
+                        return Ok(out);
+                    };
+                    i += len;
+                    if num != 255 {
+                        fields.push(ReadField {
+                            num,
+                            ty,
+                            bytes: bytes.to_vec(),
+                            big_endian: layout.big_endian,
+                        });
+                    }
+                }
+                out.push(Message {
+                    global: layout.global,
+                    fields,
+                });
+            }
+        }
+        at = end + 2; // the file's checksum
+    }
+    ensure!(!out.is_empty(), "the FIT file holds no messages");
+    Ok(out)
+}
+
+/// What a FIT file is, from its file id: 4 activity, 5 workout, 6 course.
+pub fn file_type(messages: &[Message]) -> Option<i64> {
+    messages
+        .iter()
+        .find(|m| m.global == FILE_ID)
+        .and_then(|m| m.int(0))
+}
+
+/// Writing FIT files of any messages, for tests of reading them.
+#[cfg(test)]
+pub mod test_file {
+    /// A field: (number, base type, value bytes).
+    pub type F = (u8, u8, Vec<u8>);
+
+    pub fn u8f(num: u8, v: u8) -> F {
+        (num, super::ENUM, vec![v])
+    }
+    pub fn u16f(num: u8, v: u16) -> F {
+        (num, super::UINT16, v.to_le_bytes().to_vec())
+    }
+    pub fn u32f(num: u8, v: u32) -> F {
+        (num, super::UINT32, v.to_le_bytes().to_vec())
+    }
+    pub fn i32f(num: u8, v: i32) -> F {
+        (num, 0x85, v.to_le_bytes().to_vec())
+    }
+    pub fn text(num: u8, s: &str) -> F {
+        let mut b = s.as_bytes().to_vec();
+        b.push(0);
+        (num, 0x07, b)
+    }
+
+    /// A file of `messages` (global number, fields), each defined afresh.
+    pub fn file(messages: &[(u16, Vec<F>)]) -> Vec<u8> {
+        let mut w = super::Writer { body: Vec::new() };
+        for (global, fields) in messages {
+            w.body.extend([0x40, 0, 0]);
+            w.body.extend(global.to_le_bytes());
+            w.body.push(fields.len() as u8);
+            for (num, ty, bytes) in fields {
+                w.body.extend([*num, bytes.len() as u8, *ty]);
+            }
+            w.body.push(0);
+            for (_, _, bytes) in fields {
+                w.body.extend(bytes);
+            }
+        }
+        w.finish()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -444,5 +694,49 @@ mod tests {
         let a = totals(&s[..60], None).distance;
         let b = totals(&s[60..], Some(s[59].distance)).distance;
         assert_eq!(a + b, whole);
+    }
+
+    #[test]
+    fn reads_back_what_it_writes() {
+        let f = activity(&samples(30), &[0], 200.0);
+        let m = read(&f).unwrap();
+        assert_eq!(file_type(&m), Some(4));
+        let records: Vec<_> = m.iter().filter(|m| m.global == RECORD).collect();
+        assert_eq!(records.len(), 30);
+        // A field written as "invalid" reads as missing.
+        assert_eq!(records[0].int(3), None);
+        assert_eq!(records[10].int(3), Some(140));
+    }
+
+    #[test]
+    fn reads_signed_values_text_and_big_endian_files() {
+        use test_file::*;
+        let mut f = file(&[
+            (0, vec![u8f(0, 6)]),
+            (20, vec![i32f(0, -123_456), i32f(1, 0x7FFF_FFFF)]),
+            (31, vec![text(5, "Col du Test")]),
+        ]);
+        let m = read(&f).unwrap();
+        assert_eq!(file_type(&m), Some(6));
+        assert_eq!(m[1].int(0), Some(-123_456));
+        assert_eq!(m[1].int(1), None, "0x7FFFFFFF marks a missing value");
+        assert_eq!(m[2].text(5).as_deref(), Some("Col du Test"));
+        // The same record written big-endian.
+        let be = [
+            0x40, 0, 1, 0, 20, 1, 0, 4, 0x85, // definition
+            0, 0xFF, 0xFE, 0x1D, 0xC0, // -123,456
+        ];
+        f.truncate(14);
+        f[4..8].copy_from_slice(&(be.len() as u32).to_le_bytes());
+        f.extend(be);
+        f.extend([0, 0]);
+        let m = read(&f).unwrap();
+        assert_eq!(m[0].int(0), Some(-123_456));
+    }
+
+    #[test]
+    fn rejects_what_is_not_a_fit_file() {
+        assert!(read(b"<?xml version=\"1.0\"?><gpx></gpx>").is_err());
+        assert!(read(b"").is_err());
     }
 }

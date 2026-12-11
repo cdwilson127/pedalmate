@@ -1991,6 +1991,21 @@ impl Mesh {
 mod tests {
     use super::*;
 
+    /// The grass tuft pass (`GRASS_TUFT_VS`) leaves out tufts whose bounds
+    /// are out of view: every tuft the renderer uses (and many more) must
+    /// reach no further than 0.8 sideways and 1.9 up.
+    #[test]
+    fn grass_tufts_fit_their_bounds() {
+        for seed in 1..200 {
+            for (blades, flowers, seeding) in [(4, 0, false), (7, 2, true), (5, 0, true)] {
+                for v in grass_tuft(blades, flowers, seeding, seed).chunks(GRASS_STRIDE) {
+                    assert!(v[0].hypot(v[2]) <= 0.8, "tuft {seed} reaches {v:?}");
+                    assert!((0.0..=1.9).contains(&v[1]), "tuft {seed} reaches {v:?}");
+                }
+            }
+        }
+    }
+
     #[test]
     fn meshes_are_well_formed() {
         for m in [
@@ -2297,6 +2312,11 @@ mod tests {
             ("shed", super::super::buildings::shed(), 400),
             // Many in view along the fields, though small.
             ("wall piece", super::super::fields::stone_wall(), 1300),
+            (
+                "wall piece far",
+                super::super::fields::stone_wall_far(),
+                150,
+            ),
             ("bale", super::super::fields::hay_bale(), 700),
         ] {
             let tris = m.vertex_count() / 3;

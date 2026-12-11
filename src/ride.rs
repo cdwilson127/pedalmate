@@ -92,6 +92,84 @@ pub enum State {
     Paused,
 }
 
+/// ERG holds a power whatever your cadence, so as your legs slow the
+/// trainer pushes back harder on each pedal stroke (the same watts at half
+/// the cadence is twice the force) until you grind to a stop. Below an
+/// easing cadence this lowers the power so the force on the pedals stays
+/// what it was at that cadence, and gives the power back gently as you
+/// spin up again. A dip shorter than `HOLD` (a dropped reading, a moment
+/// out of the saddle) changes nothing.
+#[derive(Debug, Clone, Copy)]
+pub struct CadenceEase {
+    /// The share of the target power the trainer is asked for (1: all).
+    share: f32,
+    /// Seconds the cadence has been below the easing cadence.
+    low_for: f64,
+}
+
+impl Default for CadenceEase {
+    fn default() -> Self {
+        CadenceEase {
+            share: 1.0,
+            low_for: 0.0,
+        }
+    }
+}
+
+impl CadenceEase {
+    /// Below this cadence (rpm) the power eases, unless the workout asks
+    /// for a slower one.
+    pub const EASE_RPM: f32 = 55.0;
+    /// The least share of the target kept, however slow the pedals.
+    const FLOOR: f32 = 0.3;
+    /// Seconds below the easing cadence before the power eases.
+    const HOLD: f64 = 2.0;
+    /// How quickly the power eases off, and comes back (time constants, s).
+    const DOWN_SECS: f32 = 1.0;
+    const UP_SECS: f32 = 4.0;
+
+    /// The cadence below which the power eases: `EASE_RPM`, or 10 rpm
+    /// under a slower cadence the workout asks for (strength intervals).
+    pub fn threshold(target_cadence: Option<f32>) -> f32 {
+        target_cadence.map_or(Self::EASE_RPM, |t| (t - 10.0).clamp(30.0, Self::EASE_RPM))
+    }
+
+    /// Advance by `dt` seconds with the cadence `rpm` (None: no cadence
+    /// from anything, so nothing to go by); returns the share of the
+    /// target power to ask for.
+    pub fn update(&mut self, dt: f64, rpm: Option<f32>, threshold: f32) -> f32 {
+        let want = match rpm {
+            Some(r) if r < threshold => {
+                self.low_for += dt;
+                if self.low_for >= Self::HOLD {
+                    (r / threshold).clamp(Self::FLOOR, 1.0)
+                } else {
+                    self.share
+                }
+            }
+            _ => {
+                self.low_for = 0.0;
+                1.0
+            }
+        };
+        let secs = if want < self.share {
+            Self::DOWN_SECS
+        } else {
+            Self::UP_SECS
+        };
+        self.share += (want - self.share) * (1.0 - (-dt as f32 / secs).exp());
+        if self.share > 0.999 {
+            self.share = 1.0;
+        }
+        self.share
+    }
+
+    /// The share of the target power asked for just now.
+    pub fn share(&self) -> f32 {
+        self.share
+    }
+}
+
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Live {
     pub power: f32,
@@ -128,6 +206,9 @@ pub struct Physics {
     /// whatever the road does) as if the road were flat: speed and distance
     /// ignore the hills (their climbing never counts; see `update`).
     pub flat_workouts: bool,
+    /// Where the trainer holds a power (ERG), ease it while your cadence
+    /// is low, so you don't grind to a stop (see `CadenceEase`).
+    pub ease_low_cadence: bool,
 }
 
 impl Physics {
@@ -206,13 +287,18 @@ pub struct Summary {
     pub file: String,
     #[serde(default)]
     pub ftp_estimate: Option<f32>,
+    /// A higher FTP than the one set, from the ride's best 20 minutes or
+    /// hour (rides other than the FTP tests).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ftp_suggestion: Option<crate::progress::FtpSuggestion>,
     /// Threshold heart rate measured by the 20-minute test.
     #[serde(default)]
     pub lthr_estimate: Option<f32>,
     /// Seconds in each heart rate zone (Z1-Z5).
     #[serde(default)]
     pub hr_zones: Vec<f32>,
-    /// Seconds in each power zone (Z1-Z6).
+    /// Seconds in each power zone (Z1-Z7; rides saved before Z7 came have six,
+    /// their Z6 holding what is now Z7).
     #[serde(default)]
     pub power_zones: Vec<f32>,
     #[serde(default)]
@@ -252,6 +338,11 @@ pub struct Summary {
     /// The wheels (a `catalogue` id), likewise.
     #[serde(default)]
     pub wheels: Option<u8>,
+    /// Each "skip step" in a workout: (ride second, workout second the
+    /// workout jumped to). None for rides saved before skips were kept:
+    /// History rebuilds them from the laps.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skips: Option<Vec<(f32, f32)>>,
 }
 
 /// Rides start just past the start/finish arch.
@@ -381,7 +472,7 @@ pub fn summarize(
     for h in samples.iter().filter_map(|s| s.hr).filter(|h| *h > 0.0) {
         hr_zones[zones.zone(h)] += 1.0;
     }
-    let mut power_zones = vec![0.0; 6];
+    let mut power_zones = vec![0.0; 7];
     if ftp > 0.0 {
         for s in samples {
             power_zones[crate::charts::power_zone(s.power / ftp)] += 1.0;
@@ -407,6 +498,7 @@ pub fn summarize(
         avg_cadence: mean(&|s| s.cadence),
         file,
         ftp_estimate: None,
+        ftp_suggestion: None,
         lthr_estimate: None,
         hr_zones,
         power_zones,
@@ -425,6 +517,7 @@ pub fn summarize(
         route_done: false,
         frame: None,
         wheels: None,
+        skips: None,
     }
 }
 
@@ -441,6 +534,8 @@ pub struct Ride {
     /// Workout time skipped with "skip step" (the workout clock runs ahead
     /// of moving time by this much).
     pub skipped: f64,
+    /// Each jump of the workout clock: (moving time, workout time after it).
+    pub skips: Vec<(f32, f32)>,
     /// Where on the road the ride began, in metres along the route. Not
     /// ridden: `distance` counts only what was.
     pub start_pos: f64,
@@ -500,6 +595,8 @@ pub struct Ride {
     shifted_at: Option<f64>,
     /// Whether the last command sent was a shift's.
     sent_shifting: bool,
+    /// Eases an ERG target while your cadence is low, so you don't stall.
+    ease: CadenceEase,
 }
 
 /// Coasting riders hold their pedals level: ease the crank angle (0 with
@@ -523,6 +620,7 @@ impl Ride {
             started: None,
             elapsed: 0.0,
             skipped: 0.0,
+            skips: Vec::new(),
             start_pos: START_OFFSET,
             going_back: false,
             turn_shift: 0.0,
@@ -557,6 +655,7 @@ impl Ride {
             last_gear: None,
             shifted_at: None,
             sent_shifting: false,
+            ease: CadenceEase::default(),
         }
     }
 
@@ -584,6 +683,8 @@ impl Ride {
         let t = self.workout_time() as f32;
         if let Some(i) = workout::segment_index(&self.segs, t) {
             self.skipped += (self.segs[i].end() - t) as f64;
+            self.skips
+                .push((self.elapsed as f32, self.workout_time() as f32));
         }
     }
 
@@ -610,6 +711,23 @@ impl Ride {
         matches!(self.mode, Mode::Route | Mode::Slope) || self.ascent >= 0.5
     }
 
+    /// What comes after workout step `i`, for the screens and the phone:
+    /// "Next: 3 min at 150 W, 90 rpm" or "Next: 5 min free ride". None
+    /// after the last step.
+    pub fn next_step(&self, i: usize, ftp: f32) -> Option<String> {
+        let n = self.segs.get(i + 1)?;
+        let text = if n.free {
+            format!("Next: {} free ride", crate::text::duration(n.secs))
+        } else {
+            format!(
+                "Next: {} at {:.0} W",
+                crate::text::duration(n.secs),
+                n.from * self.intensity * ftp
+            )
+        };
+        Some(n.with_cadence(text, ", "))
+    }
+
     pub fn target_watts(&self, ftp: f32) -> Option<f32> {
         if self.mode == Mode::HeartRate {
             return self.hr_control.power.map(f32::round);
@@ -617,9 +735,20 @@ impl Ride {
         self.target().filter(|t| !t.1).map(|t| (t.0 * ftp).round())
     }
 
+    /// While a low cadence has the trainer easing off the target: the
+    /// power it is asking for instead.
+    pub fn eased_watts(&self, ftp: f32) -> Option<f32> {
+        if self.ease.share() > 0.98 {
+            return None;
+        }
+        self.target_watts(ftp)
+            .map(|t| (t * self.ease.share()).round())
+    }
+
     /// Jump the workout clock (used by `--demo --workout`).
     pub fn skip_to(&mut self, t: f64) {
         self.skipped = t - self.elapsed;
+        self.skips.push((self.elapsed as f32, t as f32));
     }
 
     /// Position along the route (where the ride began plus distance
@@ -729,6 +858,13 @@ impl Ride {
             self.started = Some(Local::now());
         }
         self.state = State::Running;
+    }
+
+    /// Bring back a ride that was finished: paused where it stopped, its
+    /// trainer command sent afresh (the trainer was set flat on Finish).
+    pub fn resume(&mut self) {
+        self.state = State::Paused;
+        self.last_sent = None;
     }
 
     /// Advance the ride by `dt` seconds. Returns a trainer command when one
@@ -892,9 +1028,24 @@ impl Ride {
         };
         let road = ((road_grade * difficulty as f64 - draft) as f32).clamp(-10.0, 20.0);
         let erg = |w: f32| Control::Erg(w.round().clamp(0.0, 2000.0) as u16);
+        // Where the trainer holds a power for you, a low cadence eases it.
+        let holds_power = running
+            && phys.ease_low_cadence
+            && match self.mode {
+                Mode::Workout => matches!(self.target(), Some((_, false))),
+                Mode::HeartRate => true,
+                _ => false,
+            };
+        let share = if holds_power {
+            let threshold = CadenceEase::threshold(self.target_cadence());
+            self.ease.update(dt, live.cadence, threshold)
+        } else {
+            self.ease = CadenceEase::default();
+            1.0
+        };
         let (desired, geared) = match self.mode {
             Mode::Workout if running => match self.target() {
-                Some((p, false)) => (erg(p * ftp), false),
+                Some((p, false)) => (erg(p * ftp * share), false),
                 _ => self.free_ride(road, live, &phys, dt),
             },
             // Before starting / while paused in a workout keep resistance light.
@@ -903,7 +1054,7 @@ impl Ride {
             Mode::Slope => self.free_ride(self.manual_grade, live, &phys, dt),
             Mode::HeartRate if running => {
                 let p = self.hr_control.update(self.clock, dt, live.hr, ftp);
-                (erg(p), false)
+                (erg(p * share), false)
             }
             Mode::HeartRate => (Control::Grade(0.0), false),
         };
@@ -1045,7 +1196,13 @@ impl Ride {
         s.distance_m = self.distance;
         s.ascent_m = self.ascent;
         s.ftp_estimate = self.ftp_estimate();
+        if s.ftp_estimate.is_none() {
+            s.ftp_suggestion = crate::progress::suggest_ftp(&s.best, ftp);
+        }
         s.lthr_estimate = self.lthr_estimate();
+        if self.mode == Mode::Workout {
+            s.skips = Some(self.skips.clone());
+        }
         s
     }
 
@@ -1269,6 +1426,7 @@ mod tests {
             trainer_speed: true,
             drafting: true,
             flat_workouts: false,
+            ease_low_cadence: true,
         }
     }
 
@@ -1440,6 +1598,114 @@ mod tests {
                 assert_eq!(back, prev == Some(day - chrono::Days::new(9)), "{prev:?}");
             }
         }
+    }
+
+    /// `secs` of riding at `rpm` in 20 Hz steps; the share at the end.
+    fn ease_for(e: &mut CadenceEase, secs: f64, rpm: Option<f32>) -> f32 {
+        let mut share = e.share();
+        for _ in 0..(secs * 20.0).round() as usize {
+            share = e.update(0.05, rpm, CadenceEase::EASE_RPM);
+        }
+        share
+    }
+
+    #[test]
+    fn a_low_cadence_eases_the_power_and_gives_it_back_gently() {
+        let mut e = CadenceEase::default();
+        assert_eq!(ease_for(&mut e, 10.0, Some(90.0)), 1.0);
+        // A dropped reading or a moment out of the saddle changes nothing.
+        assert_eq!(ease_for(&mut e, 1.5, Some(0.0)), 1.0);
+        assert_eq!(ease_for(&mut e, 1.0, Some(90.0)), 1.0);
+        // Grinding at 40 rpm: the force on the pedals held to what 55 rpm
+        // needed, within a few seconds.
+        let s = ease_for(&mut e, 3.0, Some(40.0));
+        assert!(s < 0.85, "{s}");
+        let s = ease_for(&mut e, 5.0, Some(40.0));
+        assert!((s - 40.0 / 55.0).abs() < 0.01, "{s}");
+        // Stopped: never below the floor.
+        let s = ease_for(&mut e, 10.0, Some(0.0));
+        assert!((s - CadenceEase::FLOOR).abs() < 0.01, "{s}");
+        // Spinning up again, the power comes back over seconds, not at once.
+        let s = ease_for(&mut e, 1.0, Some(90.0));
+        assert!(s < 0.5, "{s}");
+        let s = ease_for(&mut e, 5.0, Some(90.0));
+        assert!((0.75..0.95).contains(&s), "{s}");
+        assert_eq!(ease_for(&mut e, 30.0, Some(90.0)), 1.0);
+        // No cadence from anything: nothing to go by, so no easing.
+        assert_eq!(ease_for(&mut e, 10.0, None), 1.0);
+    }
+
+    #[test]
+    fn a_slow_cadence_the_workout_asks_for_is_not_eased() {
+        assert_eq!(CadenceEase::threshold(None), CadenceEase::EASE_RPM);
+        assert_eq!(CadenceEase::threshold(Some(95.0)), CadenceEase::EASE_RPM);
+        assert_eq!(CadenceEase::threshold(Some(50.0)), 40.0);
+        assert_eq!(CadenceEase::threshold(Some(20.0)), 30.0);
+    }
+
+    #[test]
+    fn erg_eases_when_cadence_drops_and_the_road_does_not() {
+        let r = &route::builtin()[0];
+        let wk = workout::builtin()
+            .into_iter()
+            .find(|w| w.id == "thr-2x20")
+            .unwrap();
+        let mut ride = Ride::new(Mode::Workout, Some(wk), None);
+        ride.start();
+        ride.skip_to(20.0 * 60.0);
+        let at = |rpm: f32| Live {
+            power: 200.0,
+            cadence: Some(rpm),
+            hr: None,
+            speed_kmh: None,
+        };
+        let mut last = None;
+        for _ in 0..(10 * 20) {
+            if let Some(c) = ride.update(0.05, at(90.0), r, phys(), 250.0, 0.5, true) {
+                last = Some(c);
+            }
+        }
+        let target = ride.target_watts(250.0).unwrap();
+        assert_eq!(last, Some(Control::Erg(target as u16)));
+        assert_eq!(ride.eased_watts(250.0), None);
+        for _ in 0..(10 * 20) {
+            if let Some(c) = ride.update(0.05, at(40.0), r, phys(), 250.0, 0.5, true) {
+                last = Some(c);
+            }
+        }
+        let target = ride.target_watts(250.0).unwrap();
+        let want = target * 40.0 / 55.0;
+        let Some(Control::Erg(w)) = last else {
+            panic!("{last:?}")
+        };
+        assert!((w as f32 - want).abs() <= 3.0, "{w} vs {want}");
+        let eased = ride.eased_watts(250.0).unwrap();
+        assert!((eased - want).abs() <= 3.0, "{eased} vs {want}");
+
+        // With the setting off, the trainer holds the target however slow
+        // the pedals.
+        let off = Physics {
+            ease_low_cadence: false,
+            ..phys()
+        };
+        for _ in 0..(10 * 20) {
+            if let Some(c) = ride.update(0.05, at(40.0), r, off, 250.0, 0.5, true) {
+                last = Some(c);
+            }
+        }
+        let target = ride.target_watts(250.0).unwrap();
+        assert_eq!(last, Some(Control::Erg(target as u16)));
+        assert_eq!(ride.eased_watts(250.0), None);
+
+        // A free ride follows the road, and the gears already follow your
+        // cadence: neither is eased.
+        let mut ride = Ride::new(Mode::Route, None, None);
+        ride.start();
+        for _ in 0..(10 * 20) {
+            ride.update(0.05, at(30.0), r, phys(), 250.0, 1.0, true);
+        }
+        assert_eq!(ride.eased_watts(250.0), None);
+        assert_eq!(ride.ease.share(), 1.0);
     }
 
     #[test]
@@ -1699,6 +1965,64 @@ mod tests {
         // Every sample survives being read back.
         let back = crate::activity::parse_tcx(xml).unwrap();
         assert_eq!(back.samples.len(), ride.samples.len());
+    }
+
+    #[test]
+    fn next_step_reads_the_same_everywhere() {
+        let mut ride = Ride::new(Mode::Workout, Some(lap_workout()), None);
+        // After the ramp: the first effort, with its cadence.
+        assert_eq!(
+            ride.next_step(0, 200.0).as_deref(),
+            Some("Next: 30 s at 240 W, 100 rpm")
+        );
+        // Harder or easier rides the watts with it.
+        ride.intensity = 1.1;
+        assert_eq!(
+            ride.next_step(4, 200.0).as_deref(),
+            Some("Next: 1 min at 132 W")
+        );
+        // Nothing after the last step.
+        assert_eq!(ride.next_step(5, 200.0), None);
+    }
+
+    #[test]
+    fn skips_are_kept_and_the_laps_tell_the_same() {
+        let r = &route::builtin()[1];
+        let mut ride = Ride::new(Mode::Workout, Some(lap_workout()), None);
+        ride.start();
+        // 20 s of the ramp, the first effort and 10 s of its recovery, then
+        // the second effort skipped whole; the rest ridden.
+        ride_seconds(&mut ride, r, 20);
+        ride.skip_step();
+        ride_seconds(&mut ride, r, 40);
+        ride.skip_step();
+        ride.skip_step();
+        ride_seconds(&mut ride, r, 130);
+        assert_eq!(ride.skips.len(), 3);
+        let segs = lap_workout().segments();
+        let kept = ride.summary(
+            200.0,
+            &crate::charts::HrZones::from_max(190.0),
+            String::new(),
+        );
+        let kept = kept.skips.unwrap();
+        assert_eq!(kept, ride.skips);
+        let back = crate::activity::parse_tcx(&ride.to_tcx()).unwrap();
+        let n = back.samples.len();
+        let rebuilt = workout::skips_from_laps(&segs, &back.laps, n).unwrap();
+        let a = workout::ridden_segments(&segs, &kept, n as f32);
+        let b = workout::ridden_segments(&segs, &rebuilt, n as f32);
+        assert_eq!(a.len(), 5, "{a:?}");
+        assert_eq!(a.len(), b.len());
+        for (a, b) in a.iter().zip(&b) {
+            assert!((a.start - b.start).abs() < 1.5, "{a:?} {b:?}");
+            assert!((a.end() - b.end()).abs() < 1.5, "{a:?} {b:?}");
+            assert_eq!(a.from, b.from);
+        }
+        // The recovery cut short and the last recovery where the ride got
+        // to them.
+        assert!((a[2].start - 50.0).abs() < 1.0 && (a[2].end() - 60.0).abs() < 1.0);
+        assert!((a[3].start - 60.0).abs() < 1.0 && (a[3].end() - 120.0).abs() < 1.0);
     }
 
     #[test]
@@ -2208,6 +2532,45 @@ mod tests {
             s.hr = None;
         }
         assert_eq!(ride.lthr_estimate(), None);
+    }
+
+    #[test]
+    fn a_hard_free_ride_suggests_a_higher_ftp() {
+        let zones = crate::charts::HrZones::from_max(190.0);
+        let mut ride = Ride::new(Mode::Route, None, None);
+        // 10 minutes easy, 20 minutes at 280 W, 5 minutes easy.
+        ride.samples = (0..2100)
+            .map(|i| Sample {
+                time: Utc::now(),
+                elapsed: i as f32,
+                power: if (600..1800).contains(&i) {
+                    280.0
+                } else {
+                    140.0
+                },
+                cadence: None,
+                hr: None,
+                speed: 8.0,
+                distance: i as f64 * 8.0,
+                ele: 0.0,
+            })
+            .collect();
+        let s = ride.summary(250.0, &zones, String::new());
+        let g = s.ftp_suggestion.unwrap();
+        assert_eq!((g.ftp, g.secs, g.was), (266.0, 1200, 250.0));
+        // Set high enough already: nothing.
+        assert!(ride
+            .summary(270.0, &zones, String::new())
+            .ftp_suggestion
+            .is_none());
+        // The 20 minute test measures FTP itself, so it suggests nothing more.
+        ride.workout = crate::workout::builtin()
+            .into_iter()
+            .find(|w| w.id == "ftp-20");
+        ride.mode = Mode::Workout;
+        let s = ride.summary(250.0, &zones, String::new());
+        assert_eq!(s.ftp_estimate, Some(266.0));
+        assert!(s.ftp_suggestion.is_none());
     }
 
     #[test]

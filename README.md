@@ -1,6 +1,6 @@
 # PedalMate
 
-> PedalMate is based on [VeloForge](https://github.com/hmaltawil/veloforge-1) by hmaltawil, with its own name, data folder and updates. It is not made or endorsed by the VeloForge author. It is MIT licensed, and the original copyright notice is kept in [LICENSE](LICENSE). Based on VeloForge 1.16.0.
+> PedalMate is based on [VeloForge](https://github.com/hmaltawil/veloforge-1) by hmaltawil, with its own name, data folder and updates. It is not made or endorsed by the VeloForge author. It is MIT licensed, and the original copyright notice is kept in [LICENSE](LICENSE). Based on VeloForge 1.18.0, with its changes up to 11 December 2026.
 
 [![CI](https://github.com/cdwilson127/pedalmate/actions/workflows/ci.yml/badge.svg)](https://github.com/cdwilson127/pedalmate/actions/workflows/ci.yml)
 
@@ -23,7 +23,7 @@ A free indoor-cycling app for Linux, Windows and macOS: smart trainer control, s
 **Train**
 
 - **Controls your smart trainer** over Bluetooth: ERG holds a target power, simulation follows the road. Standard FTMS trainers, and older Wahoo KICKR / SNAP firmware.
-- **Structured workouts**: about 30 built in, a drag-and-drop builder for your own, and `.zwo` import and export.
+- **Structured workouts**: about 30 built in, a drag-and-drop builder for your own, import of `.zwo`, `.erg`, `.mrc` and Garmin `.fit` workouts, and `.zwo` export.
 - **Training plans** on the days you ride, in a calendar that moves a missed workout and suggests an easier ride when you're tired.
 - **Heart-rate rides**: the trainer sets the power that holds your target heart rate.
 - **Virtual shifting** for a single-cog bike such as a **Zwift Cog**, with a **Zwift Click**, the keyboard or your phone.
@@ -32,7 +32,7 @@ A free indoor-cycling app for Linux, Windows and macOS: smart trainer control, s
 
 - **A 3D world**: farmland, lakes, mountains, an island coast, a hairpin climb and the Japanese countryside, by day, at sunset or at night, in any weather.
 - **Your rider** on an aero or classic bike, in the kit colours you choose, climbing out of the saddle and tucking on descents.
-- **Routes**: the built-in ones, a random route whenever you like, or any `.gpx` file. Every climb is a timed segment.
+- **Routes**: the built-in ones, a random route whenever you like, or any `.gpx`, `.tcx` or `.fit` course. Every climb is a timed segment.
 - **Ride with someone**: a pacer or a ghost of your best ride, and draft behind them.
 - **A dashboard** of big numbers instead of the 3D view, and a **phone remote** over your home Wi-Fi.
 
@@ -153,7 +153,7 @@ Shortcuts: **Space** start/pause, **↑/↓** intensity / slope / difficulty / t
 
 **Routes and riding with others**
 
-- Ride a built-in route, make a **random route** (choose the scenery, length, how hilly and whether it loops), or import any `.gpx` file (**Settings → Routes → Import a GPX route…**).
+- Ride a built-in route, make a **random route** (choose the scenery, length, how hilly and whether it loops), or import any `.gpx`, `.tcx` or `.fit` course, or the track of an outdoor ride in `.fit` (**Settings → Routes → Import a route…**).
 - A route that ends away from its start, like a climb to a summit, is ridden **point to point**: it finishes at the top, and if your workout is still going the road carries on.
 - Every climb is a timed **segment**: your time and your best show as you ride, a new record is cheered, and **Progress** keeps them.
 - **Ride with** a **pacer** at a steady power, or against a **ghost** of one of your earlier rides on the route; the gap shows in metres or seconds. Sit a few metres behind and you **draft**: up to a third less air to push (switch it off in **Settings → Riding**).
@@ -165,7 +165,7 @@ Shortcuts: **Space** start/pause, **↑/↓** intensity / slope / difficulty / t
 
 **Sensors and sound**
 
-- Heart rate, power and cadence sensors connect in **Devices**. Heart rate zones come from your max or threshold heart rate (the 20-minute FTP test measures it), and a strap reading nonsense is ignored.
+- Heart rate, power and cadence sensors connect in **Devices**. With power pedals or a crank power meter connected alongside the trainer, your power comes from the power meter (choose **Power from: Trainer** in **Devices** to change it), and cadence from your pedals or cadence sensor. Heart rate zones come from your max or threshold heart rate (the 20-minute FTP test measures it), and a strap reading nonsense is ignored.
 - A 3-2-1 countdown before each interval change, a chime at the end, and a warning if the trainer disconnects.
 
 **Settings worth knowing** (in **Settings → Riding** unless noted)
@@ -209,7 +209,7 @@ For a bike with a single cog on the trainer, like a **Zwift Cog**. Leave it off 
 - **Missed and tired**: when you miss a planned workout, the calendar offers to move it to your next free day or skip it. When your form (Progress tab) shows you're very tired, the Ride screen suggests an easier ride for today.
 - **intervals.icu**: in **Settings → Connections → intervals.icu**, enter your athlete ID and API key (on intervals.icu: Settings → Developer Settings). Rides you plan on intervals.icu for the next four weeks appear in the calendar, and finished rides are uploaded automatically (or with **Upload** in History).
 - **Strava**: connect once in **Settings → Connections → Strava**, through your own free Strava API application (PedalMate shows you how). Finished rides then upload by themselves, as indoor rides.
-- **Other sources**: download a workout as **Zwift (.zwo)** from intervals.icu, TrainerRoad, WhatsOnZwift or elsewhere, and drag the file onto the PedalMate window.
+- **Other sources**: download a workout as **Zwift (.zwo)**, **ERG/MRC** or **Garmin (.fit)** from intervals.icu, TrainerRoad, TrainingPeaks, Garmin Connect, WhatsOnZwift or elsewhere, and drag the file onto the PedalMate window. An `.erg` file in watts uses the FTP in the file, or yours; `.fit` steps that end by distance, heart rate or the lap button are left out (you're told how many).
 
 ### Phone remote
 
@@ -233,9 +233,9 @@ Wheel-on trainers such as the KICKR SNAP read power more accurately after a **sp
 - **Scan finds nothing**: pedal to wake the trainer, and close the Wahoo app or Zwift on your phone, since a trainer accepts only one controlling app. If a device connects but shows no data, remove ("forget") it in your system's Bluetooth settings and connect again from PedalMate.
 - **Heart rate is hidden or looks wrong**: check the strap's card in **Devices**. It shows skin contact and warns when the strap is measuring noise. Wet the electrodes, wear it snug, and replace its battery (CR2032) if it's old.
 - **No sound**: install a player with `sudo dnf install pipewire-utils`, then test in **Settings → Sound**.
-- **3D view is slow, or the graphics card runs hot**: set **Settings → Display → Frame rate** to *30 fps* (smooth enough for riding, and half the work), and/or lower **Settings → Display → Detail** or **Resolution**. *Medium* detail halves the shadow sharpness, grass and edge smoothing; *Low* drops shadows and grass, for older graphics cards. *Resolution* draws the world at 75% or 50% and enlarges it with a sharpening filter (the numbers and panels stay sharp); on *Automatic* it is full on High and Medium and two thirds on Low.
+- **3D view is slow, or the graphics card runs hot**: set **Settings → Display → Frame rate** to *30 fps* (smooth enough for riding, and half the work), and/or lower **Settings → Display → Detail** or **Resolution**. *Medium* detail halves the shadow sharpness, grass and edge smoothing; *Low* drops shadows and grass, for older graphics cards. To set them one by one, turn down **Edge smoothing** first (least noticed on a sharp screen), then **Grass**, then **Resolution** 85%, and **Shadows** last. Edge smoothing Off and Grass Off each save about a sixth of the graphics card's work, Shadows Off a little more and Resolution 85% less. **Whole trees** makes little difference. *Resolution* draws the world at 75% or 50% and enlarges it with a sharpening filter (the numbers and panels stay sharp); on *Automatic* it is full on High and Medium and two thirds on Low.
 - **Laptop with two graphics chips**: started from the app menu, PedalMate asks GNOME or KDE for the dedicated one. **Devices → Log** shows which one it got ("Graphics: …"). From a terminal, start it with `__NV_PRIME_RENDER_OFFLOAD=1 __GLX_VENDOR_LIBRARY_NAME=nvidia pedalmate` (NVIDIA driver) or `DRI_PRIME=1 pedalmate` (AMD and other cards).
-- **How fast does the 3D view draw?** Run `pedalmate --bench` (with the same graphics settings as usual). It rides the Valley Loop for a minute, then prints the frame rate and how long the graphics card spends on shadows, the scene (split into trees and objects, ground and road, grass, and the rest) and the finishing pass, and how busy it would be at 30 and 60 fps. The result is also saved as `bench.txt` next to your rides. Compare runs before and after changing **Detail** or **Resolution**.
+- **How fast does the 3D view draw?** Run `pedalmate --bench` (with the same graphics settings as usual). It rides the Valley Loop for a minute, then prints the frame rate and how long the graphics card spends on shadows, the scene (split into trees and objects, ground and road, grass, sky, water and the rest) and the finishing pass, and how busy it would be at 30 and 60 fps. The result is also saved as `bench.txt` next to your rides. Compare runs before and after changing **Detail** or **Resolution**.
 - **3D view looks wrong**: choose **Settings → Display → Simple**, or try `VELOFORGE_POST=0 pedalmate`, which draws the world without the finishing pass (no glow, light shafts, frosted panels or smoothed edges). If the window doesn't open at all, run `VELOFORGE_GL=1 pedalmate` (simple view).
 - **The screen dims during a ride anyway**: **Devices → Log** says how PedalMate kept it awake, or why the desktop refused. While you ride, KDE Plasma lists PedalMate in the battery and brightness applet as blocking sleep and screen locking; on GNOME, `gnome-session-inhibit --list` shows it.
 - **Something else**: **Devices → Open full log** shows everything PedalMate did. Tick **Log raw sensor data** to record exactly what your devices send.
@@ -270,8 +270,8 @@ PedalMate is written in Rust with [egui](https://github.com/emilk/egui) for the 
 | `src/ride.rs` | Ride engine: virtual speed, drafting, ERG/gradient decisions, heart-rate control, pacer and ghost, recording, TCX export, summaries |
 | `src/gears.rs` | Virtual shifting: the gears, and the power a cadence in a gear needs on the road |
 | `src/zwift.rs` | The Zwift Click's Bluetooth messages: handshake, buttons, device types |
-| `src/fit.rs` | FIT files for saved rides |
-| `src/workout.rs` | Workout model, built-in library, `.zwo` import and export, training load, interval cues |
+| `src/fit.rs` | FIT files: writing saved rides, reading workouts and courses |
+| `src/workout.rs` | Workout model, built-in library, import (`.zwo`, `.erg`, `.mrc`, `.fit`), `.zwo` export, training load, interval cues |
 | `src/builder.rs` | The visual workout builder |
 | `src/plan.rs` | Plan generator, calendar helpers, missed workouts and easier options |
 | `src/progress.rs` | Fitness, fatigue and form, power curves, weekly and monthly totals |
@@ -282,7 +282,7 @@ PedalMate is written in Rust with [egui](https://github.com/emilk/egui) for the 
 | `src/group/` | Riding with others: the riders around you, the relay connection, codes, virtual riders, two-way roads |
 | `relay-wire/` | Protocol v1: the messages apps and the relay trade, no dependencies |
 | `relay/` | The relay: the small server riders connect to (`relay-bots` fills a road with test riders) |
-| `src/route.rs` | Built-in routes (including the hairpin climb) and GPX import |
+| `src/route.rs` | Built-in routes (including the hairpin climb) and GPX, TCX and FIT course import |
 | `src/routegen.rs` | Random routes: bends, hills and names from a seed |
 | `src/scenery.rs` | Each scenery's settings in one entry: sky, water, land, fields, fences and walls, what grows, random routes, simple-view colours |
 | `src/segment.rs` | Climbs found on each route, timing and personal records |

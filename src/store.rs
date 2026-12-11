@@ -5,7 +5,7 @@ use crate::plan::PlannedWorkout;
 use crate::ride::Summary;
 use crate::route::GpxRoute;
 use crate::workout::Workout;
-use anyhow::{Context, Result};
+use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -56,8 +56,13 @@ pub struct Settings {
     pub trainer_speed: bool,
     /// Riding close behind the pacer or a ghost saves effort.
     pub drafting: bool,
+    /// Take power from the trainer even when a power meter (pedals, a crank)
+    /// is connected too. Off: the power meter's reading is used.
+    pub power_from_trainer: bool,
     /// Ride workouts as if the road were flat.
     pub flat_workouts: bool,
+    /// Ease the power the trainer holds (ERG) while your cadence is low.
+    pub ease_low_cadence: bool,
     /// Metric or imperial units on screen.
     pub units: crate::units::Units,
     pub max_hr: f32,
@@ -335,7 +340,9 @@ impl Default for Settings {
             ui_scale: 1.0,
             trainer_speed: true,
             drafting: true,
+            power_from_trainer: false,
             flat_workouts: false,
+            ease_low_cadence: true,
             units: Default::default(),
             max_hr: 185.0,
             lthr: 0.0,
@@ -428,6 +435,24 @@ impl Paths {
 
     pub fn strava_file(&self) -> PathBuf {
         self.data.join("strava.json")
+    }
+}
+
+/// Keep a log on disk for troubleshooting, rotated at 2 MB.
+pub fn append_log(path: &Path, line: &str) {
+    use std::io::Write;
+    if std::fs::metadata(path).is_ok_and(|m| m.len() > 2_000_000) {
+        let _ = std::fs::rename(path, path.with_extension("log.old"));
+    }
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    {
+        let _ = writeln!(f, "{line}");
     }
 }
 
@@ -524,14 +549,10 @@ impl Store {
         (store, lost)
     }
 
-    pub fn save(&self, path: &Path) -> Result<()> {
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
-        let tmp = path.with_extension("json.tmp");
-        std::fs::write(&tmp, serde_json::to_string_pretty(self)?).context("writing state")?;
-        std::fs::rename(&tmp, path).context("replacing state")?;
-        Ok(())
+    /// The saved state, as written to `state.json` (through
+    /// `crate::disk`, so a crash never leaves it half written).
+    pub fn to_json(&self) -> Result<Vec<u8>> {
+        Ok(serde_json::to_vec_pretty(self)?)
     }
 }
 

@@ -38,20 +38,7 @@ impl Credentials {
 /// so; on Windows it lives in your own AppData folder, which other
 /// accounts cannot read.
 pub fn save_private(path: &std::path::Path, text: &str) -> Result<()> {
-    use std::io::Write;
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let mut f = options.open(path)?;
-    // The mode above only applies to a new file: tighten an existing one too.
-    #[cfg(unix)]
-    std::fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
-    f.write_all(text.as_bytes())?;
-    Ok(())
+    Ok(crate::disk::write_private(path, text.as_bytes())?)
 }
 
 #[cfg(all(test, unix))]

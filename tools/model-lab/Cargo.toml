@@ -18,4 +18,4 @@ panic = "abort"
 [workspace]
 
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(lab_mid)', 'cfg(lab_buildings)', 'cfg(lab_oak)', 'cfg(lab_fields)', 'cfg(lab_mountains)', 'cfg(lab_japanese)', 'cfg(lab_volcano)', 'cfg(lab_aero)', 'cfg(lab_kit)', 'cfg(lab_clubs)', 'cfg(lab_unlocks)'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(lab_mid)', 'cfg(lab_buildings)', 'cfg(lab_oak)', 'cfg(lab_fields)', 'cfg(lab_mountains)', 'cfg(lab_japanese)', 'cfg(lab_volcano)', 'cfg(lab_aero)', 'cfg(lab_kit)', 'cfg(lab_clubs)', 'cfg(lab_unlocks)', 'cfg(lab_wall_far)'] }

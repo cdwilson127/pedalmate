@@ -211,8 +211,12 @@ impl App {
         let now = Instant::now();
         let elapsed = now.duration_since(b.start).as_secs_f64();
         // What reached the graphics card in the frame just shown.
-        let events = self.gpu.take_events();
+        let mut events = self.gpu.take_events();
+        let checkpoint = b.checkpoint.take();
         if elapsed < b.warm_up {
+            if let Some(ms) = checkpoint {
+                events.push(format!("the ride checkpoint was saved ({ms:.0} ms)"));
+            }
             // Once the land is there, a frame much slower than the rest is a
             // stutter worth reporting, though not measured with the rest.
             if self.gpu.land_ready() {
@@ -225,6 +229,16 @@ impl App {
                     events,
                 });
             } else {
+                // Behind the loading card: the slowest frame after the
+                // first one drawn (which starts the 3D view itself, and
+                // after a rebuild waits seconds for its shaders).
+                if b.loading_frames >= 2 {
+                    let ms = now.duration_since(b.last).as_secs_f32() * 1000.0;
+                    if ms > b.early_worst.0 {
+                        b.early_worst = (ms, events.clone());
+                    }
+                }
+                b.loading_frames += 1;
                 b.early.extend(events);
             }
             b.last = now;
@@ -252,6 +266,7 @@ impl App {
             show: other.map_or(0.0, |o| o[1]),
             land: self.gpu.land_uploads(),
             drawn: self.gpu.drawn(),
+            checkpoint,
         });
         if elapsed < b.warm_up + b.secs {
             return;
@@ -333,6 +348,10 @@ pub(super) struct Bench {
     /// What reached the graphics card before the land was ready (hidden
     /// behind the loading card).
     early: Vec<String>,
+    /// The slowest frame behind the loading card after the first, and what
+    /// arrived in it.
+    early_worst: (f32, Vec<String>),
+    loading_frames: u32,
     /// Where along the route the ride started (`--km`).
     pub(super) from_km: f64,
     /// Runs to make (`--repeat`), and what the finished ones found.
@@ -345,6 +364,9 @@ pub(super) struct Bench {
     warm_up: f64,
     /// What the simulated riders are, for the report.
     crowd: String,
+    /// Milliseconds the ride checkpoint took to save, when it was saved
+    /// since the last frame.
+    checkpoint: Option<f32>,
 }
 
 /// Average, 99th percentile and worst of a run's frames.
@@ -418,6 +440,8 @@ pub(super) struct BenchRow {
     land: u32,
     /// Riders drawn in full detail and with the coarse body.
     drawn: (u8, u8),
+    /// Milliseconds the ride checkpoint took, when it was saved this frame.
+    checkpoint: Option<f32>,
 }
 
 impl Bench {
@@ -442,6 +466,8 @@ impl Bench {
             measuring: false,
             warm: Vec::new(),
             early: Vec::new(),
+            early_worst: (0.0, Vec::new()),
+            loading_frames: 0,
             from_km: 0.0,
             repeat: 1,
             runs: Vec::new(),
@@ -449,6 +475,7 @@ impl Bench {
             csv: String::new(),
             warm_up: Self::WARM_UP,
             crowd: String::new(),
+            checkpoint: None,
         }
     }
 
@@ -524,6 +551,11 @@ impl Bench {
         out
     }
 
+    /// The ride checkpoint (saved once a minute) was saved, taking `ms`.
+    pub(super) fn checkpoint_saved(&mut self, ms: f32) {
+        self.checkpoint = Some(ms);
+    }
+
     pub(super) fn cpu_frame(&mut self, app: f32, present: f32, prep: f32, paint: f32) {
         self.last_cpu = [app, prep, paint, (present - paint).max(0.0)];
         if self.measuring {
@@ -580,11 +612,12 @@ impl Bench {
             let st: Vec<f32> = (0..crate::gfx::STAGES).map(avg).collect();
             let all: f32 = st.iter().sum();
             let total = Spread::of(self.gpu.iter().map(|g| g.iter().sum())).unwrap_or_default();
-            let scene = st[1] + st[2] + st[3] + st[4];
+            let scene: f32 = st[1..crate::gfx::STAGE_FINISHING].iter().sum();
             let fin = &st[crate::gfx::STAGE_FINISHING..];
             out += &format!(
                 "Graphics card time per frame: {all:.1} ms (shadows {:.1}, scene {scene:.1}, finishing {:.1})\n\
-                 The scene: trees and objects {:.1}, ground and road {:.1}, grass {:.1}, sky, water and the rest {:.1}\n\
+                 The scene: trees and objects {:.1}, ground and road {:.1}, grass {:.1}, sky {:.1}, water {:.1}, \
+                 the rest {:.1}\n\
                  Graphics card, per frame: {}\n\
                  Finishing: resolving the smoothed scene {:.1}, glow and glass blur {:.1}, light shafts {:.1}, \
                  combining onto the screen {:.1}\n\
@@ -594,6 +627,8 @@ impl Bench {
                 st[1],
                 st[2],
                 st[3],
+                st[crate::gfx::STAGE_SKY],
+                st[crate::gfx::STAGE_WATER],
                 st[4],
                 total.text(),
                 fin[0],
@@ -617,12 +652,19 @@ impl Bench {
                 .iter()
                 .map(|p| p / 1e6)
                 .collect();
+            let vtx: Vec<f64> = avg(|c| c.vertices.unwrap_or(0))
+                .iter()
+                .map(|v| v / 1e6)
+                .collect();
             let mut rows = vec![
                 ("Triangles drawn per frame", "thousand", &tri),
                 ("Pixel samples drawn per frame", "million", &px),
             ];
             if self.counts.iter().any(|c| c[0].fragments.is_some()) {
                 rows.push(("Pixels worked out per frame", "million", &frag));
+            }
+            if self.counts.iter().any(|c| c[0].vertices.is_some()) {
+                rows.push(("Vertices worked out per frame", "million", &vtx));
             }
             let fin = crate::gfx::STAGE_FINISHING;
             let split = if frag[fin..].iter().sum::<f64>() > 0.0 {
@@ -641,12 +683,15 @@ impl Bench {
             for (what, unit, v) in rows {
                 out += &format!(
                     "{what} ({unit}): {:.1} (shadows {:.1}, trees and objects {:.1}, \
-                     ground and road {:.1}, grass {:.1}, sky, water and the rest {:.1}, finishing {:.1})\n",
+                     ground and road {:.1}, grass {:.1}, sky {:.1}, water {:.1}, the rest {:.1}, \
+                     finishing {:.1})\n",
                     v.iter().sum::<f64>(),
                     v[0],
                     v[1],
                     v[2],
                     v[3],
+                    v[crate::gfx::STAGE_SKY],
+                    v[crate::gfx::STAGE_WATER],
                     v[4],
                     v[crate::gfx::STAGE_FINISHING..].iter().sum::<f64>(),
                 );
@@ -750,7 +795,16 @@ impl Bench {
         if self.early.is_empty() {
             return String::new();
         }
-        format!("While loading: {}\n", summarise(&self.early))
+        let (ms, what) = &self.early_worst;
+        let worst = match (*ms > 0.0, what.is_empty()) {
+            (false, _) => String::new(),
+            (true, true) => format!("  slowest frame behind the card {ms:.0} ms, nothing new\n"),
+            (true, false) => format!(
+                "  slowest frame behind the card {ms:.0} ms, as {} arrived\n",
+                summarise(what)
+            ),
+        };
+        format!("While loading: {}\n{worst}", summarise(&self.early))
     }
 
     /// What the frames that missed the screen's pace had around them.
@@ -765,14 +819,26 @@ impl Bench {
         // Slow: at least one more refresh of the screen than usual.
         let limit = usual * 1.4;
         let slow: Vec<usize> = (0..rows.len()).filter(|&i| rows[i].ms > limit).collect();
+        let saves: Vec<String> = rows
+            .iter()
+            .filter_map(|r| r.checkpoint.map(|ms| format!("{:.1} s ({ms:.0} ms)", r.t)))
+            .collect();
+        let saves = if saves.is_empty() {
+            "none".to_string()
+        } else {
+            saves.join(", ")
+        };
         if slow.is_empty() {
-            return format!("Slow frames: none (usual frame {usual:.1} ms)\n");
+            return format!(
+                "Slow frames: none (usual frame {usual:.1} ms)\nRide checkpoints saved at: {saves}\n"
+            );
         }
         let near = |i: usize, back: usize, ahead: usize| {
             rows[i.saturating_sub(back)..(i + ahead + 1).min(rows.len())].iter()
         };
         let mut land = 0;
         let mut tiers = 0;
+        let mut saved = 0;
         let mut card = 0;
         let mut computer = 0;
         let mut worst_app = 0.0f32;
@@ -781,6 +847,9 @@ impl Bench {
             let first = rows[i.saturating_sub(3)].land;
             if near(i, 3, 1).any(|r| r.land != first) {
                 land += 1;
+            }
+            if near(i, 1, 1).any(|r| r.checkpoint.is_some()) {
+                saved += 1;
             }
             // The graphics card's time for a frame arrives a few frames on.
             let first = rows[i.saturating_sub(3)].drawn;
@@ -810,13 +879,29 @@ impl Bench {
             .get(sorted_gaps.len() / 2)
             .copied()
             .unwrap_or(0.0);
+        // When each happened and where the time went, to set beside the
+        // ride checkpoints and anything else that comes round on a timer.
+        let mut when: Vec<String> = slow
+            .iter()
+            .take(12)
+            .map(|&i| {
+                let r = &rows[i];
+                format!("{:.1} s {:.0} ms (showing {:.0})", r.t, r.ms, r.cpu[3])
+            })
+            .collect();
+        if slow.len() > when.len() {
+            when.push(format!("and {} more", slow.len() - when.len()));
+        }
         format!(
             "Slow frames: {} over {limit:.0} ms (usual frame {usual:.1} ms), typically {gap:.1} s apart\n\
-             Around them: land uploaded {land}, riders changing tier {tiers}, graphics card over {usual:.0} ms {card} (worst {worst_card:.1}), \
-             computer over {:.0} ms {computer} (worst {worst_app:.1}), land uploads in the run {}\n",
+             Around them: land uploaded {land}, riders changing tier {tiers}, ride checkpoint saved {saved}, graphics card over {usual:.0} ms {card} (worst {worst_card:.1}), \
+             computer over {:.0} ms {computer} (worst {worst_app:.1}), land uploads in the run {}\n\
+             \x20 at {}\n\
+             Ride checkpoints saved at: {saves}\n",
             slow.len(),
             usual * 0.5,
             rows.last().map_or(0, |r| r.land) - rows[0].land,
+            when.join(", "),
         )
     }
 
@@ -824,11 +909,12 @@ impl Bench {
     fn frames_csv(&self, run: usize) -> String {
         let mut out = String::new();
         if run == 1 {
-            out += "run,seconds,frame_ms,app_ms,prepare_ms,commands_ms,rest_and_show_ms,gpu_3d_ms,gpu_show_ms,land_uploads,riders_full,riders_coarse\n";
+            out += "run,seconds,frame_ms,app_ms,prepare_ms,commands_ms,rest_and_show_ms,gpu_3d_ms,gpu_show_ms,land_uploads,riders_full,riders_coarse,checkpoint_ms\n";
         }
         for r in &self.rows {
+            let saved = r.checkpoint.map_or(String::new(), |ms| format!("{ms:.2}"));
             out += &format!(
-                "{run},{:.3},{:.2},{:.2},{:.2},{:.2},{:.2},{:.2},{:.2},{},{},{}\n",
+                "{run},{:.3},{:.2},{:.2},{:.2},{:.2},{:.2},{:.2},{:.2},{},{},{},{saved}\n",
                 r.t,
                 r.ms,
                 r.cpu[0],
@@ -887,10 +973,21 @@ mod tests {
                 r.ms = 50.0;
                 r.cpu[0] = 30.0;
             }
+            // A checkpoint saved the frame before a slow one.
+            if i == 200 {
+                r.checkpoint = Some(4.0);
+            }
+            if i == 201 {
+                r.ms = 50.0;
+                r.cpu[3] = 40.0;
+            }
             b.rows.push(r);
         }
         let s = b.slow_frames();
-        assert!(s.starts_with("Slow frames: 2 over 47 ms"), "{s}");
+        assert!(s.starts_with("Slow frames: 3 over 47 ms"), "{s}");
+        assert!(s.contains("ride checkpoint saved 1,"), "{s}");
+        assert!(s.contains("6.7 s 50 ms (showing 40)"), "{s}");
+        assert!(s.contains("checkpoints saved at: 6.7 s (4 ms)"), "{s}");
         assert!(s.contains("land uploaded 1,"), "{s}");
         assert!(s.contains("computer over 17 ms 1 (worst 30.0)"), "{s}");
         assert!(s.contains("land uploads in the run 1"), "{s}");

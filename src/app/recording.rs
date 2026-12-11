@@ -4,10 +4,46 @@
 
 use super::*;
 
+/// How long after Finish the ride can still be resumed, in seconds.
+const RESUME_SECS: f32 = 30.0;
+
+/// A ride just finished, kept so a Finish pressed by mistake can be taken
+/// back.
+pub(super) struct Finished {
+    ride: Ride,
+    tracker: crate::segment::Tracker,
+    /// A practice ride's segment times (a saved ride's are in the store).
+    efforts: Vec<crate::segment::Effort>,
+    simulated: bool,
+    route_idx: usize,
+    at: Instant,
+    /// What saving it did, to undo; None for a practice ride.
+    saved: Option<SavedRide>,
+    /// Its time with others, reactions and finish line, for the awards.
+    stats: super::RideStats,
+}
+
+pub(super) struct SavedRide {
+    summary: Summary,
+    /// Where its segment times start in the store's.
+    efforts_from: usize,
+    /// The calendar entry it ticked off.
+    plan_ticked: Option<usize>,
+    /// Uploads waiting until it can no longer be resumed.
+    icu: bool,
+    strava: bool,
+}
+
+/// "Resume ride", counting down the seconds left to.
+pub(super) fn resume_button(ui: &mut egui::Ui, left: f32) -> egui::Response {
+    ui.button(format!("Resume ride ({:.0} s)", left.ceil()))
+        .on_hover_text("Finished by mistake? Carry on with the same ride")
+}
+
 impl App {
-    /// Open the system's file dialog for a workout (.zwo) or route (.gpx),
-    /// as `filters` (a name and its extensions) allow, and import what is
-    /// chosen. The dialog runs on a thread of its own so the rest keeps
+    /// Open the system's file dialog for a workout or route, as `filters`
+    /// (a name and its extensions) allow, and import what is chosen. Each
+    /// extension is matched in capitals too (a Garmin writes `.FIT`). The dialog runs on a thread of its own so the rest keeps
     /// going (on macOS it must be the main thread: there it waits).
     pub(crate) fn pick_file(&mut self, title: &str, filters: &[(&str, &[&str])]) {
         if self.picking.is_some() {
@@ -15,7 +51,11 @@ impl App {
         }
         let mut dialog = rfd::FileDialog::new().set_title(title);
         for (name, exts) in filters {
-            dialog = dialog.add_filter(*name, exts);
+            let both: Vec<String> = exts
+                .iter()
+                .flat_map(|e| [e.to_string(), e.to_ascii_uppercase()])
+                .collect();
+            dialog = dialog.add_filter(*name, &both);
         }
         if let Some(dir) =
             directories::UserDirs::new().and_then(|u| u.download_dir().map(Path::to_path_buf))
@@ -191,6 +231,8 @@ impl App {
     }
 
     pub(super) fn finish_ride(&mut self) {
+        // A ride finished before this one can no longer be resumed.
+        self.settle_finish();
         if self.ride.samples.len() < 10 {
             self.notify("Ride too short to save");
             self.reset_ride();
@@ -200,21 +242,32 @@ impl App {
             // Practice with the simulator: no History, Progress, uploads or
             // segment records.
             self.log_line("Finished a simulated ride (not saved)".into());
-            self.notify("Simulated ride finished: practice rides are not saved");
-            self.reset_ride();
+            let simulated = self.ride_simulated;
+            let tracker = std::mem::take(&mut self.seg_tracker);
+            let efforts = std::mem::take(&mut self.ride_efforts);
+            let stats = self.ride_stats;
+            let ride = self.reset_ride();
+            self.finished = Some(Finished {
+                ride,
+                tracker,
+                efforts,
+                simulated,
+                route_idx: self.route_idx,
+                at: Instant::now(),
+                saved: None,
+                stats,
+            });
             return;
         }
         let ftp = self.store.settings.ftp;
         let started = self.ride.started.unwrap_or_else(Local::now);
         let file = self.activity_path(started, &self.ride.title());
-        let res = std::fs::create_dir_all(&self.paths.activities)
-            .and_then(|_| std::fs::write(&file, self.ride.to_tcx()));
-        if let Err(e) = res {
+        if let Err(e) = crate::disk::write(&file, self.ride.to_tcx().as_bytes()) {
             self.notify(format!("Could not write activity: {e}"));
             return;
         }
         // The same ride as a FIT file, which Strava and others read best.
-        if let Err(e) = std::fs::write(file.with_extension("fit"), self.ride.to_fit()) {
+        if let Err(e) = crate::disk::write(&file.with_extension("fit"), &self.ride.to_fit()) {
             self.log_line(format!("Could not write the FIT file: {e}"));
         }
         let zones = self.store.settings.hr_zones();
@@ -225,7 +278,7 @@ impl App {
         summary.frame = Some(self.worn.frame_id());
         summary.wheels = Some(self.worn.wheels_id());
         self.ride_extras().apply(&mut summary);
-        self.tick_off_plan(
+        let plan_ticked = self.tick_off_plan(
             summary.workout_id.as_deref(),
             self.ride.plan_date,
             started.date_naive(),
@@ -240,17 +293,33 @@ impl App {
             &summary,
             prev,
         ));
+        let efforts_from = self.store.efforts.len();
         self.store.efforts.append(&mut self.ride_efforts);
-        if self.store.settings.icu_upload {
-            self.icu_upload(summary.file.clone(), summary.name.clone());
-        }
-        if self.store.settings.strava_upload {
-            self.strava_upload(&summary);
-        }
         self.finish_hr = self.heart_rate_findings();
         self.save_now();
-        self.modal = Some(Modal::Saved(Box::new(summary)));
-        self.reset_ride();
+        self.modal = Some(Modal::Saved(Box::new(summary.clone())));
+        let tracker = std::mem::take(&mut self.seg_tracker);
+        let stats = self.ride_stats;
+        let ride = self.reset_ride();
+        // Uploads wait until the ride can no longer be resumed, so a ride
+        // taken back never reaches Strava or intervals.icu half done.
+        let set = &self.store.settings;
+        self.finished = Some(Finished {
+            ride,
+            tracker,
+            efforts: Vec::new(),
+            simulated: false,
+            route_idx: self.route_idx,
+            at: Instant::now(),
+            saved: Some(SavedRide {
+                icu: set.icu_upload,
+                strava: set.strava_upload,
+                summary,
+                efforts_from,
+                plan_ticked,
+            }),
+            stats,
+        });
     }
 
     /// What the heart rate of the ride just finished found, for a workout only.
@@ -302,12 +371,184 @@ impl App {
         crate::xp::Standing::of(self.xp_total())
     }
 
-    pub(super) fn reset_ride(&mut self) {
+    /// Start a fresh ride in place of this one, and give back the old one.
+    pub(super) fn reset_ride(&mut self) -> Ride {
         let mode = self.ride.mode;
         let w = self.ride.workout.clone();
-        self.replace_ride(Ride::new(mode, w, None));
+        let old = self.replace_ride(Ride::new(mode, w, None));
         self.dev.send(Cmd::Control(devices::Control::Grade(0.0)));
         self.clear_checkpoint();
+        old
+    }
+
+    /// Seconds left to resume the ride just finished, if it still can be:
+    /// nothing has been started or chosen since in its place.
+    pub(super) fn resume_left(&self) -> Option<f32> {
+        let f = self.finished.as_ref()?;
+        let left = RESUME_SECS - f.at.elapsed().as_secs_f32();
+        let untouched = self.ride.state == ride::State::Ready
+            && self.ride.samples.is_empty()
+            && self.route_idx == f.route_idx
+            && self.ride.mode == f.ride.mode
+            && self.ride.workout.as_ref().map(|w| &w.id) == f.ride.workout.as_ref().map(|w| &w.id);
+        (left > 0.0 && untouched).then_some(left)
+    }
+
+    /// While the ride just finished can still be resumed, put it on screen
+    /// in place of the fresh one, so its numbers stay up behind the card
+    /// instead of reading zero. Always followed by `hide_finished`.
+    pub(super) fn show_finished(&mut self) {
+        if self.resume_left().is_none() {
+            return;
+        }
+        if let Some(f) = self.finished.as_mut() {
+            std::mem::swap(&mut self.ride, &mut f.ride);
+            self.showing_finished = true;
+        }
+    }
+
+    /// The fresh ride back in place after `show_finished`.
+    pub(super) fn hide_finished(&mut self) {
+        if std::mem::take(&mut self.showing_finished) {
+            if let Some(f) = self.finished.as_mut() {
+                std::mem::swap(&mut self.ride, &mut f.ride);
+            }
+        }
+    }
+
+    /// The file the ride just finished was saved to.
+    pub(super) fn finished_file(&self) -> Option<&str> {
+        let s = self.finished.as_ref()?.saved.as_ref()?;
+        Some(s.summary.file.as_str())
+    }
+
+    /// Once the ride just finished can no longer be resumed, let it go:
+    /// send it to Strava and intervals.icu if they are set to take it.
+    pub(super) fn check_resume_window(&mut self) {
+        if self.finished.is_some() && self.resume_left().is_none() {
+            self.settle_finish();
+        }
+    }
+
+    /// The ride just finished is final: send its uploads.
+    pub(super) fn settle_finish(&mut self) {
+        let Some(f) = self.finished.take() else {
+            return;
+        };
+        let Some(s) = f.saved else {
+            return;
+        };
+        // Deleted from History meanwhile: nothing to send.
+        if !self.store.history.iter().any(|h| h.file == s.summary.file) {
+            return;
+        }
+        if s.icu {
+            self.icu_upload(s.summary.file.clone(), s.summary.name.clone());
+        }
+        if s.strava && !self.strava_pending.contains(&s.summary.file) {
+            self.strava_upload(&s.summary);
+        }
+    }
+
+    /// Take back a Finish pressed by mistake: the ride comes back paused
+    /// where it stopped, and what saving it did is undone.
+    pub(super) fn resume_ride(&mut self) {
+        if self.resume_left().is_none() {
+            return;
+        }
+        let Some(f) = self.finished.take() else {
+            return;
+        };
+        if let Some(s) = f.saved {
+            let file = Path::new(&s.summary.file);
+            for p in [file.to_path_buf(), file.with_extension("fit")] {
+                if let Err(e) = std::fs::remove_file(&p) {
+                    self.log_line(format!("Could not remove {}: {e}", p.display()));
+                }
+            }
+            self.store.history.retain(|h| h.file != s.summary.file);
+            self.xp_cache = None;
+            let from = s.efforts_from.min(self.store.efforts.len());
+            self.ride_efforts = self.store.efforts.split_off(from);
+            if let (Some(i), Some(wid)) = (s.plan_ticked, s.summary.workout_id.as_deref()) {
+                if let Some(p) = self.store.plan.get_mut(i) {
+                    if p.done && p.workout_id == wid {
+                        p.done = false;
+                    }
+                }
+            }
+            if matches!(&self.modal, Some(Modal::Saved(m)) if m.file == s.summary.file) {
+                self.modal = None;
+            }
+            self.save_now();
+        } else {
+            self.ride_efforts = f.efforts;
+        }
+        let mut ride = f.ride;
+        ride.resume();
+        // Keep the companion and heart rate target chosen since.
+        ride.companion = self.ride.companion.take().or(ride.companion);
+        ride.hr_control.target_bpm = self.ride.hr_control.target_bpm;
+        self.ride = ride;
+        self.seg_tracker = f.tracker;
+        self.ride_simulated = f.simulated;
+        self.ride_stats = f.stats;
+        // Finished where it would finish by itself (a workout done, the end
+        // of a point-to-point route): ride on until Finish is pressed.
+        let route = &self.routes[self.route_idx];
+        let workout = self.ride.mode == Mode::Workout && self.ride.workout.is_some();
+        self.keep_riding = if workout {
+            self.ride.workout_done()
+        } else {
+            !route.is_loop() && self.ride.route_pos() >= route.length
+        };
+        self.auto_finish = None;
+        self.last_route_pos = self.ride.route_pos();
+        if self.ride.samples.len() >= 10 && !(self.ride_simulated || self.demo) {
+            self.checkpoint();
+        }
+        self.log_line(format!("Resumed “{}”", self.ride.title()));
+        self.notify("Ride resumed: press Resume (or Space) to carry on");
+    }
+
+    /// A practice ride just finished: says it was not saved, with Resume
+    /// while it can still be taken back.
+    pub(super) fn resume_card(&mut self, ctx: &egui::Context) {
+        if self.finished.as_ref().is_none_or(|f| f.saved.is_some()) {
+            return;
+        }
+        let Some(left) = self.resume_left() else {
+            return;
+        };
+        ctx.request_repaint_after(std::time::Duration::from_millis(250));
+        let mut resume = false;
+        let mut close = false;
+        egui::Area::new(egui::Id::unique("resume-practice"))
+            .anchor(Align2::CENTER_CENTER, [0.0, -60.0])
+            .show(ctx, |ui| {
+                egui::Frame::popup(ui.style())
+                    .inner_margin(18)
+                    .show(ui, |ui| {
+                        ui.set_min_width(320.0);
+                        ui.vertical_centered(|ui| {
+                            ui.label(RichText::new("Ride finished").size(22.0).strong());
+                            ui.add_space(4.0);
+                            ui.label("Practice rides with the simulated trainer are not saved.");
+                            ui.add_space(10.0);
+                            ui.horizontal(|ui| {
+                                resume = resume_button(ui, left).clicked();
+                                if ui.button("Done").clicked() {
+                                    close = true;
+                                }
+                            });
+                        });
+                    });
+            });
+        if resume {
+            self.resume_ride();
+        } else if close {
+            self.settle_finish();
+        }
     }
 
     /// Move a deleted ride's file to the Trash (Recycle Bin): only files in the
@@ -366,17 +607,17 @@ impl App {
         workout_id: Option<&str>,
         plan_date: Option<NaiveDate>,
         ride_date: NaiveDate,
-    ) {
-        let Some(wid) = workout_id else { return };
+    ) -> Option<usize> {
+        let wid = workout_id?;
         let find = |date: NaiveDate| {
             self.store
                 .plan
                 .iter()
                 .position(|p| p.date == date && !p.done && p.workout_id == wid)
         };
-        if let Some(i) = plan_date.and_then(find).or_else(|| find(ride_date)) {
-            self.store.plan[i].done = true;
-        }
+        let i = plan_date.and_then(find).or_else(|| find(ride_date))?;
+        self.store.plan[i].done = true;
+        Some(i)
     }
 
     fn checkpoint_paths(&self) -> (std::path::PathBuf, std::path::PathBuf) {
@@ -439,6 +680,7 @@ impl App {
 
     /// Save the ride so far, so a crash or power cut loses at most a minute.
     pub(super) fn checkpoint(&mut self) {
+        let started = Instant::now();
         let (tcx, meta) = self.checkpoint_paths();
         let info = serde_json::json!({
             "name": self.ride.title(),
@@ -449,19 +691,21 @@ impl App {
             "simulated": self.ride_simulated || self.demo,
             "extras": self.ride_extras(),
         });
-        let res = std::fs::create_dir_all(&self.paths.activities)
-            .and_then(|_| std::fs::write(&tcx, self.ride.to_tcx()))
-            .and_then(|_| std::fs::write(&meta, info.to_string()));
-        if let Err(e) = res {
-            self.log_line(format!("Could not save ride checkpoint: {e}"));
-        }
+        // Written off the frame loop, each file whole or not at all; the
+        // time below is only the frame loop's part.
+        self.disk.write(tcx, self.ride.to_tcx().into_bytes());
+        self.disk.write(meta, info.to_string().into_bytes());
         self.last_checkpoint = Instant::now();
+        if let Some(b) = &mut self.bench {
+            b.checkpoint_saved(started.elapsed().as_secs_f32() * 1000.0);
+        }
     }
 
     fn clear_checkpoint(&self) {
+        // After any checkpoint still being written.
         let (tcx, meta) = self.checkpoint_paths();
-        let _ = std::fs::remove_file(tcx);
-        let _ = std::fs::remove_file(meta);
+        self.disk.remove(tcx);
+        self.disk.remove(meta);
     }
 
     /// Turn a ride left behind by a crash into a normal saved ride.
@@ -496,7 +740,7 @@ impl App {
             .as_str()
             .and_then(|s| s.parse::<NaiveDate>().ok());
         let file = self.activity_path(started, &name);
-        if std::fs::rename(&tcx, &file).is_err() {
+        if crate::disk::rename(&tcx, &file).is_err() {
             return;
         }
         let _ = std::fs::remove_file(meta);
@@ -513,9 +757,9 @@ impl App {
             &s.hr_zones(),
             file.display().to_string(),
         );
-        let _ = std::fs::write(
-            file.with_extension("fit"),
-            crate::fit::activity(&activity.samples, &[0], summary.np),
+        let _ = crate::disk::write(
+            &file.with_extension("fit"),
+            &crate::fit::activity(&activity.samples, &[0], summary.np),
         );
         summary.route_id = info["route_id"].as_str().map(String::from);
         crate::earn::RideExtras::from_checkpoint(&info).apply(&mut summary);
@@ -532,7 +776,7 @@ impl App {
         self.save_now();
         self.notify(format!(
             "Recovered your unfinished ride “{name}” from {}",
-            started.format("%a %d %b %H:%M")
+            text::short_date_time(started.naive_local())
         ));
     }
 
@@ -542,13 +786,18 @@ impl App {
             .and_then(|e| e.to_str())
             .unwrap_or("")
             .to_ascii_lowercase();
-        let text = match bytes {
-            Some(b) => String::from_utf8_lossy(b).into_owned(),
-            None => match std::fs::read_to_string(path) {
-                Ok(t) => t,
+        let read;
+        let bytes = match bytes {
+            Some(b) => b,
+            None => match std::fs::read(path) {
+                Ok(b) => {
+                    read = b;
+                    &read[..]
+                }
                 Err(e) => return self.notify(format!("Cannot read {}: {e}", path.display())),
             },
         };
+        let text = String::from_utf8_lossy(bytes);
         let stem = path
             .file_stem()
             .and_then(|s| s.to_str())
@@ -569,32 +818,71 @@ impl App {
             stem.to_lowercase()
                 .replace(|c: char| !c.is_ascii_alphanumeric(), "-")
         );
+        let ftp = self.store.settings.ftp;
         match ext.as_str() {
-            "zwo" => match workout::parse_zwo(&text, &id) {
-                Ok(w) => {
-                    let name = w.name.clone();
-                    self.store.custom_workouts.retain(|x| x.id != id);
-                    self.store.custom_workouts.push(w);
-                    self.selected_workout = Some(id);
-                    self.tab = Tab::Workouts;
-                    self.mark_dirty();
-                    self.notify(format!("Imported workout “{name}”"));
+            "zwo" => {
+                let w = workout::parse_zwo(&text, &id);
+                self.add_workout(w.map(|w| (w, 0)));
+            }
+            "erg" | "mrc" => {
+                let w = workout::parse_erg(&text, &id, &title, ftp, ext == "mrc");
+                self.add_workout(w.map(|w| (w, 0)));
+            }
+            "gpx" => self.add_route(route::parse_gpx(&text, &id, &title)),
+            "tcx" => self.add_route(route::parse_tcx(&text, &id, &title)),
+            // A FIT file is a workout, or a course (or a ride outdoors,
+            // whose track is ridden as a route).
+            "fit" => match crate::fit::read(bytes) {
+                Ok(m) if crate::fit::file_type(&m) == Some(5) => {
+                    self.add_workout(workout::parse_fit_workout(&m, &id, &title, ftp))
                 }
-                Err(e) => self.notify(format!("Could not import workout: {e:#}")),
+                Ok(m) => self.add_route(route::parse_fit_course(&m, &id, &title)),
+                Err(e) => self.notify(format!("Could not import {}: {e:#}", path.display())),
             },
-            "gpx" => match route::parse_gpx(&text, &id, &title) {
-                Ok(g) => {
-                    let name = g.name.clone();
-                    self.store.gpx_routes.retain(|x| x.id != id);
-                    self.store.gpx_routes.push(g);
-                    self.store.settings.route_id = id;
-                    self.rebuild_routes();
-                    self.mark_dirty();
-                    self.notify(format!("Imported route “{name}”"));
-                }
-                Err(e) => self.notify(format!("Could not import route: {e:#}")),
-            },
-            _ => self.notify("Drop a .zwo workout or a .gpx route"),
+            _ => {
+                self.notify("Drop a workout (.zwo, .erg, .mrc, .fit) or a route (.gpx, .tcx, .fit)")
+            }
+        }
+    }
+
+    /// Keep an imported workout (and how many of its steps were left out)
+    /// and show it in the Workouts tab.
+    fn add_workout(&mut self, w: anyhow::Result<(workout::Workout, usize)>) {
+        match w {
+            Ok((w, skipped)) => {
+                let (id, name) = (w.id.clone(), w.name.clone());
+                self.store.custom_workouts.retain(|x| x.id != id);
+                self.store.custom_workouts.push(w);
+                self.selected_workout = Some(id);
+                self.tab = Tab::Workouts;
+                self.mark_dirty();
+                self.notify(match skipped {
+                    0 => format!("Imported workout “{name}”"),
+                    1 => format!(
+                        "Imported workout “{name}”, leaving out 1 step that doesn't end by time"
+                    ),
+                    n => format!(
+                        "Imported workout “{name}”, leaving out {n} steps that don't end by time"
+                    ),
+                });
+            }
+            Err(e) => self.notify(format!("Could not import workout: {e:#}")),
+        }
+    }
+
+    /// Keep an imported route and choose it.
+    fn add_route(&mut self, g: anyhow::Result<route::GpxRoute>) {
+        match g {
+            Ok(g) => {
+                let (id, name) = (g.id.clone(), g.name.clone());
+                self.store.gpx_routes.retain(|x| x.id != id);
+                self.store.gpx_routes.push(g);
+                self.store.settings.route_id = id;
+                self.rebuild_routes();
+                self.mark_dirty();
+                self.notify(format!("Imported route “{name}”"));
+            }
+            Err(e) => self.notify(format!("Could not import route: {e:#}")),
         }
     }
 }
