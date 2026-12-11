@@ -439,12 +439,12 @@ impl App {
                 theme::TEXT_DIM,
             );
         }
-        // The six power zones, with the one you are in lit up.
+        // The seven power zones, with the one you are in lit up.
         y += 10.0;
         let zone = frac.map(charts::power_zone);
-        let seg_w = (x1 - x0 - 5.0 * 3.0) / 6.0;
-        for z in 0..6 {
-            let c = charts::zone_color([0.5, 0.65, 0.85, 1.0, 1.15, 1.4][z]);
+        let seg_w = (x1 - x0 - 6.0 * 3.0) / 7.0;
+        for (z, mid) in charts::ZONE_MIDDLES.into_iter().enumerate() {
+            let c = charts::zone_color(mid);
             let on = zone == Some(z);
             let bar = Rect::from_min_size(
                 Pos2::new(

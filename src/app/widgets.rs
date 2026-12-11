@@ -489,17 +489,10 @@ pub(super) fn tile(
     );
 }
 
-pub(super) const POWER_ZONE_NAMES: [&str; 6] = [
-    "Z1 Recovery",
-    "Z2 Endurance",
-    "Z3 Tempo",
-    "Z4 Threshold",
-    "Z5 VO2 max",
-    "Z6 Anaerobic",
-];
+pub(super) use charts::POWER_ZONE_NAMES;
 
 pub(super) fn power_zone_color(z: usize) -> Color32 {
-    charts::zone_color([0.5, 0.65, 0.85, 1.0, 1.15, 1.4][z.min(5)])
+    charts::zone_color(charts::ZONE_MIDDLES[z.min(6)])
 }
 
 /// Time in power and heart rate zones as labelled bars, filling the width

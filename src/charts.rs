@@ -5,19 +5,35 @@ use crate::theme;
 use crate::workout::{Category, Segment};
 use eframe::egui::{Align2, Color32, FontId, Mesh, Painter, Pos2, Rect, Shape, Stroke};
 
+/// The colour of the power zone a share of FTP is in.
 pub fn zone_color(frac: f32) -> Color32 {
-    match frac {
-        f if f < 0.56 => Color32::from_rgb(130, 136, 150),
-        f if f < 0.76 => Color32::from_rgb(58, 132, 222),
-        f if f < 0.91 => Color32::from_rgb(64, 178, 96),
-        f if f < 1.06 => Color32::from_rgb(236, 196, 52),
-        f if f < 1.21 => Color32::from_rgb(240, 128, 48),
-        _ => Color32::from_rgb(222, 58, 58),
-    }
+    [
+        Color32::from_rgb(130, 136, 150),
+        Color32::from_rgb(58, 132, 222),
+        Color32::from_rgb(64, 178, 96),
+        Color32::from_rgb(236, 196, 52),
+        Color32::from_rgb(240, 128, 48),
+        Color32::from_rgb(222, 58, 58),
+        Color32::from_rgb(214, 80, 190),
+    ][power_zone(frac)]
 }
 
-/// Power zone boundaries as shares of FTP, matching `zone_color`.
-pub const ZONE_STARTS: [f32; 5] = [0.56, 0.76, 0.91, 1.06, 1.21];
+/// Where power zones 2 to 7 start, as shares of FTP (Coggan's seven zones).
+pub const ZONE_STARTS: [f32; 6] = [0.56, 0.76, 0.91, 1.06, 1.21, 1.51];
+
+/// The seven power zones' names, in order.
+pub const POWER_ZONE_NAMES: [&str; 7] = [
+    "Z1 Recovery",
+    "Z2 Endurance",
+    "Z3 Tempo",
+    "Z4 Threshold",
+    "Z5 VO2 max",
+    "Z6 Anaerobic",
+    "Z7 Neuromuscular",
+];
+
+/// A share of FTP in the middle of each power zone (for its colour).
+pub const ZONE_MIDDLES: [f32; 7] = [0.5, 0.65, 0.85, 1.0, 1.15, 1.35, 1.7];
 
 /// A workout block from `x0` to `x1`, rising from power `p0` to `p1` (shares
 /// of FTP) above `bottom`, in its zone's colour. A ramp is drawn in thin
@@ -69,7 +85,7 @@ pub fn category_color(c: Category) -> Color32 {
         Category::SweetSpot => Color32::from_rgb(200, 190, 60),
         Category::Threshold => zone_color(1.0),
         Category::Vo2Max => zone_color(1.15),
-        Category::Anaerobic => zone_color(1.5),
+        Category::Anaerobic => zone_color(1.35),
         Category::Test => Color32::from_rgb(170, 90, 220),
         Category::Custom => Color32::from_rgb(90, 170, 190),
         Category::Intervals => Color32::from_rgb(120, 150, 230),
@@ -384,14 +400,7 @@ pub fn lines(
 }
 
 pub fn zone_name(frac: f32) -> &'static str {
-    match frac {
-        f if f < 0.56 => "Z1 Recovery",
-        f if f < 0.76 => "Z2 Endurance",
-        f if f < 0.91 => "Z3 Tempo",
-        f if f < 1.06 => "Z4 Threshold",
-        f if f < 1.21 => "Z5 VO2 max",
-        _ => "Z6 Anaerobic",
-    }
+    POWER_ZONE_NAMES[power_zone(frac)]
 }
 
 /// The watt lines and labels at half, one and one and a half times FTP
@@ -611,15 +620,15 @@ pub fn hr_zone_color(z: usize) -> Color32 {
     ][z.min(4)]
 }
 
-/// Power zone index (0-5) for a fraction of FTP, matching `zone_color`.
+/// Power zone index (0-6) for a fraction of FTP, matching `zone_color`.
 pub fn power_zone(frac: f32) -> usize {
     ZONE_STARTS.iter().filter(|&&t| frac >= t).count()
 }
 
 /// The whole watts each power zone covers at `ftp`, counted the way a ride
 /// counts them (`power_zone`): the first and last watt of each zone, each
-/// zone starting one watt above the last one's top, and no top for Z6.
-pub fn power_zone_watts(ftp: f32) -> [(u32, Option<u32>); 6] {
+/// zone starting one watt above the last one's top, and no top for Z7.
+pub fn power_zone_watts(ftp: f32) -> [(u32, Option<u32>); 7] {
     let ftp = ftp.max(1.0);
     // The lowest whole watt in zone `z` or above.
     let first = |z: usize| -> u32 {
@@ -632,7 +641,7 @@ pub fn power_zone_watts(ftp: f32) -> [(u32, Option<u32>); 6] {
         }
         w
     };
-    std::array::from_fn(|z| (first(z), (z < 5).then(|| first(z + 1) - 1)))
+    std::array::from_fn(|z| (first(z), (z < 6).then(|| first(z + 1) - 1)))
 }
 
 /// Horizontal stacked bar of seconds per zone.
@@ -1348,14 +1357,16 @@ mod tests {
         assert_eq!(power_zone(0.88), 2);
         assert_eq!(power_zone(1.0), 3);
         assert_eq!(power_zone(1.5), 5);
+        assert_eq!(power_zone(1.51), 6);
         // FTP 245: no watt left out, every watt in the zone the ride counts.
         let zones = power_zone_watts(245.0);
         assert_eq!(zones[0], (0, Some(137)));
         assert_eq!(zones[1], (138, Some(186)));
-        assert_eq!(zones[5], (297, None));
+        assert_eq!(zones[5], (297, Some(369)));
+        assert_eq!(zones[6], (370, None));
         for ftp in [100.0, 200.0, 245.0, 250.0, 333.0] {
             let zones = power_zone_watts(ftp);
-            for z in 0..5 {
+            for z in 0..6 {
                 assert_eq!(zones[z].1.unwrap() + 1, zones[z + 1].0);
             }
             for (z, (lo, hi)) in zones.into_iter().enumerate() {
@@ -1366,7 +1377,7 @@ mod tests {
             }
         }
         // Same thresholds as the zone colours.
-        for f in [0.3, 0.6, 0.8, 0.95, 1.1, 1.3] {
+        for f in [0.3, 0.6, 0.8, 0.95, 1.1, 1.3, 1.8] {
             assert_eq!(
                 zone_name(f),
                 [
@@ -1375,7 +1386,8 @@ mod tests {
                     "Z3 Tempo",
                     "Z4 Threshold",
                     "Z5 VO2 max",
-                    "Z6 Anaerobic"
+                    "Z6 Anaerobic",
+                    "Z7 Neuromuscular"
                 ][power_zone(f)]
             );
         }

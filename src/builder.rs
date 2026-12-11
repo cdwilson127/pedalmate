@@ -231,13 +231,14 @@ pub fn move_step(steps: &mut Vec<Step>, from: usize, to: usize) {
 }
 
 /// The zone blocks: (zone, power as a share of FTP, seconds).
-const ZONE_BLOCKS: [(&str, f32, u32); 6] = [
+const ZONE_BLOCKS: [(&str, f32, u32); 7] = [
     ("Recovery", 0.5, 600),
     ("Endurance", 0.65, 600),
     ("Tempo", 0.83, 600),
     ("Threshold", 0.98, 480),
     ("VO2 max", 1.13, 180),
     ("Anaerobic", 1.3, 60),
+    ("Neuromuscular", 1.8, 15),
 ];
 
 /// The blocks the palette adds.

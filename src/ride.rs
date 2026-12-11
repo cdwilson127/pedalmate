@@ -259,7 +259,8 @@ pub struct Summary {
     /// Seconds in each heart rate zone (Z1-Z5).
     #[serde(default)]
     pub hr_zones: Vec<f32>,
-    /// Seconds in each power zone (Z1-Z6).
+    /// Seconds in each power zone (Z1-Z7; rides saved before Z7 came have six,
+    /// their Z6 holding what is now Z7).
     #[serde(default)]
     pub power_zones: Vec<f32>,
     #[serde(default)]
@@ -410,7 +411,7 @@ pub fn summarize(
     for h in samples.iter().filter_map(|s| s.hr).filter(|h| *h > 0.0) {
         hr_zones[zones.zone(h)] += 1.0;
     }
-    let mut power_zones = vec![0.0; 6];
+    let mut power_zones = vec![0.0; 7];
     if ftp > 0.0 {
         for s in samples {
             power_zones[crate::charts::power_zone(s.power / ftp)] += 1.0;
