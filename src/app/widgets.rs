@@ -339,16 +339,6 @@ pub(super) fn gap_text(gap: f64, units: Units) -> (String, String) {
     }
 }
 
-/// Long durations as "12 h 53 min".
-pub(super) fn fmt_hours(secs: f32) -> String {
-    let m = (secs / 60.0).round() as u32;
-    if m < 60 {
-        format!("{m} min")
-    } else {
-        format!("{} h {:02} min", m / 60, m % 60)
-    }
-}
-
 pub(super) fn date_picker(ui: &mut egui::Ui, date: &mut NaiveDate) -> bool {
     let mut changed = false;
     ui.horizontal(|ui| {
@@ -362,7 +352,7 @@ pub(super) fn date_picker(ui: &mut egui::Ui, date: &mut NaiveDate) -> bool {
         fixed_value(
             ui,
             118.0,
-            RichText::new(date.format("%a %d %b %Y").to_string()).font(theme::medium(13.0)),
+            RichText::new(text::short_date(*date)).font(theme::medium(13.0)),
         );
         if icon_button(ui, Icon::Right, "", None)
             .on_hover_text("Next day")
@@ -384,7 +374,7 @@ pub(crate) fn secs_edit(ui: &mut egui::Ui, secs: &mut u32) -> bool {
         egui::DragValue::new(secs)
             .range(5..=4 * 3600)
             .speed(5.0)
-            .custom_formatter(|v, _| fmt_dur(v as f32))
+            .custom_formatter(|v, _| text::duration(v as f32))
             .custom_parser(|s| {
                 let parts: Vec<&str> = s.trim().split(':').collect();
                 match parts.as_slice() {
@@ -546,7 +536,7 @@ pub(super) fn zone_breakdown(ui: &mut egui::Ui, s: &Summary) {
             p.text(
                 Pos2::new(row.right(), row.center().y),
                 Align2::RIGHT_CENTER,
-                format!("{}  ·  {:.0}%", fmt_dur(*sec), sec / total * 100.0),
+                format!("{}  ·  {:.0}%", text::total(*sec), sec / total * 100.0),
                 theme::regular(12.5),
                 theme::TEXT_DIM,
             );
@@ -670,7 +660,8 @@ pub(super) fn fixed_value(
     fixed_width(ui, w, |ui| ui.label(text))
 }
 
-/// A menu whose button is `w` wide, its label cut short to fit.
+/// A menu whose button is `w` wide, its label cut short to fit, with the
+/// same down arrow at its right as a drop-down list.
 pub(super) fn fixed_menu<R>(
     ui: &mut egui::Ui,
     w: f32,
@@ -678,7 +669,22 @@ pub(super) fn fixed_menu<R>(
     add: impl FnOnce(&mut egui::Ui) -> R,
 ) -> egui::InnerResponse<Option<R>> {
     let h = ui.spacing().interact_size.y;
-    let button = egui::Button::new(label)
+    use egui::AtomExt as _;
+    let arrow = egui::Atom::paint(Vec2::splat(ui.spacing().icon_width), |ui, args| {
+        // As egui's drop-down list draws its arrow.
+        let r = Rect::from_center_size(
+            args.rect.center(),
+            Vec2::new(args.rect.width() * 0.7, args.rect.height() * 0.45),
+        );
+        ui.painter().add(egui::Shape::convex_polygon(
+            vec![r.left_top(), r.right_top(), r.center_bottom()],
+            args.fallback_text_color,
+            Stroke::NONE,
+        ));
+    })
+    .atom_grow(true)
+    .atom_align(Align2::RIGHT_CENTER);
+    let button = egui::Button::new((label.into(), arrow))
         .min_size(Vec2::new(w, h))
         .truncate();
     let (resp, inner) = fixed_width(ui, w, |ui| {

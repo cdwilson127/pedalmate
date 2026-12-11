@@ -646,7 +646,7 @@ impl App {
         self.save_now();
         self.notify(format!(
             "Recovered your unfinished ride “{name}” from {}",
-            started.format("%a %d %b %H:%M")
+            text::short_date_time(started.naive_local())
         ));
     }
 

@@ -628,11 +628,11 @@ impl Ride {
     pub fn next_step(&self, i: usize, ftp: f32) -> Option<String> {
         let n = self.segs.get(i + 1)?;
         let text = if n.free {
-            format!("Next: {} free ride", workout::fmt_dur(n.secs))
+            format!("Next: {} free ride", crate::text::duration(n.secs))
         } else {
             format!(
                 "Next: {} at {:.0} W",
-                workout::fmt_dur(n.secs),
+                crate::text::duration(n.secs),
                 n.from * self.intensity * ftp
             )
         };
@@ -1683,7 +1683,7 @@ mod tests {
         // After the ramp: the first effort, with its cadence.
         assert_eq!(
             ride.next_step(0, 200.0).as_deref(),
-            Some("Next: 30s at 240 W, 100 rpm")
+            Some("Next: 30 s at 240 W, 100 rpm")
         );
         // Harder or easier rides the watts with it.
         ride.intensity = 1.1;

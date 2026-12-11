@@ -28,6 +28,7 @@ mod segment;
 mod sound;
 mod store;
 mod strava;
+mod text;
 mod theme;
 mod units;
 mod update;
