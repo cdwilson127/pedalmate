@@ -743,9 +743,15 @@ pub(super) fn big_play_button(ui: &mut egui::Ui, text: &str, size: Vec2) -> egui
 
 /// A small keyboard drawn in faint lines, brighter under the pointer: the
 /// sign for the keys' help.
+/// The shortcuts card's id (open or not is kept under it).
+const SHORTCUTS: &str = "ride-shortcuts";
+
 pub(super) fn keyboard_icon(ui: &mut egui::Ui) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(24.0, 18.0), egui::Sense::click());
-    let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&resp));
+    let open: bool = ui
+        .ctx()
+        .data(|d| d.get_temp(egui::Id::unique(SHORTCUTS)))
+        .unwrap_or(false);
     let colour = if resp.hovered() || open {
         theme::TEXT
     } else {
@@ -868,9 +874,12 @@ pub(super) fn workout_picker(
                 pick = lib.iter().find(|w| matches(w)).map(|w| w.id.clone());
             }
             ui.add_space(2.0);
+            // Always the same height, so the menu keeps its size as a
+            // search narrows the list and is cleared again.
             egui::ScrollArea::vertical()
                 .max_height(380.0)
-                .auto_shrink([false, true])
+                .min_scrolled_height(380.0)
+                .auto_shrink([false, false])
                 .show(ui, |ui| {
                     let mut any = false;
                     for cat in Category::ALL {
@@ -916,9 +925,9 @@ pub(super) fn workout_picker(
     pick
 }
 
-/// The ride's keyboard shortcuts, in a card that opens from `icon` (the
-/// keyboard icon) and stays until it is closed: by its Close button, the
-/// icon again, or Escape.
+/// The ride's keyboard shortcuts, in a card in the middle of the screen
+/// that the keyboard icon (`icon`) opens and closes; any other click, or
+/// Escape, closes it too.
 pub(super) fn shortcuts_card(icon: &egui::Response) {
     const KEYS: [(&str, &str); 7] = [
         ("Space", "Start, pause or resume"),
@@ -932,45 +941,79 @@ pub(super) fn shortcuts_card(icon: &egui::Response) {
         ("C", "Change the camera in the 3D view"),
         ("F", "Show or hide the frame rate"),
     ];
-    egui::Popup::from_toggle_button_response(icon)
-        .close_behavior(egui::PopupCloseBehavior::IgnoreClicks)
-        .align(egui::RectAlign::BOTTOM_END)
-        .gap(8.0)
-        .show(|ui| {
-            ui.set_min_width(340.0);
-            ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new("Keyboard shortcuts")
-                        .font(theme::semibold(14.0))
-                        .color(theme::TEXT),
-                );
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.small_button("Close").clicked() {
-                        ui.close();
-                    }
-                });
-            });
-            ui.add_space(4.0);
-            egui::Grid::new("ride-shortcuts")
-                .num_columns(2)
-                .spacing([14.0, 7.0])
+    let ctx = icon.ctx.clone();
+    let id = egui::Id::unique(SHORTCUTS);
+    let mut open: bool = ctx.data(|d| d.get_temp(id)).unwrap_or(false);
+    if icon.clicked() {
+        open = !open;
+    } else if open && ctx.input(|i| i.pointer.any_click() || i.key_pressed(egui::Key::Escape)) {
+        open = false;
+    }
+    ctx.data_mut(|d| d.insert_temp(id, open));
+    if !open {
+        return;
+    }
+    egui::Area::new(id.with("card"))
+        .order(egui::Order::Foreground)
+        .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
+        .show(&ctx, |ui| {
+            egui::Frame::window(&ctx.global_style())
+                .corner_radius(18)
+                .inner_margin(egui::Margin::symmetric(28, 22))
                 .show(ui, |ui| {
-                    for (key, what) in KEYS {
-                        ui.label(
-                            RichText::new(format!(" {key} "))
-                                .font(theme::semibold(12.0))
-                                .color(theme::TEXT)
-                                .background_color(theme::CARD_HI),
+                    ui.set_width(440.0);
+                    ui.label(
+                        RichText::new("Keyboard shortcuts")
+                            .font(theme::semibold(20.0))
+                            .color(theme::TEXT),
+                    );
+                    ui.label(
+                        RichText::new("While riding, when no text box has the cursor.")
+                            .color(theme::TEXT_DIM),
+                    );
+                    ui.add_space(12.0);
+                    let row_h = 34.0;
+                    for (i, (key, what)) in KEYS.into_iter().enumerate() {
+                        let (r, _) = ui.allocate_exact_size(
+                            Vec2::new(ui.available_width(), row_h),
+                            Sense::hover(),
                         );
-                        ui.label(RichText::new(what).color(theme::TEXT_DIM));
-                        ui.end_row();
+                        let p = ui.painter();
+                        if i > 0 {
+                            p.line_segment(
+                                [r.left_top(), r.right_top()],
+                                Stroke::new(1.0, Color32::from_white_alpha(14)),
+                            );
+                        }
+                        // The key, as a keycap.
+                        let g =
+                            p.layout_no_wrap(key.to_string(), theme::semibold(12.0), theme::TEXT);
+                        let cap = Rect::from_min_size(
+                            Pos2::new(r.left(), r.center().y - 11.0),
+                            Vec2::new(g.size().x + 16.0, 22.0).max(Vec2::new(26.0, 22.0)),
+                        );
+                        p.rect_filled(cap, CornerRadius::same(6), theme::CARD_HI);
+                        p.rect_stroke(
+                            cap,
+                            CornerRadius::same(6),
+                            Stroke::new(1.0, Color32::from_white_alpha(26)),
+                            egui::StrokeKind::Inside,
+                        );
+                        p.galley(cap.center() - g.size() / 2.0, g, theme::TEXT);
+                        p.text(
+                            Pos2::new(r.left() + 104.0, r.center().y),
+                            Align2::LEFT_CENTER,
+                            what,
+                            theme::regular(13.5),
+                            theme::TEXT_DIM,
+                        );
                     }
+                    ui.add_space(8.0);
+                    ui.label(
+                        RichText::new("Click anywhere or press Escape to close.")
+                            .font(theme::medium(11.5))
+                            .color(theme::TEXT_FAINT),
+                    );
                 });
-            ui.add_space(2.0);
-            ui.label(
-                RichText::new("While riding, when no text box has the cursor.")
-                    .font(theme::medium(11.0))
-                    .color(theme::TEXT_FAINT),
-            );
         });
 }
