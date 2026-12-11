@@ -447,6 +447,7 @@ pub fn best_window(samples: &[f32], secs: usize) -> Option<(usize, f32)> {
     Some((at, (best / secs as f64) as f32))
 }
 
+/// A planned length: "45s", "5 min", "4:30", "1:30:00".
 pub fn fmt_dur(secs: f32) -> String {
     let s = secs.max(0.0).round() as u32;
     if s >= 3600 {
@@ -457,6 +458,18 @@ pub fn fmt_dur(secs: f32) -> String {
         format!("{}:{:02}", s / 60, s % 60)
     } else {
         format!("{s}s")
+    }
+}
+
+/// A running clock: "0:00", "0:59", "1:00", "59:59", "1:00:00". The same
+/// width all the way through an hour, counting whole seconds the way a
+/// stopwatch does (round time left up before passing it).
+pub fn fmt_clock(secs: f64) -> String {
+    let s = secs.max(0.0).floor() as u64;
+    if s >= 3600 {
+        format!("{}:{:02}:{:02}", s / 3600, (s / 60) % 60, s % 60)
+    } else {
+        format!("{}:{:02}", s / 60, s % 60)
     }
 }
 
@@ -1103,6 +1116,21 @@ pub fn builtin() -> Vec<Workout> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_clock_keeps_one_format() {
+        let c = fmt_clock;
+        assert_eq!(c(-1.0), "0:00");
+        assert_eq!(c(0.0), "0:00");
+        assert_eq!(c(0.9), "0:00");
+        assert_eq!(c(59.0), "0:59");
+        assert_eq!(c(60.0), "1:00");
+        assert_eq!(c(61.4), "1:01");
+        assert_eq!(c(120.0), "2:00");
+        assert_eq!(c(3599.9), "59:59");
+        assert_eq!(c(3600.0), "1:00:00");
+        assert_eq!(c(3661.0), "1:01:01");
+    }
 
     #[test]
     fn segments_and_targets() {

@@ -265,19 +265,13 @@ pub fn elevation_profile(
         Color32::from_white_alpha(225),
     );
     let per = if route.is_loop() { " per lap" } else { "" };
-    let stats = match here {
-        Some(h) => format!(
-            "{:.1} of {}  ·  {} climbing{per}",
-            units.distance(h),
-            units.fmt_distance(route.length, 1),
-            units.fmt_height(route.ascent)
-        ),
-        None => format!(
-            "{}  ·  {} climbing{per}",
-            units.fmt_distance(route.length, 1),
-            units.fmt_height(route.ascent)
-        ),
-    };
+    // Where you are is the marker; the distance itself is in the numbers
+    // (ridden, and on the dashboard what is left), not a third time here.
+    let stats = format!(
+        "{}  ·  {} climbing{per}",
+        units.fmt_ride_distance(route.length),
+        units.fmt_height(route.ascent)
+    );
     painter.text(
         rect.right_top() + eframe::egui::vec2(-12.0, 6.0),
         Align2::RIGHT_TOP,

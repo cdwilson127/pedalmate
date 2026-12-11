@@ -89,7 +89,7 @@ impl App {
                 };
                 serde_json::json!({
                     "label": format!("{} · {}/{}", w.name, i + 1, self.ride.segs.len()),
-                    "now": format!("{now} · {} left", fmt_dur((seg.end() - t).ceil())),
+                    "now": format!("{now} · {} left", fmt_clock((seg.end() - t).ceil() as f64)),
                     "next": next.unwrap_or_else(|| "Last interval".into()),
                     "progress": (t - seg.start) / seg.secs,
                     "color": hex(col),
@@ -155,7 +155,7 @@ impl App {
                 .filter(|(_, at)| at.elapsed().as_secs_f32() < 5.0)
                 .map(|(m, _)| m.clone()),
             "camera": s.camera.label(),
-            "time": fmt_dur(self.ride.elapsed as f32),
+            "time": fmt_clock(self.ride.elapsed),
             "distance": s.units.distance(self.ride.distance),
             "interval": interval,
             "companion": companion,

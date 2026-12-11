@@ -14,7 +14,7 @@ use crate::sound::{Cue, Sound};
 use crate::store::{Paths, Store};
 use crate::theme::{self, ACCENT, CARD};
 use crate::units::Units;
-use crate::workout::{self, fmt_dur, Category, Step, Workout};
+use crate::workout::{self, fmt_clock, fmt_dur, Category, Step, Workout};
 use crate::world::{Figure, Scene, Sky, TimeOfDay, Weather, World};
 use chrono::{Datelike, Duration, Local, NaiveDate};
 use eframe::egui::{
@@ -287,6 +287,9 @@ pub struct App {
     /// The ride's power has come from the simulated trainer: practice, not
     /// a real ride, so it is not saved.
     ride_simulated: bool,
+    /// The ride screen is drawing the ride just finished (its numbers stay
+    /// up while it can still be resumed), not the fresh one in its place.
+    showing_finished: bool,
     last_checkpoint: Instant,
     /// Saves the state and the ride checkpoint off the frame loop.
     disk: crate::disk::Writer,
@@ -455,6 +458,7 @@ impl App {
             ride_efforts: Vec::new(),
             seg_flash: None,
             ride_simulated: false,
+            showing_finished: false,
             egui_ctx: cc.egui_ctx.clone(),
             remote: None,
             remote_url: String::new(),
@@ -813,6 +817,12 @@ impl App {
             Some(last) if last.date == today => last.ftp = ftp,
             _ => h.push(crate::progress::FtpEntry { date: today, ftp }),
         }
+    }
+
+    /// A practice ride: the simulated trainer is on (or was, at some point
+    /// of this ride), or the app runs as a demo. It will not be saved.
+    fn practice(&self) -> bool {
+        self.demo || self.ride_simulated || self.sim_on()
     }
 
     fn ride_active(&self) -> bool {
@@ -1603,13 +1613,24 @@ impl App {
                     let pulse = 0.55 + 0.45 * (t * 2.6).sin() as f32;
                     ui.add_space(4.0);
                     ui.label(
-                        RichText::new(fmt_dur(self.ride.elapsed as f32))
+                        RichText::new(fmt_clock(self.ride.elapsed))
                             .font(theme::medium(12.5))
                             .color(Color32::from_rgb(240, 120, 110)),
                     );
                     let (r, _) = ui.allocate_exact_size(Vec2::splat(10.0), Sense::hover());
                     ui.painter()
                         .circle_filled(r.center(), 4.0, theme::BAD.gamma_multiply(pulse));
+                    // Right to left: before the light, so it reads
+                    // "Practice, not saved ● 0:19".
+                    if self.practice() {
+                        ui.add_space(6.0);
+                        ui.label(
+                            RichText::new("Practice, not saved")
+                                .font(theme::regular(12.0))
+                                .color(theme::TEXT_DIM),
+                        )
+                        .on_hover_text("Rides with the simulated trainer are not saved");
+                    }
                 }
             });
         });
