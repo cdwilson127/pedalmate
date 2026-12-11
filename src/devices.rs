@@ -380,6 +380,11 @@ impl Sim {
 
 struct State {
     adapter: Option<Adapter>,
+    /// Whether the app was last told Bluetooth works (so a failure or a
+    /// recovery is told once, not on every scan).
+    bluetooth_ok: bool,
+    /// The adapter was opened after startup: listen to its events.
+    adapter_opened: bool,
     ui: Ui,
     int_tx: UnboundedSender<Internal>,
     peripherals: HashMap<String, Peripheral>,
@@ -421,14 +426,11 @@ async fn next_central(s: &mut Option<EventStream>) -> Option<CentralEvent> {
     }
 }
 
-async fn run(mut cmd_rx: UnboundedReceiver<Cmd>, ui: Ui) {
-    let adapter = match init_adapter().await {
+/// Opens the Bluetooth adapter and tells the app whether it is there.
+async fn open_adapter(ui: &Ui) -> Option<Adapter> {
+    match init_adapter().await {
         Ok(a) => {
-            let info = a
-                .adapter_info()
-                .await
-                .unwrap_or_else(|_| "Bluetooth adapter".into());
-            ui.send(Event::Adapter(Ok(info)));
+            ui.send(Event::Adapter(Ok(adapter_name(&a).await)));
             Some(a)
         }
         Err(e) => {
@@ -438,7 +440,18 @@ async fn run(mut cmd_rx: UnboundedReceiver<Cmd>, ui: Ui) {
             ))));
             None
         }
-    };
+    }
+}
+
+async fn adapter_name(a: &Adapter) -> String {
+    a.adapter_info()
+        .await
+        .unwrap_or_else(|_| "Bluetooth adapter".into())
+}
+
+async fn run(mut cmd_rx: UnboundedReceiver<Cmd>, ui: Ui) {
+    let adapter = open_adapter(&ui).await;
+    let bluetooth_ok = adapter.is_some();
     let mut central = match &adapter {
         Some(a) => a.events().await.ok(),
         None => None,
@@ -446,6 +459,8 @@ async fn run(mut cmd_rx: UnboundedReceiver<Cmd>, ui: Ui) {
     let (int_tx, mut int_rx) = unbounded_channel();
     let mut st = State {
         adapter,
+        bluetooth_ok,
+        adapter_opened: false,
         ui,
         int_tx,
         peripherals: HashMap::new(),
@@ -480,7 +495,15 @@ async fn run(mut cmd_rx: UnboundedReceiver<Cmd>, ui: Ui) {
     loop {
         tokio::select! {
             cmd = cmd_rx.recv() => match cmd {
-                Some(c) => st.handle(c).await,
+                Some(c) => {
+                    st.handle(c).await;
+                    // Bluetooth that was missing at startup and is there now.
+                    if std::mem::take(&mut st.adapter_opened) {
+                        if let Some(a) = &st.adapter {
+                            central = a.events().await.ok();
+                        }
+                    }
+                }
                 None => break,
             },
             ev = next_central(&mut central) => match ev {
@@ -692,14 +715,32 @@ impl State {
     }
 
     async fn start_scan(&mut self) {
+        if self.adapter.is_none() {
+            // Bluetooth was off or missing: it may be there now.
+            self.adapter = open_adapter(&self.ui).await;
+            self.adapter_opened = self.adapter.is_some();
+            self.bluetooth_ok = self.adapter.is_some();
+        }
         let Some(a) = &self.adapter else {
-            self.ui.log("Cannot scan: no Bluetooth adapter");
             return;
         };
         match a.start_scan(ScanFilter::default()).await {
             Ok(()) => {
+                if !self.bluetooth_ok {
+                    self.bluetooth_ok = true;
+                    let name = adapter_name(a).await;
+                    self.ui.send(Event::Adapter(Ok(name)));
+                }
                 self.scanning_until = Some(Instant::now() + Duration::from_secs(30));
                 self.ui.send(Event::Scanning(true));
+            }
+            // An adapter that is there but switched off can't scan.
+            Err(e) if self.bluetooth_ok => {
+                self.bluetooth_ok = false;
+                self.ui.send(Event::Adapter(Err(format!(
+                    "scan failed: {e}. {}",
+                    crate::platform::BLUETOOTH_HINT
+                ))));
             }
             Err(e) => self.ui.log(format!("Scan failed: {e}")),
         }
