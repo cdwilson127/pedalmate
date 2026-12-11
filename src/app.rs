@@ -426,7 +426,7 @@ impl App {
             replace_plan: true,
             month: plan::first_of_month(today),
             sel_day: today,
-            add_workout: "endurance-60".into(),
+            add_workout: String::new(),
             import_path: String::new(),
             toast: None,
             modal: None,

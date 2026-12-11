@@ -527,16 +527,29 @@ impl App {
                 accent: theme::measure::DISTANCE,
                 value_colour: theme::measure::DISTANCE,
             },
-            Tile {
-                label: "Form",
-                value: text::signed(form, 0),
-                sub: format!(
-                    "{}  ·  fitness {fitness:.0}, fatigue {fatigue:.0}",
-                    form_word(form)
-                ),
-                bar: None,
-                accent: form_colour,
-                value_colour: form_colour,
+            // Before any ride there is no form to speak of, and "+0,
+            // balanced" would read like advice.
+            if self.store.history.is_empty() {
+                Tile {
+                    label: "Form",
+                    value: "–".to_string(),
+                    sub: "after your first rides".to_string(),
+                    bar: None,
+                    accent: theme::TEXT_FAINT,
+                    value_colour: theme::TEXT_FAINT,
+                }
+            } else {
+                Tile {
+                    label: "Form",
+                    value: text::signed(form, 0),
+                    sub: format!(
+                        "{}  ·  fitness {fitness:.0}, fatigue {fatigue:.0}",
+                        form_word(form)
+                    ),
+                    bar: None,
+                    accent: form_colour,
+                    value_colour: form_colour,
+                }
             },
         ];
         let gap = 12.0;

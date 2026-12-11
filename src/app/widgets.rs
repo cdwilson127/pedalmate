@@ -101,13 +101,20 @@ pub(super) fn icon_button(
         } else {
             vis.text_color()
         };
-        let ir = Rect::from_center_size(
-            Pos2::new(rect.left() + pad.x + icon_w / 2.0, rect.center().y),
-            Vec2::splat(icon_w),
-        );
+        // A forward arrow follows its word ("Later ▸"), so it never reads
+        // as the play sign of a Ride button beside it.
+        let trailing = matches!(icon, Icon::Right) && !text.is_empty();
+        let (icon_x, text_x) = if trailing {
+            let tx = rect.left() + pad.x;
+            (tx + galley.size().x + gap + icon_w / 2.0, tx)
+        } else {
+            let ix = rect.left() + pad.x + icon_w / 2.0;
+            (ix, ix + icon_w / 2.0 + gap)
+        };
+        let ir = Rect::from_center_size(Pos2::new(icon_x, rect.center().y), Vec2::splat(icon_w));
         paint_icon(ui.painter(), ir, icon, c);
         ui.painter().galley_with_override_text_color(
-            Pos2::new(ir.right() + gap, rect.center().y - galley.size().y / 2.0),
+            Pos2::new(text_x, rect.center().y - galley.size().y / 2.0),
             galley,
             c,
         );
@@ -563,10 +570,11 @@ pub(super) fn tile(
         label,
         theme::TEXT_DIM,
     );
-    theme::value(
+    // theme::NO_VALUE while nothing is coming in: grey, unit dimmed.
+    theme::value_or_none(
         painter,
         rect.left_bottom() + Vec2::new(14.0, -4.0),
-        value,
+        (value != theme::NO_VALUE).then_some(value),
         unit,
         (rect.height() * 0.52).min(rect.width() * 0.34),
         accent,
@@ -835,9 +843,16 @@ pub(super) fn big_play_button(ui: &mut egui::Ui, text: &str, size: Vec2) -> egui
 
 /// A small keyboard drawn in faint lines, brighter under the pointer: the
 /// sign for the keys' help.
+/// The shortcuts card's id (open or not is kept under it).
+const SHORTCUTS: &str = "ride-shortcuts";
+
 pub(super) fn keyboard_icon(ui: &mut egui::Ui) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(24.0, 18.0), egui::Sense::hover());
-    let colour = if resp.hovered() {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(24.0, 18.0), egui::Sense::click());
+    let open: bool = ui
+        .ctx()
+        .data(|d| d.get_temp(egui::Id::unique(SHORTCUTS)))
+        .unwrap_or(false);
+    let colour = if resp.hovered() || open {
         theme::TEXT
     } else {
         theme::TEXT_FAINT
@@ -895,4 +910,207 @@ pub(super) fn help_tip(ui: &mut egui::Ui, text: &str) -> egui::Response {
         ui.set_max_width(340.0);
         ui.label(text);
     })
+}
+
+/// A menu of workouts under their categories, with a search box (in focus
+/// when it opens; Enter takes the first match) and the workout chosen
+/// scrolled into view. `shown` is the button's text. Gives the workout
+/// picked.
+pub(super) fn workout_picker(
+    ui: &mut egui::Ui,
+    id_salt: &str,
+    width: f32,
+    shown: impl Into<RichText>,
+    selected: Option<&str>,
+    lib: &[Workout],
+) -> Option<String> {
+    // Whether the menu was open last frame, kept here (the combo box's own
+    // id is out of reach).
+    let id = ui.make_persistent_id(id_salt);
+    let open_id = id.with("open");
+    let was_open: bool = ui.data(|d| d.get_temp(open_id)).unwrap_or(false);
+    let search_id = id.with("search");
+    // Frames since it opened: the chosen row is scrolled to for the first
+    // few, as the first is only a sizing pass.
+    let age_id = id.with("age");
+    let age: u8 = if was_open {
+        ui.data(|d| d.get_temp(age_id)).unwrap_or(0)
+    } else {
+        0
+    };
+    let mut pick = None;
+    let shown_menu = egui::ComboBox::from_id_salt(id_salt)
+        .width(width)
+        .truncate()
+        .selected_text(shown.into())
+        // The list scrolls on its own below the search box.
+        .height(f32::INFINITY)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .show_ui(ui, |ui| {
+            ui.set_min_width(300.0);
+            ui.data_mut(|d| d.insert_temp(age_id, age.saturating_add(1)));
+            let mut filter: String = if was_open {
+                ui.data(|d| d.get_temp(search_id)).unwrap_or_default()
+            } else {
+                String::new()
+            };
+            let field = ui.add(
+                egui::TextEdit::singleline(&mut filter)
+                    .hint_text("Search…")
+                    .desired_width(f32::INFINITY),
+            );
+            if age < 2 {
+                field.request_focus();
+            }
+            let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            ui.data_mut(|d| d.insert_temp(search_id, filter.clone()));
+            let f = filter.trim().to_lowercase();
+            let matches = |w: &Workout| {
+                f.is_empty()
+                    || w.name.to_lowercase().contains(&f)
+                    || w.category.label().to_lowercase().contains(&f)
+            };
+            if enter {
+                pick = lib.iter().find(|w| matches(w)).map(|w| w.id.clone());
+            }
+            ui.add_space(2.0);
+            // Always the same height, so the menu keeps its size as a
+            // search narrows the list and is cleared again.
+            egui::ScrollArea::vertical()
+                .max_height(380.0)
+                .min_scrolled_height(380.0)
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    let mut any = false;
+                    for cat in Category::ALL {
+                        let items: Vec<&Workout> = lib
+                            .iter()
+                            .filter(|w| w.category == cat && matches(w))
+                            .collect();
+                        if items.is_empty() {
+                            continue;
+                        }
+                        any = true;
+                        let colour = charts::category_color(cat);
+                        ui.add_space(4.0);
+                        ui.label(
+                            RichText::new(cat.label().to_uppercase())
+                                .font(theme::semibold(10.5))
+                                .color(theme::mix(colour, Color32::WHITE, 0.15)),
+                        );
+                        for w in items {
+                            let sel = selected == Some(w.id.as_str());
+                            let row = ui.selectable_label(
+                                sel,
+                                format!("{}  ·  {}", w.name, text::duration(w.duration())),
+                            );
+                            if sel && age < 3 && f.is_empty() {
+                                row.scroll_to_me(Some(egui::Align::Center));
+                            }
+                            if row.clicked() {
+                                pick = Some(w.id.clone());
+                            }
+                        }
+                    }
+                    if !any {
+                        ui.label(RichText::new("No workout matches").color(theme::TEXT_FAINT));
+                    }
+                });
+            if pick.is_some() {
+                ui.close();
+            }
+        });
+    let open = shown_menu.inner.is_some();
+    ui.data_mut(|d| d.insert_temp(open_id, open));
+    pick
+}
+
+/// The ride's keyboard shortcuts, in a card in the middle of the screen
+/// that the keyboard icon (`icon`) opens and closes; any other click, or
+/// Escape, closes it too.
+pub(super) fn shortcuts_card(icon: &egui::Response) {
+    const KEYS: [(&str, &str); 7] = [
+        ("Space", "Start, pause or resume"),
+        (
+            "Up / Down",
+            "Workout intensity, slope or trainer difficulty",
+        ),
+        ("+ / -", "Shift gear (or ] and [), with virtual shifting on"),
+        ("N", "Skip to the next workout step"),
+        ("V", "Switch between the 3D view and the dashboard"),
+        ("C", "Change the camera in the 3D view"),
+        ("F", "Show or hide the frame rate"),
+    ];
+    let ctx = icon.ctx.clone();
+    let id = egui::Id::unique(SHORTCUTS);
+    let mut open: bool = ctx.data(|d| d.get_temp(id)).unwrap_or(false);
+    if icon.clicked() {
+        open = !open;
+    } else if open && ctx.input(|i| i.pointer.any_click() || i.key_pressed(egui::Key::Escape)) {
+        open = false;
+    }
+    ctx.data_mut(|d| d.insert_temp(id, open));
+    if !open {
+        return;
+    }
+    egui::Area::new(id.with("card"))
+        .order(egui::Order::Foreground)
+        .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
+        .show(&ctx, |ui| {
+            egui::Frame::window(&ctx.global_style())
+                .corner_radius(18)
+                .inner_margin(egui::Margin::symmetric(28, 22))
+                .show(ui, |ui| {
+                    ui.set_width(440.0);
+                    ui.label(
+                        RichText::new("Keyboard shortcuts")
+                            .font(theme::semibold(20.0))
+                            .color(theme::TEXT),
+                    );
+                    ui.label(RichText::new("On the Ride screen.").color(theme::TEXT_DIM));
+                    ui.add_space(12.0);
+                    let row_h = 34.0;
+                    for (i, (key, what)) in KEYS.into_iter().enumerate() {
+                        let (r, _) = ui.allocate_exact_size(
+                            Vec2::new(ui.available_width(), row_h),
+                            Sense::hover(),
+                        );
+                        let p = ui.painter();
+                        if i > 0 {
+                            p.line_segment(
+                                [r.left_top(), r.right_top()],
+                                Stroke::new(1.0, Color32::from_white_alpha(14)),
+                            );
+                        }
+                        // The key, as a keycap.
+                        let g =
+                            p.layout_no_wrap(key.to_string(), theme::semibold(12.0), theme::TEXT);
+                        let cap = Rect::from_min_size(
+                            Pos2::new(r.left(), r.center().y - 11.0),
+                            Vec2::new(g.size().x + 16.0, 22.0).max(Vec2::new(26.0, 22.0)),
+                        );
+                        p.rect_filled(cap, CornerRadius::same(6), theme::CARD_HI);
+                        p.rect_stroke(
+                            cap,
+                            CornerRadius::same(6),
+                            Stroke::new(1.0, Color32::from_white_alpha(26)),
+                            egui::StrokeKind::Inside,
+                        );
+                        p.galley(cap.center() - g.size() / 2.0, g, theme::TEXT);
+                        p.text(
+                            Pos2::new(r.left() + 104.0, r.center().y),
+                            Align2::LEFT_CENTER,
+                            what,
+                            theme::regular(13.5),
+                            theme::TEXT_DIM,
+                        );
+                    }
+                    ui.add_space(8.0);
+                    ui.label(
+                        RichText::new("Click anywhere or press Escape to close.")
+                            .font(theme::medium(11.5))
+                            .color(theme::TEXT_FAINT),
+                    );
+                });
+        });
 }
