@@ -1014,13 +1014,71 @@ pub fn parse_gpx(xml: &str, id: &str, name: &str) -> Result<GpxRoute> {
         raw.push((lat, lon, ele));
     }
     anyhow::ensure!(raw.len() >= 2, "GPX has fewer than two track points");
+    from_track(&raw, id, name)
+}
 
+/// Parse a TCX course (or the track of a TCX activity), as Garmin Connect,
+/// RideWithGPS, TrainingPeaks and Komoot export them.
+pub fn parse_tcx(xml: &str, id: &str, name: &str) -> Result<GpxRoute> {
+    let doc = roxmltree::Document::parse(xml).context("invalid TCX XML")?;
+    let child_text = |n: roxmltree::Node, tag: &str| {
+        n.children()
+            .find(|c| c.has_tag_name(tag))
+            .and_then(|c| c.text())
+            .and_then(|t| t.trim().parse::<f64>().ok())
+    };
+    let mut raw = Vec::new();
+    for n in doc.descendants().filter(|n| n.has_tag_name("Trackpoint")) {
+        let Some(pos) = n.children().find(|c| c.has_tag_name("Position")) else {
+            continue;
+        };
+        let (Some(lat), Some(lon)) = (
+            child_text(pos, "LatitudeDegrees"),
+            child_text(pos, "LongitudeDegrees"),
+        ) else {
+            continue;
+        };
+        raw.push((lat, lon, child_text(n, "AltitudeMeters")));
+    }
+    anyhow::ensure!(raw.len() >= 2, "TCX has fewer than two track points");
+    from_track(&raw, id, name)
+}
+
+/// The route of a FIT course (or the track of a FIT activity): its records'
+/// positions and heights.
+pub fn parse_fit_course(
+    messages: &[crate::fit::Message],
+    id: &str,
+    name: &str,
+) -> Result<GpxRoute> {
+    const RECORD: u16 = 20;
+    // Positions are in semicircles: 2^31 of them make 180 degrees.
+    let deg = |v: i64| v as f64 * (180.0 / 2_147_483_648.0);
+    let mut raw = Vec::new();
+    for m in messages.iter().filter(|m| m.global == RECORD) {
+        let (Some(lat), Some(lon)) = (m.int(0), m.int(1)) else {
+            continue;
+        };
+        // Height in fifths of a metre above -500 m (enhanced, or plain).
+        let ele = m.int(78).or(m.int(2)).map(|a| a as f64 / 5.0 - 500.0);
+        raw.push((deg(lat), deg(lon), ele));
+    }
+    anyhow::ensure!(
+        raw.len() >= 2,
+        "the FIT file has no GPS track (it is not a course or an outdoor ride)"
+    );
+    from_track(&raw, id, name)
+}
+
+/// A route from (latitude, longitude, height if known) along a track:
+/// projected to local metres, resampled every `STEP` metres and smoothed.
+fn from_track(raw: &[(f64, f64, Option<f64>)], id: &str, name: &str) -> Result<GpxRoute> {
     // Equirectangular projection around the first point.
     let (lat0, lon0) = (raw[0].0.to_radians(), raw[0].1.to_radians());
     const R: f64 = 6_371_000.0;
     let mut last_ele = raw.iter().find_map(|p| p.2).unwrap_or(0.0);
     let mut proj: Vec<(f64, f64, f64, f64)> = Vec::new(); // (dist, x, z, ele)
-    for &(lat, lon, ele) in &raw {
+    for &(lat, lon, ele) in raw {
         let x = (lon.to_radians() - lon0) * lat0.cos() * R;
         let z = (lat.to_radians() - lat0) * R;
         let ele = ele.unwrap_or(last_ele);
@@ -1038,7 +1096,7 @@ pub fn parse_gpx(xml: &str, id: &str, name: &str) -> Result<GpxRoute> {
         proj.push((d, x, z, ele));
     }
     let total = proj.last().unwrap().0;
-    anyhow::ensure!(total > 200.0, "GPX route is shorter than 200 m");
+    anyhow::ensure!(total > 200.0, "the route is shorter than 200 m");
 
     // Resample every STEP metres.
     let n = (total / STEP).floor() as usize;
@@ -1550,6 +1608,62 @@ mod tests {
         );
         assert_eq!(reversed_name(n, None), format!("{n} · reversed"));
         assert_eq!(reversed_name("Alpe", Some(9.0)), "Alpe · reversed");
+    }
+
+    /// A TCX course and a FIT course of the same climb as `gpx_import`'s:
+    /// 1.1 km at 5%.
+    #[test]
+    fn tcx_import() {
+        let mut xml = String::from(
+            r#"<?xml version="1.0"?><TrainingCenterDatabase xmlns="http://www.garmin.com/xmlschemas/TrainingCenterDatabase/v2"><Courses><Course><Name>Hill</Name><Track>"#,
+        );
+        // A point without a position (a pause) is passed over.
+        xml += "<Trackpoint><Time>2026-01-01T00:00:00Z</Time></Trackpoint>";
+        for i in 0..100 {
+            let lat = 45.0 + i as f64 * 0.0001;
+            xml += &format!(
+                "<Trackpoint><Position><LatitudeDegrees>{lat}</LatitudeDegrees>\
+                 <LongitudeDegrees>7.0</LongitudeDegrees></Position>\
+                 <AltitudeMeters>{}</AltitudeMeters></Trackpoint>",
+                100.0 + i as f64 * 0.55
+            );
+        }
+        xml += "</Track></Course></Courses></TrainingCenterDatabase>";
+        let g = parse_tcx(&xml, "tcx-hill", "My hill").unwrap();
+        assert_eq!(g.name, "My hill");
+        let r = g.to_route();
+        assert!((r.length - 1100.0).abs() < 15.0, "{}", r.length);
+        assert!((r.grade(500.0) - 5.0).abs() < 0.3, "{}", r.grade(500.0));
+        assert!(parse_tcx("<TrainingCenterDatabase/>", "x", "x").is_err());
+    }
+
+    #[test]
+    fn fit_course_import() {
+        use crate::fit::test_file::*;
+        let semi = |deg: f64| (deg * 2_147_483_648.0 / 180.0).round() as i32;
+        let mut msgs = vec![(0, vec![u8f(0, 6)]), (31, vec![text(5, "Hill")])];
+        for i in 0..100 {
+            let ele = 100.0 + i as f64 * 0.55;
+            msgs.push((
+                20,
+                vec![
+                    i32f(0, semi(45.0 + i as f64 * 0.0001)),
+                    i32f(1, semi(7.0)),
+                    u32f(78, ((ele + 500.0) * 5.0).round() as u32),
+                ],
+            ));
+        }
+        let f = file(&msgs);
+        let m = crate::fit::read(&f).unwrap();
+        let g = parse_fit_course(&m, "fit-hill", "My hill").unwrap();
+        let r = g.to_route();
+        assert!((r.length - 1100.0).abs() < 15.0, "{}", r.length);
+        assert!((r.grade(500.0) - 5.0).abs() < 0.3, "{}", r.grade(500.0));
+        assert!((r.at(0.0).ele - 100.0).abs() < 3.0, "{}", r.at(0.0).ele);
+        // A file with no positions (an indoor ride) is no route.
+        let indoor = file(&[(0, vec![u8f(0, 4)]), (20, vec![u16f(7, 200)])]);
+        let m = crate::fit::read(&indoor).unwrap();
+        assert!(parse_fit_course(&m, "x", "x").is_err());
     }
 
     #[test]

@@ -8,7 +8,7 @@ them from there, and keep the MIT `LICENSE` notice as it is. PedalMate has
 its own data folder, and offers once to copy VeloForge's (`src/migrate.rs`).
 The owner tests on a Fedora laptop (Wayland) with an NVIDIA MX250, which is
 the performance target. The performance table below is VeloForge's history
-up to its 1.17.0.
+up to its 1.18.0.
 
 ## Working with the owner
 
@@ -39,11 +39,10 @@ The repo is a Cargo workspace: the app is the root package, and `relay-wire/`
 CI (`.github/workflows/ci.yml`) runs on every push to any branch, on Linux,
 Windows and macOS. Changes to `*.md` and `docs/` don't run it.
 
-The owner runs the app on the laptop with:
-
-```bash
-__NV_PRIME_RENDER_OFFLOAD=1 __GLX_VENDOR_LIBRARY_NAME=nvidia cargo run --release
-```
+The owner runs the app on the laptop with `vf`, a fish function for
+`__NV_PRIME_RENDER_OFFLOAD=1 __GLX_VENDOR_LIBRARY_NAME=nvidia cargo run
+--release --`. Give the owner commands in that form, arguments straight
+after it: `vf --bench 60`, `vf --demo --km 5.5`.
 
 Useful arguments: `--demo` (simulated trainer), `--demo --km 5.5` (start
 partway along the route), `--demo --workout [id]`, `--demo --gears`
@@ -76,6 +75,9 @@ reaction a second, shown as real ones are.
 (also a workout run, which then joins it too; not saved; the benchmark then reports the network thread's CPU).
 `--bench 60 --repeat 3` makes three runs in one go and ends with the mean
 of their averages and 99th percentiles and the worst frame of all.
+`VELOFORGE_SIM_GRIND=1` makes the simulated rider bog down to about
+40 rpm for 20 s of every minute (to see ERG ease off a low cadence, e.g.
+with `--demo --workout`).
 `PEDALMATE_DATA=<dir>` points the app at another data folder (a
 `state.json` there selects the route, e.g. `settings.route_id`).
 Dev only, for trying two apps on one PC (`src/app/dev_tools.rs`):
@@ -101,6 +103,7 @@ show what is drawn but their timings mean nothing. Ask the owner to run
 | 1.8.1 | 30.1 | 22.0 | 3.0 | 5.2 | 3.2 | 4.3 |
 | 1.15.0 | 29.9 | 23.1 | 3.3 | 5.4 | 3.3 | 4.4 |
 | 1.17.0 | 35.3 | 23.0 | 3.5 | 5.7 | 3.2 | 4.6 |
+| 1.18.0 | 53.8 | 13.3 | 2.5 | 3.3 | 1.2 | 2.1 |
 
 1.8.0 added 3.8 ms (land to the horizon, retaining walls, oaks and maples,
 dry-stone walls and bales, 3D banner lettering). 1.8.1 took back 6.8 ms:
@@ -114,9 +117,37 @@ was 24.5 ms. 1.17.0 opens the window through XWayland under NVIDIA offload
 (see `src/window.rs`), so frames are no longer held to 30 a second; the
 close-up shadow of your rider cost nothing measurable. Back-to-back runs
 heat the laptop and read up to 2 ms slower: compare first runs. Still
-above 1.7.2: trees and objects (dry-stone walls, 1,172
-triangles a piece at full detail to 600 m, in both shadow maps) and
-shadows.
+above 1.7.2: trees and objects and shadows. Since 1.17.0, dry-stone
+walls beyond 300 m are a far wall of 138 triangles (1,172 nearer), and go
+into the close-up shadow map only where their shadow can fall into it;
+the first run on the MX250 read trees and objects 5.4, shadows 2.8, 22.3
+in all.
+1.18.0 took 9.7 ms off 1.17.0, the picture unchanged: indexed tree and
+object meshes, grass worked out once per tuft and none out of view, far
+shadows every other frame, packed colour buffers, cheaper clouds, and
+haze and road detail worked out per corner or once rather than per pixel
+(at 2540x1287).
+
+## What each graphics setting saves (MX250, 2540x1287, Valley Loop)
+
+High, then one setting changed (Settings → Display), `--bench 60`, main
+before 1.18.0 (Dec 10, 2026):
+
+| Setting | Frames/s | Graphics card ms | Saves | Where |
+|---|---|---|---|---|
+| High | 53.8 | 13.3 | | shadows 1.2, scene 9.2, finishing 2.9 |
+| Shadows Off | 61.7 | 10.9 | 2.4 | shadow maps 1.2, and the scene 1.3 (no shadow lookups) |
+| Grass Off | 60.9 | 11.2 | 2.1 | grass 2.1 |
+| Edge smoothing Off | 60.0 | 11.3 | 2.0 | scene 1.4 (grass 0.5, trees 0.5), finishing 0.6 |
+| Whole trees Near | 54.2 | 13.1 | 0.2 | nothing measurable |
+| Resolution 85% | 57.5 | 12.1 | 1.2 | scene 1.7, but finishing 0.5 more (enlarging) |
+
+To turn down first on a slower laptop: Edge smoothing (2.0 ms, least seen
+on a sharp screen), then Grass, then Resolution 85%, and Shadows last (the
+most saved, but the biggest change to the look). Whole trees saves next to
+nothing now: leave it on Far.
+"Showing the frame" (4.5 ms) is the copy from the NVIDIA card to the
+Intel one under Optimus, the same for every setting.
 
 ## Visual changes go through the Model Lab first
 
@@ -147,7 +178,10 @@ before the merge, and shows people with forks what they get when they sync.
 **A fix or feature** (one per session, on the session's own branch):
 
 1. Work and push on the branch; the owner pulls it, tries it on the laptop
-   and says what they see, until they are happy.
+   and says what they see, until they are happy. Each time you push, give
+   the owner the commands to get the branch, e.g.
+   `git fetch origin && git switch <branch> && git pull`, and to try it
+   (`vf --demo`, `vf --bench 60`).
 2. When the owner says "open a PR" (or "PR it"): bring the branch up to
    date (`git fetch origin main`; if `main` has moved, `git merge
    origin/main`, never rebase; build, test and look at what the other
@@ -155,7 +189,8 @@ before the merge, and shows people with forks what they get when they sync.
    (`gh api repos/cdwilson127/pedalmate/pulls`). Title: what changed for
    the rider. Description: what changed and why, in plain rider's
    language, benchmark numbers where speed changed, and how it was checked.
-   Don't bump the version in it.
+   For work on an issue, put "Fixes #N" in the description so merging
+   closes the issue. Don't bump the version in it.
 3. Check CI passes on the pull request. The owner merges it on GitHub; do
    not merge it yourself unless asked.
 

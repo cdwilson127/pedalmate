@@ -252,6 +252,8 @@ mod tests {
             route_done: false,
             frame: None,
             wheels: None,
+            ftp_suggestion: None,
+            skips: None,
         }
     }
 

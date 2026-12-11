@@ -31,7 +31,7 @@ impl App {
             .iter()
             .filter_map(|m| {
                 m.move_to
-                    .map(|d| format!("{} → {}", name(m.index), d.format("%a %d %b")))
+                    .map(|d| format!("{} → {}", name(m.index), text::short_date(d)))
             })
             .collect();
         let mut action = None;
@@ -96,7 +96,11 @@ impl App {
         let mut action = None;
         let content = |ui: &mut egui::Ui, action: &mut Option<bool>| {
             ui.label(
-                RichText::new(format!("You look very tired today (form {form:+.0}).")).strong(),
+                RichText::new(format!(
+                    "You look very tired today (form {}).",
+                    text::signed(form, 0)
+                ))
+                .strong(),
             );
             ui.label(format!(
                 "Consider swapping {} for {} and saving the hard session for when you're fresher.",
@@ -148,31 +152,49 @@ impl App {
     }
 
     /// Choosing the ride: the kind of ride, the workout, the route and its
-    /// way round, and who to ride with (on Home).
-    pub(super) fn ride_setup(&mut self, ui: &mut egui::Ui) {
+    /// way round, and who to ride with (on Home, in one row). `compact`, for
+    /// a narrow window, makes the kind of ride a menu rather than segments,
+    /// and the workout and route menus narrower.
+    pub(super) fn ride_setup(&mut self, ui: &mut egui::Ui, compact: bool) {
         let mut mode = self.ride.mode;
-        if segmented(
-            ui,
-            &mut mode,
-            &[
-                (
-                    Mode::Workout,
-                    "Workout",
-                    "Structured workout: the trainer holds the target power (ERG)",
-                ),
-                (
-                    Mode::Route,
-                    "Free ride",
-                    "Resistance follows the road's gradient",
-                ),
-                (Mode::Slope, "Slope", "Choose a fixed gradient yourself"),
-                (
-                    Mode::HeartRate,
-                    "Heart rate",
-                    "Hold a target heart rate: PedalMate adjusts the trainer's power for you",
-                ),
-            ],
-        ) {
+        let kinds = [
+            (
+                Mode::Workout,
+                "Workout",
+                "Structured workout: the trainer holds the target power (ERG)",
+            ),
+            (
+                Mode::Route,
+                "Free ride",
+                "Resistance follows the road's gradient",
+            ),
+            (Mode::Slope, "Slope", "Choose a fixed gradient yourself"),
+            (
+                Mode::HeartRate,
+                "Heart rate",
+                "Hold a target heart rate: PedalMate adjusts the trainer's power for you",
+            ),
+        ];
+        let picked = if compact {
+            let label = kinds.iter().find(|k| k.0 == mode).map_or("", |k| k.1);
+            fixed_menu(ui, 108.0, label, |ui| {
+                ui.set_min_width(200.0);
+                for (m, label, hint) in kinds {
+                    if ui
+                        .selectable_label(mode == m, label)
+                        .on_hover_text(hint)
+                        .clicked()
+                    {
+                        mode = m;
+                        ui.close();
+                    }
+                }
+            });
+            mode != self.ride.mode
+        } else {
+            segmented(ui, &mut mode, &kinds)
+        };
+        if picked {
             let w = if mode == Mode::Workout {
                 self.ride_workout
                     .clone()
@@ -199,22 +221,22 @@ impl App {
                 .as_ref()
                 .map(|w| w.name.clone())
                 .unwrap_or("Choose workout".into());
-            let mut pick = None;
-            egui::ComboBox::from_id_salt("ride-workout")
-                .width(170.0)
-                .truncate()
-                .selected_text(current)
-                .show_ui(ui, |ui| {
-                    for w in self.library() {
-                        let label = format!("{}  ·  {}", w.name, fmt_dur(w.duration()));
-                        if ui
-                            .selectable_label(self.ride_workout.as_deref() == Some(&w.id), label)
-                            .clicked()
-                        {
-                            pick = Some(w.id.clone());
-                        }
-                    }
-                });
+            // In a space of its own, so a long name is cut short rather
+            // than pushing the row wider (a combo box's width is only its
+            // least).
+            let width = if compact { 140.0 } else { 170.0 };
+            let lib = self.library();
+            let selected = self.ride_workout.clone();
+            let pick = fixed_left(ui, width, |ui| {
+                workout_picker(
+                    ui,
+                    "ride-workout",
+                    width,
+                    current,
+                    selected.as_deref(),
+                    &lib,
+                )
+            });
             if let Some(id) = pick {
                 self.load_ride(Some(id), None);
             }
@@ -222,26 +244,32 @@ impl App {
         let mut ri = self.route_idx;
         let units = self.store.settings.units;
         let mut random = false;
-        egui::ComboBox::from_id_salt("ride-route")
-            .width(300.0)
-            .truncate()
-            .selected_text(units.route_name(&self.routes[ri].name))
-            .show_ui(ui, |ui| {
-                for (i, r) in self.routes.iter().enumerate() {
-                    ui.selectable_value(&mut ri, i, units.route_name(&r.name));
-                }
-                ui.separator();
-                let r = &self.store.settings.random_route;
-                random = ui
-                    .selectable_label(false, "+ New random route")
-                    .on_hover_text(format!(
-                        "{}, {} km, {} (change these in Settings → Routes)",
-                        r.scenery.label(),
-                        r.km,
-                        r.hills.label().to_lowercase()
-                    ))
-                    .clicked();
-            });
+        // The route takes what the row has left after Reverse and the
+        // companion menu (measured from the cursor: in a row that wraps,
+        // the available width is the whole row's).
+        let route_width = (ui.max_rect().right() - ui.cursor().left() - 220.0).clamp(150.0, 300.0);
+        fixed_left(ui, route_width, |ui| {
+            egui::ComboBox::from_id_salt("ride-route")
+                .width(route_width)
+                .truncate()
+                .selected_text(units.route_name(&self.routes[ri].name))
+                .show_ui(ui, |ui| {
+                    for (i, r) in self.routes.iter().enumerate() {
+                        ui.selectable_value(&mut ri, i, units.route_name(&r.name));
+                    }
+                    ui.separator();
+                    let r = &self.store.settings.random_route;
+                    random = ui
+                        .selectable_label(false, "+ New random route")
+                        .on_hover_text(format!(
+                            "{}, {} km, {} (change these in Settings → Routes)",
+                            r.scenery.label(),
+                            r.km,
+                            r.hills.label().to_lowercase()
+                        ))
+                        .clicked();
+                });
+        });
         if random {
             self.home.picked = true;
             self.new_random_route();
@@ -410,7 +438,11 @@ impl App {
                         .step_by(0.5)
                         .show_value(false),
                 );
-                fixed_value(ui, 48.0, format!("{:+.1}%", self.ride.manual_grade));
+                fixed_value(
+                    ui,
+                    48.0,
+                    format!("{}%", text::signed(self.ride.manual_grade, 1)),
+                );
             }
             Mode::HeartRate => {
                 ui.label(RichText::new("Target").color(theme::TEXT_DIM));
@@ -496,14 +528,8 @@ impl App {
         if ui.available_size_before_wrap().x < 24.0 {
             return;
         }
-        keyboard_icon(ui).on_hover_text(
-            "Space: start / pause / resume\n\
-                 Up / Down: workout intensity, slope, or trainer difficulty\n\
-                 + / -  (or ] / [): shift gear, with virtual shifting on\n\
-                 N: skip to the next workout step\n\
-                 V: switch between 3D view and dashboard\n\
-                 C: change the camera in the 3D view",
-        );
+        let icon = keyboard_icon(ui).on_hover_text("Keyboard shortcuts");
+        shortcuts_card(&icon);
     }
 
     /// The ride's controls, floating over the top of the view, centred on
@@ -608,8 +634,10 @@ impl App {
                 controls,
             );
             painter.rect_filled(bar, CornerRadius::same(14), CARD);
+            self.show_finished();
             self.dashboard(&painter, board);
             self.ride_profile(&painter, chart_rect, Some(CARD));
+            self.hide_finished();
             self.controls_panel(ui.ctx(), bar.center_top(), avail.width());
             self.reaction_bar(
                 ui.ctx(),
@@ -627,6 +655,9 @@ impl App {
             self.notify("Using the simple 3D view (the detailed one is not supported here — see the log in Devices)");
         }
         self.swing_camera(dt);
+        // The ride just finished stays on screen (where you stopped, and
+        // its numbers) while it can be resumed.
+        self.show_finished();
         let riders = self.scene_riders();
         let mut scene = Self::scene_of(
             &self.worn,
@@ -689,6 +720,7 @@ impl App {
             self.world.draw(&clip, view, &scene);
         }
         self.hud(&painter, view, &plan, gpu && self.gpu.frosts_glass());
+        self.hide_finished();
         self.fork_hud_input(ui, &plan);
         self.controls_panel(ui.ctx(), plan.controls.center_top(), plan.middle);
         self.reaction_bar(
@@ -863,21 +895,21 @@ impl App {
             format!("{} · {}", s.time_of_day.label(), s.weather.label())
         };
         let mut changed = false;
-        fixed_menu(ui, 116.0, format!("{label} ▾"), |ui| {
+        fixed_menu(ui, 116.0, label, |ui| {
             ui.set_min_width(170.0);
             ui.label(RichText::new("Time of day").weak());
             for t in TimeOfDay::ALL {
-                changed |= ui.radio_value(&mut s.time_of_day, t, t.label()).changed();
+                changed |= radio_value(ui, &mut s.time_of_day, t, t.label()).changed();
             }
             ui.separator();
             ui.label(RichText::new("Weather").weak());
             for w in Weather::ALL {
-                changed |= ui.radio_value(&mut s.weather, w, w.label()).changed();
+                changed |= radio_value(ui, &mut s.weather, w, w.label()).changed();
             }
             ui.separator();
             ui.label(RichText::new("Camera (C switches)").weak());
             for c in crate::world::Camera::ALL {
-                changed |= ui.radio_value(&mut s.camera, c, c.label()).changed();
+                changed |= radio_value(ui, &mut s.camera, c, c.label()).changed();
             }
         })
         .response
@@ -902,7 +934,7 @@ impl App {
             .collect();
         let ftp = self.store.settings.ftp;
         let mut load = None;
-        fixed_menu(ui, 116.0, format!("{label} ▾"), |ui| {
+        fixed_menu(ui, 116.0, label, |ui| {
             ui.set_min_width(260.0);
             if ui
                 .selectable_label(self.ride.companion.is_none(), "Ride alone")
@@ -961,7 +993,7 @@ impl App {
                         .settings
                         .units
                         .fmt_speed(h.distance_m / h.secs.max(1.0) as f64 * 3.6),
-                    fmt_dur(h.secs)
+                    fmt_clock(h.secs as f64)
                 );
                 if ui.selectable_label(selected, text).clicked() {
                     load = Some(h.clone());
@@ -1027,9 +1059,9 @@ impl App {
 
     fn speed_label(&self) -> &'static str {
         if self.ride.speed_from_trainer {
-            "SPEED (trainer)"
+            "SPEED · trainer"
         } else {
-            "SPEED (virtual)"
+            "SPEED · virtual"
         }
     }
 
@@ -1073,7 +1105,7 @@ impl App {
                 c,
             );
         };
-        let dash = || "—".to_string();
+        let dash = || theme::NO_VALUE.to_string();
         let grey = Color32::from_gray(150);
 
         // Row 1: the big four.
@@ -1087,7 +1119,7 @@ impl App {
         tile(
             painter,
             tiles[0],
-            "POWER (3s)",
+            "POWER · 3 s",
             &power.map(|p| format!("{p:.0}")).unwrap_or_else(dash),
             "W",
             theme::measure::POWER,
@@ -1112,12 +1144,17 @@ impl App {
                 "W",
                 theme::measure::POWER,
             );
-            // Its zone in the note, as the power tile's.
-            sub(
-                tiles[1],
-                format!("{:.0}% FTP", t / ftp * 100.0),
-                charts::zone_color(t / ftp),
-            );
+            // Its zone in the note, as the power tile's; or, while a low
+            // cadence eases it, what the trainer asks for instead.
+            if let Some(e) = self.ride.eased_watts(ftp) {
+                sub(tiles[1], format!("eased to {e:.0} · spin up"), theme::WARN);
+            } else {
+                sub(
+                    tiles[1],
+                    format!("{:.0}% FTP", t / ftp * 100.0),
+                    charts::zone_color(t / ftp),
+                );
+            }
         } else {
             let g = if self.ride.mode == Mode::Slope {
                 self.ride.manual_grade as f64
@@ -1128,7 +1165,7 @@ impl App {
                 painter,
                 tiles[1],
                 "GRADE",
-                &format!("{g:+.1}"),
+                &text::signed(g as f32, 1),
                 "%",
                 theme::measure::CLIMB,
             );
@@ -1276,24 +1313,11 @@ impl App {
                     painter.text(
                         mid + Vec2::new(0.0, h2 * 0.08),
                         Align2::CENTER_CENTER,
-                        fmt_dur((seg.end() - t).ceil()),
+                        fmt_clock((seg.end() - t).ceil() as f64),
                         big.clone(),
                         Color32::WHITE,
                     );
-                    let next = self.ride.segs.get(i + 1).map(|n| {
-                        n.with_cadence(
-                            if n.free {
-                                format!("Next: {} free ride", fmt_dur(n.secs))
-                            } else {
-                                format!(
-                                    "Next: {} @ {:.0} W",
-                                    fmt_dur(n.secs),
-                                    n.from * self.ride.intensity * ftp
-                                )
-                            },
-                            ", ",
-                        )
-                    });
+                    let next = self.ride.next_step(i, ftp);
                     painter.text(
                         right - Vec2::new(0.0, h2 * 0.18),
                         Align2::RIGHT_CENTER,
@@ -1321,7 +1345,10 @@ impl App {
                     painter.text(
                         edge + Vec2::new(0.0, h2 * 0.1),
                         Align2::RIGHT_CENTER,
-                        format!("Workout left {}", fmt_dur(w.duration() - t)),
+                        format!(
+                            "Workout left {}",
+                            fmt_clock((w.duration() - t).ceil() as f64)
+                        ),
                         small.clone(),
                         Color32::from_gray(160),
                     );
@@ -1386,19 +1413,43 @@ impl App {
             }
             _ => {
                 let route = &self.routes[self.route_idx];
+                let units = self.store.settings.units;
                 // Laps count the distance ridden, so turning round across the line
                 // never takes a lap away.
                 let lap = (self.ride.distance / route.length).floor() as u32 + 1;
                 let along = route.along(self.ride.route_pos()).min(route.length);
                 // Laps of a loop; point to point, the way to the finish.
-                let stage = if route.is_loop() {
-                    format!("Lap {lap}")
-                } else if self.ride.going_back {
-                    "Back to the start".to_string()
-                } else if self.ride.route_pos() < route.length {
-                    "To the finish".to_string()
+                // The grade has its own tile above, so this row says where
+                // you are on the route instead. After a U-turn the line and
+                // the start are back the way the route runs.
+                let to_line = if self.ride.going_back {
+                    along
                 } else {
-                    "Past the finish".to_string()
+                    route.length - along
+                };
+                let (stage, to_go) = if route.is_loop() {
+                    (
+                        format!("Lap {lap}"),
+                        format!("{} to the line", units.fmt_ride_distance(to_line)),
+                    )
+                } else if self.ride.going_back {
+                    (
+                        "Back to the start".to_string(),
+                        format!("{} to go", units.fmt_ride_distance(along)),
+                    )
+                } else if self.ride.route_pos() < route.length {
+                    (
+                        "To the finish".to_string(),
+                        format!("{} to go", units.fmt_ride_distance(route.length - along)),
+                    )
+                } else {
+                    (
+                        "Finished the route".to_string(),
+                        format!(
+                            "{} past the line",
+                            units.fmt_ride_distance(self.ride.route_pos() - route.length)
+                        ),
+                    )
                 };
                 // With virtual shifting, the gear (and why it rests, if so).
                 let gear = self.gear_status();
@@ -1409,22 +1460,18 @@ impl App {
                         None => format!(" · {l}"),
                     })
                     .unwrap_or_default();
-                let (mode, g) = if self.ride.mode == Mode::Slope {
-                    (
-                        format!("Manual slope{geared}"),
-                        self.ride.manual_grade as f64,
-                    )
+                let mode = if self.ride.mode == Mode::Slope {
+                    format!("Manual slope{geared}")
                 } else {
                     let felt = match self.ride.trainer_setting() {
-                        Some(devices::Control::Grade(g)) => format!(" · trainer set to {g:+.1}%"),
+                        Some(devices::Control::Grade(g)) => {
+                            format!(" · trainer set to {}%", text::signed(g, 1))
+                        }
                         _ => String::new(),
                     };
-                    (
-                        format!(
-                            "Free ride · difficulty {:.0}%{felt}{geared}",
-                            s.difficulty * 100.0
-                        ),
-                        grade,
+                    format!(
+                        "Free ride · difficulty {:.0}%{felt}{geared}",
+                        s.difficulty * 100.0
                     )
                 };
                 let colour = match gear {
@@ -1442,34 +1489,23 @@ impl App {
                 painter.text(
                     left + Vec2::new(0.0, h2 * 0.08),
                     Align2::LEFT_CENTER,
-                    format!("{g:+.1}%"),
+                    stage,
                     big.clone(),
                     Color32::WHITE,
                 );
                 painter.text(
                     mid - Vec2::new(0.0, h2 * 0.22),
                     Align2::CENTER_CENTER,
-                    self.store.settings.units.route_name(&route.name),
+                    units.route_name(&route.name),
                     small.clone(),
                     Color32::from_gray(160),
                 );
                 painter.text(
                     mid + Vec2::new(0.0, h2 * 0.08),
                     Align2::CENTER_CENTER,
-                    stage,
+                    to_go,
                     big.clone(),
                     Color32::WHITE,
-                );
-                painter.text(
-                    right,
-                    Align2::RIGHT_CENTER,
-                    format!(
-                        "{:.2} / {}",
-                        self.store.settings.units.distance(along),
-                        self.store.settings.units.fmt_distance(route.length, 1)
-                    ),
-                    small.clone(),
-                    Color32::from_gray(210),
                 );
                 bar(
                     (along / route.length) as f32,
@@ -1477,11 +1513,19 @@ impl App {
                 );
             }
         }
-        if self.ride.state == ride::State::Ready {
+        if self.showing_finished {
+            // The ride just finished, under its Resume card: no start hint
+            // or PAUSED peeking out above the card.
+        } else if self.ride.state == ride::State::Ready {
             painter.text(
                 panel.center_top() + Vec2::new(0.0, 10.0),
                 Align2::CENTER_TOP,
-                self.start_hint("Press Start (or Space) when you're ready"),
+                self.start_hint(if self.practice() {
+                    "Practice ride with the simulated trainer, not saved  ·  \
+                     Press Start (or Space) when you're ready"
+                } else {
+                    "Press Start (or Space) when you're ready"
+                }),
                 small.clone(),
                 Color32::from_rgb(240, 200, 90),
             );
@@ -1513,10 +1557,14 @@ impl App {
             painter,
             tiles[0],
             "TIME",
-            &fmt_dur(self.ride.elapsed as f32),
+            &fmt_clock(self.ride.elapsed),
             "",
             theme::measure::TIME,
         );
+        // Before the start the hint above says so.
+        if self.practice() && self.ride.state != ride::State::Ready {
+            sub(tiles[0], "Practice, not saved".into(), theme::WARN);
+        }
         tile(
             painter,
             tiles[1],
@@ -1526,10 +1574,7 @@ impl App {
             } else {
                 "DISTANCE"
             },
-            &format!(
-                "{:.2}",
-                self.store.settings.units.distance(self.ride.distance)
-            ),
+            &self.store.settings.units.ride_distance(self.ride.distance),
             self.store.settings.units.distance_unit(),
             theme::measure::DISTANCE,
         );
@@ -1595,11 +1640,13 @@ impl App {
             painter,
             tiles[5],
             "AVG HR / ENERGY",
-            &format!(
-                "{} · {kj:.0}",
-                avg_hr.map(|h| format!("{h:.0}")).unwrap_or_else(dash)
-            ),
-            "bpm · kJ",
+            // Without heart rate, the energy alone; dashes before any.
+            &match avg_hr {
+                Some(h) => format!("{h:.0} · {kj:.0}"),
+                None if p.is_empty() => dash(),
+                None => format!("{kj:.0}"),
+            },
+            if avg_hr.is_some() { "bpm · kJ" } else { "kJ" },
             theme::measure::HEART,
         );
 

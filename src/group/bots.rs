@@ -145,6 +145,7 @@ impl Bot {
             trainer_speed: false,
             drafting: false,
             flat_workouts: false,
+            ease_low_cadence: false,
         }
         .with_gear(crate::catalogue::gear(frame, wheels))
     }

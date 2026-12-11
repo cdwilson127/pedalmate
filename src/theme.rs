@@ -33,6 +33,8 @@ pub mod measure {
     pub const HEART: Color32 = Color32::from_rgb(255, 77, 106);
     pub const LOAD: Color32 = Color32::from_rgb(179, 136, 255);
     pub const WORK: Color32 = Color32::from_rgb(247, 143, 208);
+    /// Fatigue, beside fitness (`LOAD`): orange, so the two never look alike.
+    pub const FATIGUE: Color32 = Color32::from_rgb(255, 150, 70);
     pub const CLIMB: Color32 = Color32::from_rgb(111, 208, 140);
 }
 
@@ -99,6 +101,26 @@ pub fn contrast(a: Color32, b: Color32) -> f32 {
     }
     let (x, y) = (lum(a), lum(b));
     (x.max(y) + 0.05) / (x.min(y) + 0.05)
+}
+
+/// The track of a row of choices, and the orange of the chosen one (the
+/// same orange as a selected list entry).
+pub const TRACK: Color32 = Color32::from_rgb(34, 38, 49);
+pub const CHOSEN: Color32 = Color32::from_rgb(204, 95, 34);
+/// The edge of an unticked box or unpicked radio button: 3:1 against a card.
+pub const MARK_EDGE: Color32 = Color32::from_rgb(98, 106, 126);
+
+/// Outline the box of a checkbox or radio button, so one that is off still
+/// shows on a card. Set on a scope around the one widget: buttons share
+/// these strokes and stay without an outline.
+pub fn outline_marks(v: &mut egui::Visuals) {
+    let w = &mut v.widgets;
+    w.inactive.bg_fill = WELL;
+    w.inactive.bg_stroke = Stroke::new(1.0, MARK_EDGE);
+    w.hovered.bg_fill = WELL;
+    w.hovered.bg_stroke = Stroke::new(1.0, TEXT_DIM);
+    w.active.bg_fill = CARD_HI;
+    w.active.bg_stroke = Stroke::new(1.0, TEXT);
 }
 
 /// Hairline around cards and panels.
@@ -322,6 +344,45 @@ pub fn value(
         TEXT_DIM,
     );
     r.union(u)
+}
+
+/// What a figure shows while nothing is coming in.
+pub const NO_VALUE: &str = "– –";
+
+/// [`value`], or grey dashes over a dimmed unit while there is none.
+pub fn value_or_none(
+    painter: &Painter,
+    pos: Pos2,
+    text: Option<&str>,
+    unit: &str,
+    size: f32,
+    color: Color32,
+) -> Rect {
+    match text {
+        Some(t) => value(painter, pos, t, unit, size, color),
+        None => {
+            // Lighter and a little smaller than a number, so the dashes
+            // read as "nothing yet" rather than as bars.
+            let r = painter.text(
+                pos,
+                Align2::LEFT_BOTTOM,
+                NO_VALUE,
+                medium(size * 0.8),
+                TEXT_FAINT,
+            );
+            if unit.is_empty() {
+                return r;
+            }
+            let u = painter.text(
+                Pos2::new(r.right() + size * 0.1 + 2.0, pos.y - size * 0.13),
+                Align2::LEFT_BOTTOM,
+                unit,
+                medium((size * 0.3).clamp(11.0, 16.0)),
+                TEXT_FAINT.gamma_multiply(0.7),
+            );
+            r.union(u)
+        }
+    }
 }
 
 /// A rounded label: tinted background, coloured text.

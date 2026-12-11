@@ -280,6 +280,9 @@ struct Sim {
     t: f32,
     /// Simulated spindown: (stage, seconds in stage, wheel speed km/h).
     spindown: Option<(ftms::SpinDownStatus, f32, f32)>,
+    /// `VELOFORGE_SIM_GRIND=1`: the rider bogs down to about 40 rpm for
+    /// 20 s of every minute, to try how ERG eases off a low cadence.
+    grind: bool,
 }
 
 /// The simulated rider's heart rate for a power: it rises with the effort
@@ -318,7 +321,15 @@ impl Sim {
         let cadence = if coasting {
             0.0
         } else {
-            (88.0 + self.noise() * 2.0 + (self.t * 0.05).sin() * 3.0).max(0.0)
+            // How far into a grind (0 to 1): slowing over 5 s, held, and
+            // spinning up again over the last 5 s.
+            let p = self.t % 60.0;
+            let dip = if self.grind && (30.0..55.0).contains(&p) {
+                ((p - 30.0) / 5.0).min((55.0 - p) / 5.0).min(1.0)
+            } else {
+                0.0
+            };
+            (88.0 - 48.0 * dip + self.noise() * 2.0 + (self.t * 0.05).sin() * 3.0).max(0.0)
         };
         let hr_target = sim_heart_rate(power);
         self.hr += (hr_target - self.hr) * (dt * 0.04).min(1.0);
@@ -369,6 +380,11 @@ impl Sim {
 
 struct State {
     adapter: Option<Adapter>,
+    /// Whether the app was last told Bluetooth works (so a failure or a
+    /// recovery is told once, not on every scan).
+    bluetooth_ok: bool,
+    /// The adapter was opened after startup: listen to its events.
+    adapter_opened: bool,
     ui: Ui,
     int_tx: UnboundedSender<Internal>,
     peripherals: HashMap<String, Peripheral>,
@@ -410,14 +426,11 @@ async fn next_central(s: &mut Option<EventStream>) -> Option<CentralEvent> {
     }
 }
 
-async fn run(mut cmd_rx: UnboundedReceiver<Cmd>, ui: Ui) {
-    let adapter = match init_adapter().await {
+/// Opens the Bluetooth adapter and tells the app whether it is there.
+async fn open_adapter(ui: &Ui) -> Option<Adapter> {
+    match init_adapter().await {
         Ok(a) => {
-            let info = a
-                .adapter_info()
-                .await
-                .unwrap_or_else(|_| "Bluetooth adapter".into());
-            ui.send(Event::Adapter(Ok(info)));
+            ui.send(Event::Adapter(Ok(adapter_name(&a).await)));
             Some(a)
         }
         Err(e) => {
@@ -427,7 +440,18 @@ async fn run(mut cmd_rx: UnboundedReceiver<Cmd>, ui: Ui) {
             ))));
             None
         }
-    };
+    }
+}
+
+async fn adapter_name(a: &Adapter) -> String {
+    a.adapter_info()
+        .await
+        .unwrap_or_else(|_| "Bluetooth adapter".into())
+}
+
+async fn run(mut cmd_rx: UnboundedReceiver<Cmd>, ui: Ui) {
+    let adapter = open_adapter(&ui).await;
+    let bluetooth_ok = adapter.is_some();
     let mut central = match &adapter {
         Some(a) => a.events().await.ok(),
         None => None,
@@ -435,6 +459,8 @@ async fn run(mut cmd_rx: UnboundedReceiver<Cmd>, ui: Ui) {
     let (int_tx, mut int_rx) = unbounded_channel();
     let mut st = State {
         adapter,
+        bluetooth_ok,
+        adapter_opened: false,
         ui,
         int_tx,
         peripherals: HashMap::new(),
@@ -460,6 +486,7 @@ async fn run(mut cmd_rx: UnboundedReceiver<Cmd>, ui: Ui) {
             rng: 0x9E37_79B9_7F4A_7C15,
             t: 0.0,
             spindown: None,
+            grind: std::env::var("VELOFORGE_SIM_GRIND").is_ok_and(|v| v == "1"),
         },
     };
     let mut tick = tokio::time::interval(Duration::from_millis(250));
@@ -468,7 +495,15 @@ async fn run(mut cmd_rx: UnboundedReceiver<Cmd>, ui: Ui) {
     loop {
         tokio::select! {
             cmd = cmd_rx.recv() => match cmd {
-                Some(c) => st.handle(c).await,
+                Some(c) => {
+                    st.handle(c).await;
+                    // Bluetooth that was missing at startup and is there now.
+                    if std::mem::take(&mut st.adapter_opened) {
+                        if let Some(a) = &st.adapter {
+                            central = a.events().await.ok();
+                        }
+                    }
+                }
                 None => break,
             },
             ev = next_central(&mut central) => match ev {
@@ -680,14 +715,32 @@ impl State {
     }
 
     async fn start_scan(&mut self) {
+        if self.adapter.is_none() {
+            // Bluetooth was off or missing: it may be there now.
+            self.adapter = open_adapter(&self.ui).await;
+            self.adapter_opened = self.adapter.is_some();
+            self.bluetooth_ok = self.adapter.is_some();
+        }
         let Some(a) = &self.adapter else {
-            self.ui.log("Cannot scan: no Bluetooth adapter");
             return;
         };
         match a.start_scan(ScanFilter::default()).await {
             Ok(()) => {
+                if !self.bluetooth_ok {
+                    self.bluetooth_ok = true;
+                    let name = adapter_name(a).await;
+                    self.ui.send(Event::Adapter(Ok(name)));
+                }
                 self.scanning_until = Some(Instant::now() + Duration::from_secs(30));
                 self.ui.send(Event::Scanning(true));
+            }
+            // An adapter that is there but switched off can't scan.
+            Err(e) if self.bluetooth_ok => {
+                self.bluetooth_ok = false;
+                self.ui.send(Event::Adapter(Err(format!(
+                    "scan failed: {e}. {}",
+                    crate::platform::BLUETOOTH_HINT
+                ))));
             }
             Err(e) => self.ui.log(format!("Scan failed: {e}")),
         }
@@ -1081,14 +1134,16 @@ async fn setup(
     // a failed attempt while it holds no device to talk to, so skipping the
     // connect would fail with "Not connected" on every retry. Its connect
     // returns at once if the device really is connected.
-    if cfg!(target_os = "linux") && p.is_connected().await? {
+    let trust_link = cfg!(target_os = "linux");
+    if trust_link && p.is_connected().await? {
         // Connected by the system (e.g. paired in the desktop's Bluetooth
         // settings): BlueZ may still be resolving its services.
         ui.log(format!("{name}: already connected by the system"));
     } else {
         // BlueZ sometimes finishes connecting well before the connect call
         // returns, so also check every second and carry on as soon as the
-        // device is connected.
+        // device is connected (not on Windows, where only the connect call
+        // returning means btleplug can talk to the device).
         let connect = p.connect_with_timeout(Duration::from_secs(20));
         tokio::pin!(connect);
         let mut poll = tokio::time::interval(Duration::from_secs(1));
@@ -1100,7 +1155,7 @@ async fn setup(
                     break;
                 }
                 _ = poll.tick() => {
-                    if p.is_connected().await.unwrap_or(false) {
+                    if trust_link && p.is_connected().await.unwrap_or(false) {
                         break;
                     }
                 }

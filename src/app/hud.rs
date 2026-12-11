@@ -119,6 +119,16 @@ impl App {
     /// The ride's banner, with segment news below it.
     pub(super) fn banner_lines(&self) -> Vec<Line> {
         let mut lines = self.ride_banner_lines();
+        // Before the start, say a practice ride won't be kept: not only
+        // after it, on the Finish card.
+        if self.ride.state == ride::State::Ready && !lines.is_empty() && self.practice() {
+            lines.push((
+                "Practice ride with the simulated trainer: not saved".into(),
+                12.0,
+                theme::TEXT_DIM,
+                false,
+            ));
+        }
         let seg = self.segment_lines();
         if !seg.is_empty() && !lines.is_empty() {
             lines.push((String::new(), 2.0, theme::TEXT_DIM, false));
@@ -173,30 +183,14 @@ impl App {
                     false,
                 ),
                 (
-                    format!("{now}  ·  {} left", fmt_dur(left.ceil())),
+                    format!("{now}  ·  {} left", fmt_clock(left.ceil() as f64)),
                     26.0,
                     Color32::WHITE,
                     true,
                 ),
             ];
-            if let Some(n) = self.ride.segs.get(i + 1) {
-                lines.push((
-                    n.with_cadence(
-                        if n.free {
-                            format!("Next: {} free ride", fmt_dur(n.secs))
-                        } else {
-                            format!(
-                                "Next: {} at {:.0} W",
-                                fmt_dur(n.secs),
-                                n.from * self.ride.intensity * ftp
-                            )
-                        },
-                        ", ",
-                    ),
-                    12.5,
-                    dim,
-                    false,
-                ));
+            if let Some(next) = self.ride.next_step(i, ftp) {
+                lines.push((next, 12.5, dim, false));
             }
             if ready {
                 lines.push(hint(
@@ -377,7 +371,7 @@ impl App {
 
     /// The pause notice and the "no trainer" notice, over everything.
     pub(super) fn paint_overlays(&self, painter: &egui::Painter, view: Rect, plan: &HudPlan) {
-        if self.ride.state == ride::State::Paused {
+        if self.ride.state == ride::State::Paused && !self.showing_finished {
             let r = Rect::from_center_size(view.center(), Vec2::new(250.0, 84.0));
             painter.rect_filled(r, CornerRadius::same(16), Color32::from_black_alpha(150));
             painter.text(
@@ -411,7 +405,7 @@ impl App {
             painter,
             Pos2::new(x0, y),
             Align2::LEFT_TOP,
-            "POWER · 3 S",
+            "POWER · 3 s",
             theme::TEXT_DIM,
         );
         let frac = power.map(|p| p / ftp);
@@ -426,10 +420,10 @@ impl App {
             );
         }
         y += 70.0;
-        theme::value(
+        theme::value_or_none(
             painter,
             Pos2::new(x0 - 2.0, y + 6.0),
-            &power.map(|p| format!("{p:.0}")).unwrap_or("—".into()),
+            power.map(|p| format!("{p:.0}")).as_deref(),
             "W",
             56.0,
             theme::measure::POWER,
@@ -450,12 +444,12 @@ impl App {
                 theme::TEXT_DIM,
             );
         }
-        // The six power zones, with the one you are in lit up.
+        // The seven power zones, with the one you are in lit up.
         y += 10.0;
         let zone = frac.map(charts::power_zone);
-        let seg_w = (x1 - x0 - 5.0 * 3.0) / 6.0;
-        for z in 0..6 {
-            let c = charts::zone_color([0.5, 0.65, 0.85, 1.0, 1.15, 1.4][z]);
+        let seg_w = (x1 - x0 - 6.0 * 3.0) / 7.0;
+        for (z, mid) in charts::ZONE_MIDDLES.into_iter().enumerate() {
+            let c = charts::zone_color(mid);
             let on = zone == Some(z);
             let bar = Rect::from_min_size(
                 Pos2::new(
@@ -480,12 +474,24 @@ impl App {
         if let Some(t) = self.hud_target() {
             rule(y);
             let mid = y + 18.0;
+            // While a low cadence eases the target, show what the trainer
+            // asks for instead, and why.
+            let eased = self.ride.eased_watts(ftp);
+            let t = eased.unwrap_or(t);
             theme::caption(
                 painter,
                 Pos2::new(x0, mid),
                 Align2::LEFT_CENTER,
-                "TARGET",
-                theme::TEXT_DIM,
+                if eased.is_some() {
+                    "EASED · SPIN UP"
+                } else {
+                    "TARGET"
+                },
+                if eased.is_some() {
+                    theme::WARN
+                } else {
+                    theme::TEXT_DIM
+                },
             );
             let tr = painter.text(
                 Pos2::new(x1, mid),
@@ -501,7 +507,7 @@ impl App {
                 painter.text(
                     Pos2::new(tr.left() - 8.0, mid),
                     Align2::RIGHT_CENTER,
-                    format!("{d:+.0}"),
+                    text::signed(d, 0),
                     theme::medium(12.0),
                     if close { theme::GOOD } else { theme::WARN },
                 );
@@ -530,10 +536,10 @@ impl App {
                 charts::cadence_colour(cadence, t),
             );
         }
-        theme::value(
+        theme::value_or_none(
             painter,
             Pos2::new(x0 - 1.0, y + 48.0),
-            &cadence.map(|c| format!("{c:.0}")).unwrap_or("—".into()),
+            cadence.map(|c| format!("{c:.0}")).as_deref(),
             "rpm",
             28.0,
             theme::measure::CADENCE,
@@ -557,10 +563,10 @@ impl App {
                 theme::mix(charts::hr_zone_color(z), Color32::WHITE, 0.25),
             );
         }
-        theme::value(
+        theme::value_or_none(
             painter,
             Pos2::new(hx - 1.0, y + 48.0),
-            &hr.map(|h| format!("{h:.0}")).unwrap_or("—".into()),
+            hr.map(|h| format!("{h:.0}")).as_deref(),
             "bpm",
             28.0,
             theme::measure::HEART,
@@ -625,7 +631,7 @@ impl App {
                 painter,
                 Pos2::new(x1, y - 3.0),
                 Align2::RIGHT_TOP,
-                &format!("Trainer {g:+.1}%"),
+                &format!("Trainer {}%", text::signed(g, 1)),
                 theme::TEXT_DIM,
             );
         }
@@ -640,17 +646,25 @@ impl App {
         );
         y += 10.0;
         let half = (x1 - x0) / 2.0;
-        let cell = |col: usize, y: f32, label: &str, text: String, unit: &str, c: Color32| {
-            let x = x0 + col as f32 * (half + 4.0);
-            theme::caption(
-                painter,
-                Pos2::new(x, y + 8.0),
-                Align2::LEFT_TOP,
-                label,
-                theme::TEXT_DIM,
-            );
-            theme::value(painter, Pos2::new(x - 1.0, y + 46.0), &text, unit, 21.0, c);
-        };
+        let cell =
+            |col: usize, y: f32, label: &str, text: Option<String>, unit: &str, c: Color32| {
+                let x = x0 + col as f32 * (half + 4.0);
+                theme::caption(
+                    painter,
+                    Pos2::new(x, y + 8.0),
+                    Align2::LEFT_TOP,
+                    label,
+                    theme::TEXT_DIM,
+                );
+                theme::value_or_none(
+                    painter,
+                    Pos2::new(x - 1.0, y + 46.0),
+                    text.as_deref(),
+                    unit,
+                    21.0,
+                    c,
+                );
+            };
         let rule = |y: f32| {
             painter.line_segment(
                 [Pos2::new(x0, y), Pos2::new(x1, y)],
@@ -662,7 +676,7 @@ impl App {
             0,
             y,
             "DISTANCE",
-            format!("{:.2}", units.distance(self.ride.distance)),
+            Some(units.ride_distance(self.ride.distance)),
             units.distance_unit(),
             theme::measure::DISTANCE,
         );
@@ -670,24 +684,39 @@ impl App {
             1,
             y,
             "TIME",
-            fmt_dur(self.ride.elapsed as f32),
+            Some(fmt_clock(self.ride.elapsed)),
             "",
             theme::measure::TIME,
         );
+        // Before the start the banner says so.
+        if self.practice() && self.ride.state != ride::State::Ready {
+            theme::pill(
+                painter,
+                Pos2::new(x1, y + 5.0),
+                Align2::RIGHT_TOP,
+                "Not saved",
+                theme::WARN,
+            );
+        }
         y += 46.0;
         // The gradient takes its colour from the profile below.
         let gcol = theme::mix(charts::grade_color(grade as f32), Color32::WHITE, 0.2);
-        cell(0, y, "GRADE", format!("{grade:+.1}"), "%", gcol);
+        cell(
+            0,
+            y,
+            "GRADE",
+            Some(text::signed(grade as f32, 1)),
+            "%",
+            gcol,
+        );
         cell(
             1,
             y,
             "CLIMBED",
             // None in a workout's power steps or a heart rate ride.
-            if self.ride.shows_climbing() {
-                format!("{:.0}", units.height(self.ride.ascent))
-            } else {
-                "—".to_string()
-            },
+            self.ride
+                .shows_climbing()
+                .then(|| format!("{:.0}", units.height(self.ride.ascent))),
             if self.ride.shows_climbing() {
                 units.height_unit()
             } else {

@@ -81,20 +81,7 @@ impl App {
                 } else {
                     format!("{:.0} W", seg.at(t) * self.ride.intensity * ftp)
                 };
-                let next = self.ride.segs.get(i + 1).map(|n| {
-                    n.with_cadence(
-                        if n.free {
-                            format!("Next: {} free ride", fmt_dur(n.secs))
-                        } else {
-                            format!(
-                                "Next: {} @ {:.0} W",
-                                fmt_dur(n.secs),
-                                n.from * self.ride.intensity * ftp
-                            )
-                        },
-                        ", ",
-                    )
-                });
+                let next = self.ride.next_step(i, ftp);
                 let col = if seg.free {
                     Color32::GRAY
                 } else {
@@ -102,7 +89,7 @@ impl App {
                 };
                 serde_json::json!({
                     "label": format!("{} · {}/{}", w.name, i + 1, self.ride.segs.len()),
-                    "now": format!("{now} · {} left", fmt_dur((seg.end() - t).ceil())),
+                    "now": format!("{now} · {} left", fmt_clock((seg.end() - t).ceil() as f64)),
                     "next": next.unwrap_or_else(|| "Last interval".into()),
                     "progress": (t - seg.start) / seg.secs,
                     "color": hex(col),
@@ -112,7 +99,10 @@ impl App {
         };
         let (adjust_label, adjust_value) = match self.ride.mode {
             Mode::Workout => ("Intensity", format!("{:.0}%", self.ride.intensity * 100.0)),
-            Mode::Slope => ("Slope", format!("{:+.1}%", self.ride.manual_grade)),
+            Mode::Slope => (
+                "Slope",
+                format!("{}%", text::signed(self.ride.manual_grade, 1)),
+            ),
             Mode::Route => (
                 "Trainer difficulty",
                 format!("{:.0}%", s.difficulty * 100.0),
@@ -168,7 +158,7 @@ impl App {
                 .filter(|(_, at)| at.elapsed().as_secs_f32() < 5.0)
                 .map(|(m, _)| m.clone()),
             "camera": s.camera.label(),
-            "time": fmt_dur(self.ride.elapsed as f32),
+            "time": fmt_clock(self.ride.elapsed),
             "distance": s.units.distance(self.ride.distance),
             "interval": interval,
             "companion": companion,

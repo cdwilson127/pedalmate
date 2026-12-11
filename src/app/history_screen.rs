@@ -92,7 +92,7 @@ impl App {
                             .color(theme::TEXT_FAINT),
                         );
                         ui.label(dot());
-                        ui.label(RichText::new(fmt_hours(secs)).color(theme::measure::TIME));
+                        ui.label(RichText::new(text::total(secs)).color(theme::measure::TIME));
                         ui.label(dot());
                         ui.label(
                             RichText::new(units.fmt_distance(km, 0))
@@ -262,7 +262,7 @@ impl App {
         // The figures, each a value over a faint label, right-aligned.
         use theme::measure as m;
         let mut figures = vec![
-            ("time", fmt_dur(h.secs), m::TIME),
+            ("time", text::total(h.secs), m::TIME),
             ("distance", units.fmt_distance(h.distance_m, 1), m::DISTANCE),
             ("avg power", format!("{:.0} W", h.avg_power), m::POWER),
             ("TSS", format!("{:.0}", h.tss), m::LOAD),
@@ -322,7 +322,7 @@ impl App {
             p.galley(r.min + Vec2::new(7.0, 3.0), g, c);
             tx = r.right() + 6.0;
         }
-        let when = h.start.format("%A %-d %B, %H:%M").to_string();
+        let when = text::short_date_time(h.start.naive_local());
         let g = super::home_screen::one_line(p, when, theme::regular(12.5), theme::TEXT_DIM, room);
         p.galley(
             Pos2::new(x, cy + 10.0 - g.size().y / 2.0),
@@ -362,7 +362,7 @@ impl App {
                     .auto_shrink([false, true])
                     .show(ui, |ui| {
                         ui.label(
-                            RichText::new(s.start.format("%A %-d %B %Y, %H:%M").to_string())
+                            RichText::new(text::long_date_time(s.start.naive_local()))
                                 .color(theme::TEXT_DIM),
                         );
                         ui.add_space(10.0);
@@ -382,7 +382,7 @@ impl App {
                                         Vec2::new(ui.available_width(), 230.0),
                                         Sense::hover(),
                                     );
-                                    let targets = self.ride_targets(s);
+                                    let targets = self.ride_targets(s, a);
                                     charts::ride_chart(
                                         ui.painter(),
                                         r,
@@ -478,7 +478,7 @@ pub(super) fn ride_figures(
 ) -> Vec<(&'static str, String, Color32)> {
     use theme::measure as m;
     let mut v = vec![
-        ("Time", fmt_dur(s.secs), m::TIME),
+        ("Time", text::total(s.secs), m::TIME),
         ("Distance", units.fmt_distance(s.distance_m, 2), m::DISTANCE),
     ];
     // No climbing (a workout or heart rate ride): left out rather than "0 m".

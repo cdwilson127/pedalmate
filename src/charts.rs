@@ -5,19 +5,35 @@ use crate::theme;
 use crate::workout::{Category, Segment};
 use eframe::egui::{Align2, Color32, FontId, Mesh, Painter, Pos2, Rect, Shape, Stroke};
 
+/// The colour of the power zone a share of FTP is in.
 pub fn zone_color(frac: f32) -> Color32 {
-    match frac {
-        f if f < 0.56 => Color32::from_rgb(130, 136, 150),
-        f if f < 0.76 => Color32::from_rgb(58, 132, 222),
-        f if f < 0.91 => Color32::from_rgb(64, 178, 96),
-        f if f < 1.06 => Color32::from_rgb(236, 196, 52),
-        f if f < 1.21 => Color32::from_rgb(240, 128, 48),
-        _ => Color32::from_rgb(222, 58, 58),
-    }
+    [
+        Color32::from_rgb(130, 136, 150),
+        Color32::from_rgb(58, 132, 222),
+        Color32::from_rgb(64, 178, 96),
+        Color32::from_rgb(236, 196, 52),
+        Color32::from_rgb(240, 128, 48),
+        Color32::from_rgb(222, 58, 58),
+        Color32::from_rgb(214, 80, 190),
+    ][power_zone(frac)]
 }
 
-/// Power zone boundaries as shares of FTP, matching `zone_color`.
-pub const ZONE_STARTS: [f32; 5] = [0.56, 0.76, 0.91, 1.06, 1.21];
+/// Where power zones 2 to 7 start, as shares of FTP (Coggan's seven zones).
+pub const ZONE_STARTS: [f32; 6] = [0.56, 0.76, 0.91, 1.06, 1.21, 1.51];
+
+/// The seven power zones' names, in order.
+pub const POWER_ZONE_NAMES: [&str; 7] = [
+    "Z1 Recovery",
+    "Z2 Endurance",
+    "Z3 Tempo",
+    "Z4 Threshold",
+    "Z5 VO2 max",
+    "Z6 Anaerobic",
+    "Z7 Neuromuscular",
+];
+
+/// A share of FTP in the middle of each power zone (for its colour).
+pub const ZONE_MIDDLES: [f32; 7] = [0.5, 0.65, 0.85, 1.0, 1.15, 1.35, 1.7];
 
 /// A workout block from `x0` to `x1`, rising from power `p0` to `p1` (shares
 /// of FTP) above `bottom`, in its zone's colour. A ramp is drawn in thin
@@ -69,7 +85,7 @@ pub fn category_color(c: Category) -> Color32 {
         Category::SweetSpot => Color32::from_rgb(200, 190, 60),
         Category::Threshold => zone_color(1.0),
         Category::Vo2Max => zone_color(1.15),
-        Category::Anaerobic => zone_color(1.5),
+        Category::Anaerobic => zone_color(1.35),
         Category::Test => Color32::from_rgb(170, 90, 220),
         Category::Custom => Color32::from_rgb(90, 170, 190),
         Category::Intervals => Color32::from_rgb(120, 150, 230),
@@ -160,16 +176,24 @@ pub fn workout_profile(
         );
     }
     if !actual.is_empty() && ftp > 0.0 {
-        let pts: Vec<Pos2> = actual
-            .iter()
-            .step_by((actual.len() / 600).max(1))
-            .map(|&(t, p)| Pos2::new(x(t), y(p / ftp)))
-            .collect();
-        painter.add(Shape::line(
-            pts.clone(),
-            Stroke::new(3.5, Color32::from_black_alpha(90)),
-        ));
-        painter.add(Shape::line(pts, Stroke::new(1.5, Color32::WHITE)));
+        let step = (actual.len() / 600).max(1);
+        // "Skip step" jumps the workout clock: the line breaks there rather
+        // than joining across the time skipped.
+        for run in power_runs(actual) {
+            let mut pts: Vec<Pos2> = run
+                .iter()
+                .step_by(step)
+                .map(|&(t, p)| Pos2::new(x(t), y(p / ftp)))
+                .collect();
+            if let Some(&(t, p)) = run.last().filter(|_| (run.len() - 1) % step != 0) {
+                pts.push(Pos2::new(x(t), y(p / ftp)));
+            }
+            painter.add(Shape::line(
+                pts.clone(),
+                Stroke::new(3.5, Color32::from_black_alpha(90)),
+            ));
+            painter.add(Shape::line(pts, Stroke::new(1.5, Color32::WHITE)));
+        }
     }
     if let Some(p) = progress {
         let px = x(p.min(total));
@@ -181,6 +205,12 @@ pub fn workout_profile(
             Stroke::new(2.0, Color32::WHITE),
         );
     }
+}
+
+/// Power samples (workout second, watts), one a second, split wherever the
+/// workout clock jumps ahead ("skip step").
+fn power_runs(actual: &[(f32, f32)]) -> impl Iterator<Item = &[(f32, f32)]> {
+    actual.chunk_by(|a, b| b.0 - a.0 < 1.5)
 }
 
 /// The route's elevation, coloured by gradient, with the rider's position.
@@ -251,19 +281,13 @@ pub fn elevation_profile(
         Color32::from_white_alpha(225),
     );
     let per = if route.is_loop() { " per lap" } else { "" };
-    let stats = match here {
-        Some(h) => format!(
-            "{:.1} of {}  ·  {} climbing{per}",
-            units.distance(h),
-            units.fmt_distance(route.length, 1),
-            units.fmt_height(route.ascent)
-        ),
-        None => format!(
-            "{}  ·  {} climbing{per}",
-            units.fmt_distance(route.length, 1),
-            units.fmt_height(route.ascent)
-        ),
-    };
+    // Where you are is the marker; the distance itself is in the numbers
+    // (ridden, and on the dashboard what is left), not a third time here.
+    let stats = format!(
+        "{}  ·  {} climbing{per}",
+        units.fmt_ride_distance(route.length),
+        units.fmt_height(route.ascent)
+    );
     painter.text(
         rect.right_top() + eframe::egui::vec2(-12.0, 6.0),
         Align2::RIGHT_TOP,
@@ -286,14 +310,16 @@ pub fn elevation_profile(
     }
 }
 
-/// Simple multi-series line chart with a shared y range.
+/// Simple multi-series line chart with a shared y range, a few values up
+/// the side and `x_labels` (point, text: a month, say) along the bottom.
 /// `hover`: the pointer, if over the chart; `describe` gives the label's
 /// title (a date, say) and any lines below the series' values for point `i`.
-#[allow(clippy::type_complexity)]
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
 pub fn lines(
     painter: &Painter,
     rect: Rect,
     series: &[(&str, Color32, Vec<f32>)],
+    x_labels: &[(usize, String)],
     bg: Color32,
     text: Color32,
     hover: Option<Pos2>,
@@ -319,19 +345,67 @@ pub fn lines(
         .iter()
         .flat_map(|s| s.2.iter().copied())
         .fold(10.0f32, f32::max);
-    let inner = rect.shrink2(eframe::egui::vec2(8.0, 20.0));
+    // Room for the values on the left and the labels along the bottom.
+    let inner = Rect::from_min_max(
+        rect.min + eframe::egui::vec2(36.0, 22.0),
+        rect.max - eframe::egui::vec2(10.0, 20.0),
+    );
     let x = |i: usize| inner.left() + i as f32 / (n - 1) as f32 * inner.width();
     let y = |v: f32| inner.bottom() - (v - lo) / (hi - lo) * inner.height();
-    if lo < 0.0 {
+    let small = FontId::proportional(11.0);
+    let axis_text = Color32::from_gray(140);
+    // A faint line at each round value, at most about four of them, and a
+    // brighter one at zero.
+    let step = [5.0, 10.0, 20.0, 25.0, 50.0, 100.0]
+        .into_iter()
+        .find(|s| (hi - lo) / s <= 4.0)
+        .unwrap_or(200.0);
+    let mut v = (lo / step).ceil() * step;
+    while v <= hi {
+        let zero = v == 0.0;
         painter.line_segment(
             [
-                Pos2::new(inner.left(), y(0.0)),
-                Pos2::new(inner.right(), y(0.0)),
+                Pos2::new(inner.left(), y(v)),
+                Pos2::new(inner.right(), y(v)),
             ],
-            Stroke::new(1.0, text.gamma_multiply(0.3)),
+            Stroke::new(
+                1.0,
+                if zero {
+                    text.gamma_multiply(0.3)
+                } else {
+                    Color32::from_white_alpha(14)
+                },
+            ),
         );
+        painter.text(
+            Pos2::new(inner.left() - 8.0, y(v)),
+            Align2::RIGHT_CENTER,
+            crate::text::number(v, 0),
+            small.clone(),
+            axis_text,
+        );
+        v += step;
     }
-    let mut lx = rect.left() + 8.0;
+    // Each label starts at its point, with a faint line up the chart.
+    for (i, label) in x_labels {
+        if *i >= n {
+            continue;
+        }
+        let lx = x(*i);
+        let g = painter.layout_no_wrap(label.clone(), small.clone(), axis_text);
+        if lx + g.size().x > rect.right() - 4.0 {
+            continue;
+        }
+        painter.line_segment(
+            [
+                Pos2::new(lx, inner.top()),
+                Pos2::new(lx, inner.bottom() + 4.0),
+            ],
+            Stroke::new(1.0, Color32::from_white_alpha(14)),
+        );
+        painter.galley(Pos2::new(lx + 3.0, inner.bottom() + 4.0), g, axis_text);
+    }
+    let mut lx = inner.left();
     for (name, col, vals) in series {
         let pts: Vec<Pos2> = vals
             .iter()
@@ -343,7 +417,7 @@ pub fn lines(
         let r = painter.text(
             Pos2::new(lx, rect.top() + 4.0),
             Align2::LEFT_TOP,
-            format!("{name} {last:.0}"),
+            format!("{name} {}", crate::text::number(last, 0)),
             FontId::proportional(12.0),
             *col,
         );
@@ -362,7 +436,7 @@ pub fn lines(
     for (name, col, vals) in series {
         if let Some(&v) = vals.get(i) {
             painter.circle_filled(Pos2::new(px, y(v)), 4.0, *col);
-            card.push((format!("{name}: {v:.0}"), *col));
+            card.push((format!("{name}: {}", crate::text::number(v, 0)), *col));
         }
     }
     card.extend(extra.into_iter().map(|t| (t, Color32::from_gray(170))));
@@ -370,13 +444,49 @@ pub fn lines(
 }
 
 pub fn zone_name(frac: f32) -> &'static str {
-    match frac {
-        f if f < 0.56 => "Z1 Recovery",
-        f if f < 0.76 => "Z2 Endurance",
-        f if f < 0.91 => "Z3 Tempo",
-        f if f < 1.06 => "Z4 Threshold",
-        f if f < 1.21 => "Z5 VO2 max",
-        _ => "Z6 Anaerobic",
+    POWER_ZONE_NAMES[power_zone(frac)]
+}
+
+/// The watt lines and labels at half, one and one and a half times FTP
+/// (those under `pmax`, on the left) and the heart rate labels at 100 and
+/// 150 bpm (on the right), for the live and the whole-ride chart: `yp` and
+/// `yh` place watts and bpm.
+fn power_hr_axes(
+    painter: &Painter,
+    inner: Rect,
+    ftp: f32,
+    pmax: f32,
+    grid: Color32,
+    yp: &dyn Fn(f32) -> f32,
+    yh: &dyn Fn(f32) -> f32,
+) {
+    let label = |p: Pos2, a: Align2, t: String, c: Color32| {
+        painter.text(p, a, t, FontId::proportional(11.0), c);
+    };
+    for w in [ftp * 0.5, ftp, ftp * 1.5] {
+        if w < pmax {
+            painter.line_segment(
+                [
+                    Pos2::new(inner.left(), yp(w)),
+                    Pos2::new(inner.right(), yp(w)),
+                ],
+                Stroke::new(1.0, grid),
+            );
+            label(
+                Pos2::new(inner.left() - 6.0, yp(w)),
+                Align2::RIGHT_CENTER,
+                format!("{w:.0}"),
+                crate::theme::measure::POWER.gamma_multiply(0.8),
+            );
+        }
+    }
+    for h in [100.0, 150.0] {
+        label(
+            Pos2::new(inner.right() + 6.0, yh(h)),
+            Align2::LEFT_CENTER,
+            format!("{h:.0}"),
+            crate::theme::measure::HEART,
+        );
     }
 }
 
@@ -422,31 +532,7 @@ pub fn live_chart(
     let yh = |h: f32| inner.bottom() - ((h - 50.0) / 150.0).clamp(0.0, 1.0) * inner.height();
     // Grid: FTP line and watt labels.
     let grid = Color32::from_white_alpha(25);
-    for w in [ftp * 0.5, ftp, ftp * 1.5] {
-        if w < pmax {
-            painter.line_segment(
-                [
-                    Pos2::new(inner.left(), yp(w)),
-                    Pos2::new(inner.right(), yp(w)),
-                ],
-                Stroke::new(1.0, grid),
-            );
-            label(
-                Pos2::new(inner.left() - 6.0, yp(w)),
-                Align2::RIGHT_CENTER,
-                format!("{w:.0}"),
-                crate::theme::measure::POWER.gamma_multiply(0.8),
-            );
-        }
-    }
-    for h in [100.0, 150.0] {
-        label(
-            Pos2::new(inner.right() + 6.0, yh(h)),
-            Align2::LEFT_CENTER,
-            format!("{h:.0}"),
-            crate::theme::measure::HEART,
-        );
-    }
+    power_hr_axes(painter, inner, ftp, pmax, grid, &yp, &yh);
     // Target steps.
     let mut i = from;
     while i < n {
@@ -578,12 +664,28 @@ pub fn hr_zone_color(z: usize) -> Color32 {
     ][z.min(4)]
 }
 
-/// Power zone index (0-5) for a fraction of FTP, matching `zone_color`.
+/// Power zone index (0-6) for a fraction of FTP, matching `zone_color`.
 pub fn power_zone(frac: f32) -> usize {
-    [0.56, 0.76, 0.91, 1.06, 1.21]
-        .iter()
-        .filter(|&&t| frac >= t)
-        .count()
+    ZONE_STARTS.iter().filter(|&&t| frac >= t).count()
+}
+
+/// The whole watts each power zone covers at `ftp`, counted the way a ride
+/// counts them (`power_zone`): the first and last watt of each zone, each
+/// zone starting one watt above the last one's top, and no top for Z7.
+pub fn power_zone_watts(ftp: f32) -> [(u32, Option<u32>); 7] {
+    let ftp = ftp.max(1.0);
+    // The lowest whole watt in zone `z` or above.
+    let first = |z: usize| -> u32 {
+        if z == 0 {
+            return 0;
+        }
+        let mut w = ((ZONE_STARTS[z - 1] * ftp).floor() as u32).saturating_sub(1);
+        while power_zone(w as f32 / ftp) < z {
+            w += 1;
+        }
+        w
+    };
+    std::array::from_fn(|z| (first(z), (z < 6).then(|| first(z + 1) - 1)))
 }
 
 /// Horizontal stacked bar of seconds per zone.
@@ -708,31 +810,7 @@ pub fn ride_chart(
     let label = |p: Pos2, a: Align2, t: String, c: Color32| {
         painter.text(p, a, t, FontId::proportional(11.0), c);
     };
-    for w in [ftp * 0.5, ftp, ftp * 1.5] {
-        if w < pmax {
-            painter.line_segment(
-                [
-                    Pos2::new(inner.left(), yp(w)),
-                    Pos2::new(inner.right(), yp(w)),
-                ],
-                Stroke::new(1.0, grid),
-            );
-            label(
-                Pos2::new(inner.left() - 6.0, yp(w)),
-                Align2::RIGHT_CENTER,
-                format!("{w:.0}"),
-                crate::theme::measure::POWER.gamma_multiply(0.8),
-            );
-        }
-    }
-    for h in [100.0, 150.0] {
-        label(
-            Pos2::new(inner.right() + 6.0, yh(h)),
-            Align2::LEFT_CENTER,
-            format!("{h:.0}"),
-            crate::theme::measure::HEART,
-        );
-    }
+    power_hr_axes(painter, inner, ftp, pmax, grid, &yp, &yh);
     // Time axis every 10 or 30 minutes.
     let tick = if n > 3 * 3600 {
         1800
@@ -832,7 +910,7 @@ pub fn ride_chart(
     let s = &samples[i];
     painter.circle_filled(Pos2::new(px, yp(avg[i])), 4.0, crate::theme::measure::POWER);
     let red = crate::theme::measure::HEART;
-    let mut card = vec![(crate::workout::fmt_dur(i as f32), Color32::from_gray(210))];
+    let mut card = vec![(crate::workout::fmt_clock(i as f64), Color32::from_gray(210))];
     // The bright line is the 30 s average, so it leads, in the power colour;
     // the faint line's second-by-second figure follows, faint too.
     card.push((
@@ -873,13 +951,17 @@ pub fn ride_chart(
     hover_card(painter, rect, px, inner.top() + 18.0, &card);
 }
 
-/// Vertical bars with a label under each and a value above.
+/// Vertical bars with a label under each and a value above. With
+/// `last_unfinished`, the last bar is a period still going on (this week,
+/// say), drawn striped so it doesn't read as a poor one.
 /// `hover`: the pointer, if over the chart; `describe` gives the label's
 /// lines for bar `i`.
+#[allow(clippy::too_many_arguments)]
 pub fn bars(
     painter: &Painter,
     rect: Rect,
     items: &[(String, f32, String)],
+    last_unfinished: bool,
     color: Color32,
     bg: Color32,
     hover: Option<Pos2>,
@@ -926,7 +1008,11 @@ pub fn bars(
             } else {
                 color
             };
-            painter.rect_filled(r, 3.0, c);
+            if last_unfinished && i + 1 == items.len() {
+                unfinished_bar(painter, r, c);
+            } else {
+                painter.rect_filled(r, 3.0, c);
+            }
             painter.text(
                 Pos2::new(cx, r.top() - 3.0),
                 Align2::CENTER_BOTTOM,
@@ -969,6 +1055,30 @@ pub fn bars(
     }
 }
 
+/// A bar for a period still going on: faint, striped across, and outlined.
+fn unfinished_bar(painter: &Painter, r: Rect, c: Color32) {
+    painter.rect_filled(r, 3.0, c.gamma_multiply(0.22));
+    let clip = painter.with_clip_rect(r.intersect(painter.clip_rect()));
+    let gap = 6.0;
+    let mut x0 = r.left() - r.height();
+    while x0 < r.right() {
+        clip.line_segment(
+            [
+                Pos2::new(x0, r.bottom()),
+                Pos2::new(x0 + r.height(), r.top()),
+            ],
+            Stroke::new(1.5, c.gamma_multiply(0.7)),
+        );
+        x0 += gap;
+    }
+    painter.rect_stroke(
+        r,
+        3.0,
+        Stroke::new(1.0, c),
+        eframe::egui::StrokeKind::Inside,
+    );
+}
+
 /// A time along a chart's axis, written out so it can't be read as metres:
 /// "10 min", "1 h", "1 h 30".
 fn axis_time(secs: u32) -> String {
@@ -980,10 +1090,12 @@ fn axis_time(secs: u32) -> String {
     }
 }
 
-/// A named power curve: (name, colour, (seconds, watts) points).
-pub type PowerCurveSeries<'a> = (&'a str, Color32, Vec<(u32, f32)>);
+/// A named power curve: (name, colour, dashed, (seconds, watts) points).
+pub type PowerCurveSeries<'a> = (&'a str, Color32, bool, Vec<(u32, f32)>);
 
-/// Power curve on a logarithmic duration axis: `curves` are (name, colour, points).
+/// Power curve on a logarithmic duration axis: `curves` are (name, colour,
+/// dashed, points). Later curves are drawn over earlier ones, so a dashed
+/// one after a solid one still shows where the two are the same.
 pub fn power_curve(
     painter: &Painter,
     rect: Rect,
@@ -996,7 +1108,7 @@ pub fn power_curve(
     let inner = rect.shrink2(eframe::egui::vec2(46.0, 26.0));
     let pts: Vec<f32> = curves
         .iter()
-        .flat_map(|c| c.2.iter().map(|p| p.1))
+        .flat_map(|c| c.3.iter().map(|p| p.1))
         .collect();
     if pts.is_empty() {
         painter.text(
@@ -1069,26 +1181,41 @@ pub fn power_curve(
         FontId::proportional(11.0),
         crate::theme::measure::POWER,
     );
-    // Back to front, so the first curve stays on top where they meet.
-    for (_, col, points) in curves.iter().rev() {
+    let draw = |line: Vec<Pos2>, col: Color32, dashed: bool| {
+        if dashed {
+            painter.extend(Shape::dashed_line(&line, Stroke::new(2.0, col), 7.0, 5.0));
+        } else {
+            // A little wider, so it edges a dashed line drawn over it.
+            painter.add(Shape::line(line, Stroke::new(3.0, col)));
+        }
+    };
+    for (_, col, dashed, points) in curves {
         if points.len() > 1 {
             let line: Vec<Pos2> = points.iter().map(|&(s, w)| Pos2::new(x(s), y(w))).collect();
-            painter.add(Shape::line(line, Stroke::new(2.2, *col)));
+            draw(line, *col, *dashed);
         }
         for &(s, w) in points {
-            painter.circle_filled(Pos2::new(x(s), y(w)), 3.0, *col);
+            let r = if *dashed { 2.2 } else { 3.0 };
+            painter.circle_filled(Pos2::new(x(s), y(w)), r, *col);
         }
     }
-    let mut lx = rect.left() + 10.0;
-    for (name, col, _) in curves {
+    // The key: a short stretch of each line, then its name.
+    let mut lx = inner.left();
+    for (name, col, dashed, _) in curves {
+        let ly = rect.top() + 13.0;
+        draw(
+            vec![Pos2::new(lx, ly), Pos2::new(lx + 24.0, ly)],
+            *col,
+            *dashed,
+        );
         let r = painter.text(
-            Pos2::new(lx, rect.top() + 6.0),
-            Align2::LEFT_TOP,
+            Pos2::new(lx + 30.0, ly),
+            Align2::LEFT_CENTER,
             *name,
             FontId::proportional(12.0),
             *col,
         );
-        lx = r.right() + 16.0;
+        lx = r.right() + 18.0;
     }
     // Under the pointer: the nearest duration, each curve's best there.
     let Some(at) = hover.filter(|p| inner.expand(12.0).contains(*p)) else {
@@ -1097,7 +1224,7 @@ pub fn power_curve(
     let Some(secs) = crate::progress::CURVE_SECS
         .iter()
         .copied()
-        .filter(|s| curves.iter().any(|c| c.2.iter().any(|p| p.0 == *s)))
+        .filter(|s| curves.iter().any(|c| c.3.iter().any(|p| p.0 == *s)))
         .min_by(|a, b| (x(*a) - at.x).abs().total_cmp(&(x(*b) - at.x).abs()))
     else {
         return;
@@ -1108,7 +1235,7 @@ pub fn power_curve(
         Stroke::new(1.0, Color32::from_white_alpha(90)),
     );
     let mut lines = vec![(duration_label(secs), Color32::from_gray(200))];
-    for (name, col, points) in curves {
+    for (name, col, _, points) in curves {
         if let Some(&(_, w)) = points.iter().find(|p| p.0 == secs) {
             painter.circle_filled(Pos2::new(px, y(w)), 5.0, *col);
             let share = if ftp > 0.0 {
@@ -1222,7 +1349,7 @@ pub fn ftp_history(
     painter.text(
         Pos2::new(inner.left(), inner.bottom() + 4.0),
         Align2::LEFT_TOP,
-        first.format("%d %b %Y").to_string(),
+        crate::text::short_date(first),
         FontId::proportional(11.0),
         Color32::from_gray(140),
     );
@@ -1240,7 +1367,7 @@ pub fn ftp_history(
         let k = entries.iter().rposition(|e| e.date <= day);
         let px = x(day);
         hover_line(painter, px, inner.top(), inner.bottom());
-        let mut lines = vec![(day.format("%-d %B %Y").to_string(), Color32::from_gray(210))];
+        let mut lines = vec![(crate::text::long_date(day), Color32::from_gray(210))];
         match k {
             Some(k) => {
                 let f = entries[k].ftp;
@@ -1269,6 +1396,18 @@ pub fn cadence_colour(live: Option<f32>, target: f32) -> Color32 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_power_line_breaks_where_a_step_was_skipped() {
+        // Seconds 0-9, a skip from 10 s to 120 s, then 120-124 and another
+        // skip to 300 s.
+        let mut p: Vec<(f32, f32)> = (0..10).map(|t| (t as f32 + 0.02, 100.0)).collect();
+        p.extend((0..5).map(|t| (120.0 + t as f32, 150.0)));
+        p.push((300.0, 90.0));
+        let runs: Vec<_> = super::power_runs(&p).map(|r| r.len()).collect();
+        assert_eq!(runs, vec![10, 5, 1]);
+        assert_eq!(super::power_runs(&[]).count(), 0);
+    }
+
     #[test]
     fn axis_times_read_as_times() {
         assert_eq!(super::axis_time(600), "10 min");
@@ -1311,8 +1450,27 @@ mod tests {
         assert_eq!(power_zone(0.88), 2);
         assert_eq!(power_zone(1.0), 3);
         assert_eq!(power_zone(1.5), 5);
+        assert_eq!(power_zone(1.51), 6);
+        // FTP 245: no watt left out, every watt in the zone the ride counts.
+        let zones = power_zone_watts(245.0);
+        assert_eq!(zones[0], (0, Some(137)));
+        assert_eq!(zones[1], (138, Some(186)));
+        assert_eq!(zones[5], (297, Some(369)));
+        assert_eq!(zones[6], (370, None));
+        for ftp in [100.0, 200.0, 245.0, 250.0, 333.0] {
+            let zones = power_zone_watts(ftp);
+            for z in 0..6 {
+                assert_eq!(zones[z].1.unwrap() + 1, zones[z + 1].0);
+            }
+            for (z, (lo, hi)) in zones.into_iter().enumerate() {
+                assert_eq!(power_zone(lo as f32 / ftp), z, "ftp {ftp} zone {z}");
+                if let Some(hi) = hi {
+                    assert_eq!(power_zone(hi as f32 / ftp), z, "ftp {ftp} zone {z}");
+                }
+            }
+        }
         // Same thresholds as the zone colours.
-        for f in [0.3, 0.6, 0.8, 0.95, 1.1, 1.3] {
+        for f in [0.3, 0.6, 0.8, 0.95, 1.1, 1.3, 1.8] {
             assert_eq!(
                 zone_name(f),
                 [
@@ -1321,7 +1479,8 @@ mod tests {
                     "Z3 Tempo",
                     "Z4 Threshold",
                     "Z5 VO2 max",
-                    "Z6 Anaerobic"
+                    "Z6 Anaerobic",
+                    "Z7 Neuromuscular"
                 ][power_zone(f)]
             );
         }

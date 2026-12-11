@@ -64,11 +64,8 @@ impl App {
                             });
                         });
                         side_card(ui, "Days you ride", |ui| {
-                            ui.horizontal_wrapped(|ui| {
-                                for (d, on) in self.plan_cfg.days.iter_mut().enumerate() {
-                                    ui.toggle_value(on, plan::weekday_label(d));
-                                }
-                            });
+                            let days: Vec<_> = (0..7).map(plan::weekday_label).collect();
+                            segmented_many(ui, &mut self.plan_cfg.days, &days);
                             ui.horizontal(|ui| {
                                 ui.label(RichText::new("Long ride on").color(theme::TEXT_DIM));
                                 egui::ComboBox::from_id_salt("plan-long")
@@ -86,25 +83,24 @@ impl App {
                                     });
                             });
                         });
-                        ui.checkbox(&mut self.replace_plan, "Replace what is planned")
+                        checkbox(ui, &mut self.replace_plan, "Replace what is planned")
                             .on_hover_text(
                                 "Workouts planned (and not done) from the start date are \
                                  removed first",
                             );
                         ui.add_space(8.0);
                         let preview = plan::generate(&self.plan_cfg);
-                        let hours: f32 = preview
+                        let secs: f32 = preview
                             .iter()
                             .filter_map(|p| by_id(&p.workout_id))
                             .map(|w| w.duration())
-                            .sum::<f32>()
-                            / 3600.0;
+                            .sum();
                         let weeks = self.plan_cfg.weeks.max(1) as f32;
                         ui.label(
                             RichText::new(format!(
-                                "{} workouts · about {:.1} h a week",
+                                "{} workouts · about {} a week",
                                 preview.len(),
-                                hours / weeks
+                                text::total(secs / weeks)
                             ))
                             .color(theme::TEXT_DIM),
                         );
@@ -202,7 +198,25 @@ impl App {
                 });
             });
             let today = Local::now().date_naive();
-            let detail_h = 190.0;
+            // The day's card fits the busiest day on show (a row for each
+            // workout planned or ride ridden, up to four), so it stays the
+            // same size as you click from day to day.
+            let shown_from = plan::month_grid_start(self.month);
+            let busiest = (0..42)
+                .map(|d| {
+                    let day = shown_from + Duration::days(d);
+                    self.store.plan.iter().filter(|p| p.date == day).count()
+                        + self
+                            .store
+                            .history
+                            .iter()
+                            .filter(|h| h.start.date_naive() == day)
+                            .count()
+                })
+                .max()
+                .unwrap_or(0)
+                .clamp(1, 4);
+            let detail_h = 92.0 + 30.0 * busiest as f32;
             let avail = ui.available_rect_before_wrap();
             let grid = Rect::from_min_max(
                 avail.min,
@@ -284,6 +298,8 @@ impl App {
                         },
                     );
                     let mut yy = r.top() + 22.0;
+                    // Names cut short to fit, shown whole on hover.
+                    let mut cut: Vec<(Rect, String)> = Vec::new();
                     for p in self.store.plan.iter().filter(|p| p.date == date) {
                         let Some(w) = by_id(&p.workout_id) else {
                             continue;
@@ -329,13 +345,7 @@ impl App {
                             );
                             tx += 13.0;
                         }
-                        painter.with_clip_rect(pill).text(
-                            Pos2::new(tx, pill.center().y),
-                            Align2::LEFT_CENTER,
-                            &w.name,
-                            FontId::proportional(11.0),
-                            Color32::BLACK,
-                        );
+                        pill_text(&painter, pill, tx, w.name.clone(), Color32::BLACK, &mut cut);
                         yy += 18.0;
                     }
                     for h in self
@@ -352,18 +362,25 @@ impl App {
                             Vec2::new(r.width() - 8.0, 16.0),
                         );
                         painter.rect_filled(pill, CornerRadius::same(4), Color32::from_gray(80));
-                        painter.with_clip_rect(pill).text(
-                            pill.left_center() + Vec2::new(4.0, 0.0),
-                            Align2::LEFT_CENTER,
+                        // Grey says it was ridden; the name and how far.
+                        pill_text(
+                            &painter,
+                            pill,
+                            pill.left() + 4.0,
                             format!(
-                                "Ridden: {} · {}",
+                                "{} · {}",
                                 h.name,
                                 self.store.settings.units.fmt_distance(h.distance_m, 0)
                             ),
-                            FontId::proportional(11.0),
                             Color32::WHITE,
+                            &mut cut,
                         );
                         yy += 18.0;
+                    }
+                    if let Some(at) = resp.hover_pos() {
+                        if let Some((_, name)) = cut.into_iter().find(|(r, _)| r.contains(at)) {
+                            resp.on_hover_text(name);
+                        }
                     }
                 }
                 let wr = Rect::from_min_size(
@@ -420,37 +437,41 @@ impl App {
                         fixed_value(
                             ui,
                             240.0,
-                            RichText::new(self.sel_day.format("%A %-d %B").to_string())
+                            RichText::new(text::long_date(self.sel_day))
                                 .font(theme::semibold(17.0))
                                 .color(theme::TEXT),
                         );
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.button("Add to this day").clicked() {
+                            // Nothing is chosen until you choose it, so the
+                            // menu never reads as if it were already planned.
+                            let chosen = by_id(&self.add_workout).is_some();
+                            if ui
+                                .add_enabled(chosen, egui::Button::new("Add to this day"))
+                                .on_disabled_hover_text("Choose a workout first")
+                                .clicked()
+                            {
                                 self.store.plan.push(PlannedWorkout {
                                     date: self.sel_day,
-                                    workout_id: self.add_workout.clone(),
+                                    workout_id: std::mem::take(&mut self.add_workout),
                                     done: false,
                                     skipped: false,
                                 });
                                 self.mark_dirty();
                             }
-                            egui::ComboBox::from_id_salt("add-wk")
-                                .width(220.0)
-                                .truncate()
-                                .selected_text(
-                                    by_id(&self.add_workout)
-                                        .map(|w| w.name.clone())
-                                        .unwrap_or_default(),
-                                )
-                                .show_ui(ui, |ui| {
-                                    for w in &lib {
-                                        ui.selectable_value(
-                                            &mut self.add_workout,
-                                            w.id.clone(),
-                                            &w.name,
-                                        );
-                                    }
-                                });
+                            let shown = match by_id(&self.add_workout) {
+                                Some(w) => RichText::new(w.name.clone()),
+                                None => RichText::new("Choose a workout…").color(theme::TEXT_DIM),
+                            };
+                            if let Some(id) = workout_picker(
+                                ui,
+                                "add-wk",
+                                220.0,
+                                shown,
+                                Some(self.add_workout.as_str()),
+                                &lib,
+                            ) {
+                                self.add_workout = id;
+                            }
                         });
                     });
                     ui.add_space(6.0);
@@ -482,7 +503,7 @@ impl App {
                                             w.name.clone(),
                                             format!(
                                                 "{} · {:.0} TSS",
-                                                fmt_dur(w.duration()),
+                                                text::duration(w.duration()),
                                                 w.load().1
                                             ),
                                         ),
@@ -521,13 +542,13 @@ impl App {
                                     {
                                         action = Some((i, "toggle"));
                                     }
-                                    if icon_button(ui, Icon::Left, "", None)
+                                    if icon_button(ui, Icon::Left, "Earlier", None)
                                         .on_hover_text("Move it a day earlier")
                                         .clicked()
                                     {
                                         action = Some((i, "earlier"));
                                     }
-                                    if icon_button(ui, Icon::Right, "", None)
+                                    if icon_button(ui, Icon::Right, "Later", None)
                                         .on_hover_text("Move it a day later")
                                         .clicked()
                                     {
@@ -548,7 +569,7 @@ impl App {
                                     RichText::new(format!(
                                         "Ridden: {} · {} · {} · {:.0} W avg · {:.0} TSS",
                                         h.name,
-                                        fmt_dur(h.secs),
+                                        text::total(h.secs),
                                         self.store.settings.units.fmt_distance(h.distance_m, 1),
                                         h.avg_power,
                                         h.tss
@@ -602,4 +623,27 @@ fn side_card(ui: &mut egui::Ui, title: &str, add: impl FnOnce(&mut egui::Ui)) {
             add(ui);
         });
     ui.add_space(10.0);
+}
+
+/// A chip's text from `x` to its right edge, ending in "…" if it is too
+/// long; a name cut short is kept in `cut` to show whole on hover.
+fn pill_text(
+    painter: &egui::Painter,
+    pill: Rect,
+    x: f32,
+    text: String,
+    colour: Color32,
+    cut: &mut Vec<(Rect, String)>,
+) {
+    let g = super::home_screen::one_line(
+        painter,
+        text.clone(),
+        FontId::proportional(11.0),
+        colour,
+        pill.right() - 4.0 - x,
+    );
+    if g.elided {
+        cut.push((pill, text));
+    }
+    painter.galley(Pos2::new(x, pill.center().y - 0.5 * g.size().y), g, colour);
 }

@@ -53,6 +53,23 @@ float fbm(vec2 p) {
     }
     return s / 0.96875;
 }
+// `fbm(p)` where it comes out above `lo`, else 0 or something else at or
+// below `lo`: summed octave by octave, it stops once the octaves still to
+// come can no longer lift it over `lo`. For a smoothstep starting at `lo`,
+// which gives the same answer either way, for less work.
+float fbm_over(vec2 p, float lo) {
+    float s = 0.0;
+    float a = 0.5;
+    float left = 0.96875;   // the weight of the octaves still to come
+    for (int i = 0; i < 5; i++) {
+        s += a * vnoise(p);
+        p = p * 2.03 + vec2(17.1, 9.2);
+        left -= a;
+        a *= 0.5;
+        if ((s + left) / 0.96875 < lo - 0.001) return 0.0;
+    }
+    return s / 0.96875;
+}
 float fbm3(vec2 p) {
     float s = 0.0;
     float a = 0.5;
@@ -62,6 +79,16 @@ float fbm3(vec2 p) {
         a *= 0.5;
     }
     return s / 0.875;
+}
+float fbm_hash(vec2 p) {
+    float s = 0.0;
+    float a = 0.5;
+    for (int i = 0; i < 5; i++) {
+        s += a * vnoise_hash(p);
+        p = p * 2.03 + vec2(17.1, 9.2);
+        a *= 0.5;
+    }
+    return s / 0.96875;
 }
 float fbm3_hash(vec2 p) {
     float s = 0.0;
@@ -182,11 +209,54 @@ vec3 sky_color(vec3 d) {
     return c;
 }
 
-// Cloud cover (0..1) at a world position on the cloud deck.
+// The colour of the haze seen in direction `d` (a unit vector): the sky
+// low over the horizon that way.
+vec3 haze_sky(vec3 d) {
+    return sky_color(normalize(vec3(d.x, max(d.y, 0.0) * 0.25 + 0.015, d.z)));
+}
+// `haze_sky` worked out once a frame for every way round and up and down
+// (`HAZE_MAP_FS`), read here instead of in every pixel of the haze; or
+// worked out here when there is no map.
+uniform sampler2D u_haze;
+uniform float u_haze_on;
+#ifdef HAZE_VERTEX
+// Worked out at each corner of the triangle instead (`HAZE_VS`).
+in vec3 v_haze;
+#endif
+vec3 haze_color(vec3 d) {
+    if (u_haze_on > 0.0) {
+        float x = abs(d.x) + abs(d.z) > 1.0e-6 ? d.x : 1.0e-6;
+        vec2 uv = vec2(atan(d.z, x) * (0.5 / 3.14159265) + 0.5, d.y * 0.5 + 0.5);
+        return texture(u_haze, uv).rgb;
+    }
+    return haze_sky(d);
+}
+
+// Cloud cover (0..1) at a world position on the cloud deck: the large
+// noise `fbm(q * 0.0009)` with finer noise added, through a smoothstep.
+// The large noise is summed octave by octave, as `fbm` does; the octaves
+// still to come and the finer noise can move it only so far, so once it is
+// sure to be clear sky (or solid cloud) the rest is skipped. The answer is
+// the same, for less work over most of the sky.
 float cloud_cover(vec2 q) {
     q += u_time * vec2(6.0, 2.0);
-    float v = fbm(q * 0.0009) + 0.26 * (fbm3(q * 0.0042 + 7.3) - 0.5);
-    return smoothstep(0.57 - u_clouds * 0.43, 0.8 - u_clouds * 0.33, v);
+    float lo = 0.57 - u_clouds * 0.43;
+    float hi = 0.8 - u_clouds * 0.33;
+    vec2 p = q * 0.0009;
+    float s = 0.0;
+    float a = 0.5;
+    float left = 0.96875;   // the weight of the octaves still to come
+    for (int i = 0; i < 5; i++) {
+        s += a * vnoise(p);
+        p = p * 2.03 + vec2(17.1, 9.2);
+        left -= a;
+        a *= 0.5;
+        // The finer noise adds at most 0.13 either way.
+        if ((s + left) / 0.96875 + 0.131 < lo) return 0.0;
+        if (s / 0.96875 - 0.131 > hi) return 1.0;
+    }
+    float v = s / 0.96875 + 0.26 * (fbm3(q * 0.0042 + 7.3) - 0.5);
+    return smoothstep(lo, hi, v);
 }
 // How much sun gets through the cloud deck at `q` (from `cloud_q`).
 float cloud_light(vec2 q) {
@@ -336,8 +406,11 @@ float fog_amount(vec3 p) {
 vec3 apply_fog(vec3 col, vec3 p) {
     vec3 v = p - u_cam;
     float dist = length(v);
-    vec3 d = v / max(dist, 0.001);
-    vec3 fc = sky_color(normalize(vec3(d.x, max(d.y, 0.0) * 0.25 + 0.015, d.z)));
+#ifdef HAZE_VERTEX
+    vec3 fc = v_haze;
+#else
+    vec3 fc = haze_color(v / max(dist, 0.001));
+#endif
     return mix(col, fc, clamp(fog_amount(p), 0.0, 1.0));
 }
 // Bike headlight: a forward cone from just in front of the rider.
@@ -422,7 +495,7 @@ void main() {
         if (u_stars > 0.0) {
             // The Milky Way: a faint, dusty band of light across the sky.
             float band = exp(-pow(dot(d, normalize(vec3(0.5, 0.45, -0.74))) * 4.0, 2.0));
-            float dust = fbm(vec2(atan(d.x, d.z) * 6.0, d.y * 9.0));
+            float dust = fbm_hash(vec2(atan(d.x, d.z) * 6.0, d.y * 9.0));
             c += vec3(0.5, 0.56, 0.75) * band * (0.35 + 0.9 * dust * dust) * 0.035 * u_stars * rise;
             float st = star_layer(d, 150.0, 0.982) * 1.6 + star_layer(d, 310.0, 0.975 - 0.02 * band) * 0.55;
             vec3 tint = mix(vec3(1.0, 0.85, 0.7), vec3(0.75, 0.86, 1.0), hash12(floor(d.xz * 400.0)));
@@ -436,7 +509,7 @@ void main() {
             float r = length(m);
             if (s > 0.0 && r < 1.0) {
                 float limb = sqrt(max(1.0 - r * r, 0.0));
-                float maria = smoothstep(0.42, 0.62, fbm(m * 2.3 + 4.0));
+                float maria = smoothstep(0.42, 0.62, fbm_hash(m * 2.3 + 4.0));
                 c += u_disk * (0.55 + 0.45 * limb) * (1.0 - 0.45 * maria) * smoothstep(1.0, 0.94, r);
             }
             c += u_disk * 0.06 * pow(max(s, 0.0), 900.0);
@@ -447,10 +520,13 @@ void main() {
         float t = 1400.0 / max(d.y, 0.02);
         vec2 q = world_xz(u_cam + d * t);
         float far = exp(-t * 0.00007) * smoothstep(0.0, 0.07, d.y);
-        // Thin, high cirrus.
-        float ci = fbm(vec2(q.x * 0.00011, q.y * 0.00042) + u_time * 0.0015);
-        ci = smoothstep(0.5, 0.95, ci) * 0.4 * (1.0 - u_clouds) * far;
-        c = mix(c, u_cloud_lit * 0.8 + c * 0.25, ci);
+        // Thin, high cirrus (none under a full cover of cloud).
+        float ci_most = 0.4 * (1.0 - u_clouds) * far;
+        if (ci_most > 0.0) {
+            float ci = fbm_over(vec2(q.x * 0.00011, q.y * 0.00042) + u_time * 0.0015, 0.5);
+            ci = smoothstep(0.5, 0.95, ci) * ci_most;
+            c = mix(c, u_cloud_lit * 0.8 + c * 0.25, ci);
+        }
         float cov = cloud_cover(q);
         if (cov > 0.0) {
             // More cloud between here and the sun means a darker underside.
@@ -469,6 +545,20 @@ void main() {
 }
 "#;
 
+/// The haze's colour worked out at each vertex (after `NOISE` and `LIGHT`
+/// in a vertex shader; `HAZE_VERTEX` in its fragment shader reads it), for
+/// what is drawn in triangles small on the screen where the haze is thick:
+/// the haze changes too slowly across one to tell, and every pixel is
+/// spared the work.
+pub const HAZE_VS: &str = r#"
+#define HAZE_OUT
+out vec3 v_haze;
+void haze_out(vec3 p) {
+    vec3 v = p - u_cam;
+    v_haze = haze_sky(v / max(length(v), 0.001));
+}
+"#;
+
 pub const TERRAIN_VS: &str = r#"
 in vec3 a_pos;
 in vec3 a_nrm;
@@ -484,6 +574,9 @@ void main() {
     v_nrm = a_nrm;
     v_dist = a_dist;
     v_forest = a_forest;
+#ifdef HAZE_OUT
+    haze_out(a_pos);
+#endif
     gl_Position = u_vp * vec4(a_pos, 1.0);
 }
 "#;
@@ -711,7 +804,54 @@ out vec2 v_uv;
 void main() {
     v_pos = a_pos;
     v_uv = a_uv;
+#ifdef HAZE_OUT
+    haze_out(a_pos);
+#endif
     gl_Position = u_vp * vec4(a_pos, 1.0);
+}
+"#;
+
+/// The road's slowly changing noise, worked out once for the road near
+/// the rider (`ROAD_MAP_FS`) instead of in every pixel, every frame (after
+/// `NOISE` and `GROUND_MAP`). The map is laid along the road, across it
+/// (`u`) and along it (`v`, metres along the route), and wraps round along
+/// it: as the rider moves on, only the road newly ahead is worked out.
+pub const ROAD_MAP: &str = r#"
+const float ROAD_MAP_U = 6.0;        // across: -6 m to 6 m
+const float ROAD_MAP_PER_U = 32.0;   // texels a metre across
+const float ROAD_MAP_PER_M = 8.0;    // texels a metre along
+const float ROAD_MAP_ROWS = 2048.0;  // 256 m along
+uniform sampler2D u_road_a;
+uniform sampler2D u_road_b;
+// Where along the road the map holds (from, to), or from past to.
+uniform vec2 u_road_win;
+vec2 road_map_at(float u, float v) {
+    return vec2((u + ROAD_MAP_U) / (2.0 * ROAD_MAP_U), v * ROAD_MAP_PER_M / ROAD_MAP_ROWS);
+}
+bool road_mapped(float v) {
+    return v >= u_road_win.x && v < u_road_win.y;
+}
+"#;
+
+/// Fills the road map's rows (see `ROAD_MAP`): the coarse octaves of the
+/// tarmac's grain and of its repair patches, the patches' finest two, how
+/// worn the road is, and the noise its cracks follow, each exactly as the
+/// road shader works them out.
+pub const ROAD_MAP_FS: &str = r#"
+// The first row of the window, counted from the start of the route.
+uniform float u_g0;
+layout(location = 0) out vec4 o_a;
+layout(location = 1) out vec4 o_b;
+void main() {
+    float c = floor(gl_FragCoord.x);
+    float r = floor(gl_FragCoord.y);
+    float g = u_g0 + mod(r - mod(u_g0, ROAD_MAP_ROWS), ROAD_MAP_ROWS);
+    float u = (c + 0.5) / ROAD_MAP_PER_U - ROAD_MAP_U;
+    float v = (g + 0.5) / ROAD_MAP_PER_M;
+    vec2 gq = vec2(u * 1.5, v * 0.4);
+    vec2 pq = vec2(u * 0.25, v * 0.04) + 3.0;
+    o_a = vec4(fbm3(gq), fbm3(pq), fbm_fine(pq), fbm3(vec2(u * 0.1, v * 0.02)));
+    o_b = vec4(fbm3_hash(vec2(u * 0.9, v * 0.22) + 21.0), 0.0, 0.0, 1.0);
 }
 "#;
 
@@ -739,21 +879,43 @@ void main() {
     // The finest two octaves of the road's noise fade out with distance,
     // where they are smaller than a pixel (see `fbm_fine`).
     vec2 gq = vec2(u * 1.5, v * 0.4);
-    float g = (fbm3(gq) * 0.875 + (detail > 0.0 ? mix(0.046875, fbm_fine(gq), detail) : 0.046875)) / 0.96875;
+    vec2 pq = vec2(u * 0.25, v * 0.04) + 3.0;
+    // The coarse noise from the road map near the rider (`ROAD_MAP`).
+    bool mapped = road_mapped(v);
+    vec2 mt = road_map_at(u, v);
+    vec4 rm = vec4(0.0);
+    if (mapped) {
+        rm = textureLod(u_road_a, mt, 0.0);
+    } else {
+        rm.r = fbm3(gq);
+        rm.g = fbm3(pq);
+    }
+    float g = (rm.r * 0.875 + (detail > 0.0 ? mix(0.046875, fbm_fine(gq), detail) : 0.046875)) / 0.96875;
     float fine = mix(0.5, vnoise(vec2(u, v) * 14.0), detail);
     // Stone chips in the tarmac.
     float chips = mix(0.5, vnoise(vec2(u, v) * 42.0), near);
     vec3 asphalt = vec3(0.03, 0.032, 0.036) * (0.76 + 0.3 * g + 0.16 * fine + 0.2 * (chips - 0.5));
     // Polished wheel tracks, darker repair patches and tar-filled cracks.
     asphalt *= 1.0 - 0.16 * exp(-pow((a - 1.6) / 0.4, 2.0));
-    vec2 pq = vec2(u * 0.25, v * 0.04) + 3.0;
-    float patches = (fbm3(pq) * 0.875 + (detail > 0.0 ? mix(0.046875, fbm_fine(pq), detail) : 0.046875)) / 0.96875;
+    float pfine = 0.046875;
+    if (detail > 0.0) {
+        if (!mapped) rm.b = fbm_fine(pq);
+        pfine = mix(0.046875, rm.b, detail);
+    }
+    float patches = (rm.g * 0.875 + pfine) / 0.96875;
     asphalt = mix(asphalt, asphalt * 0.62, smoothstep(0.66, 0.7, patches));
     // Cracks only show close by, and only in stretches of worn road.
     if (detail > 0.0) {
-        float worn = smoothstep(0.52, 0.7, fbm3(vec2(u * 0.1, v * 0.02)));
+        if (!mapped) rm.a = fbm3(vec2(u * 0.1, v * 0.02));
+        float worn = smoothstep(0.52, 0.7, rm.a);
         if (worn > 0.0) {
-            float crack = abs(fbm3_hash(vec2(u * 0.9, v * 0.22) + 21.0) - 0.5);
+            float cn;
+            if (mapped) {
+                cn = textureLod(u_road_b, mt, 0.0).r;
+            } else {
+                cn = fbm3_hash(vec2(u * 0.9, v * 0.22) + 21.0);
+            }
+            float crack = abs(cn - 0.5);
             asphalt *= 1.0 - 0.45 * (1.0 - smoothstep(0.0, 0.0045, crack)) * detail * worn;
         }
     }
@@ -1075,6 +1237,9 @@ void main() {
 #ifdef LOD_FADE
     v_lod = i_lod;
 #endif
+#ifdef HAZE_OUT
+    haze_out(v_pos);
+#endif
     gl_Position = u_vp * vec4(v_pos, 1.0);
 }
 "#;
@@ -1193,6 +1358,9 @@ void main() {
                  a_col.r < 0.0 && slot == 0 ? -a_col.r : 0.0);
     v_mat = a_mat;
     v_h = 0.5;
+#ifdef HAZE_OUT
+    haze_out(v_pos);
+#endif
     gl_Position = u_vp * p;
 }
 "#;
@@ -1290,9 +1458,13 @@ void main() {
 }
 "#;
 
-pub const GRASS_VS: &str = r#"
-in vec3 a_pos;
-in vec3 a_col;
+/// The tuft pass: once a frame, for each tuft (drawn as a point, nothing
+/// rasterised, the results captured by transform feedback), where it grows
+/// this frame, how big, its angle, how far the wind bends it and its
+/// colour. A tuft out of view, or too small to see, gets size 0 and
+/// `GRASS_VS` puts all its vertices outside the view. Before this pass,
+/// every one of a tuft's 54 to 84 vertices worked all this out again.
+pub const GRASS_TUFT_VS: &str = r#"
 in vec4 i_seed;   // position in the patch (2), rotation, random
 uniform mat4 u_vp;
 uniform vec3 u_cam;
@@ -1306,10 +1478,9 @@ uniform float u_gust;
 uniform vec2 u_shift;   // the terrain window's origin, modulo the patch
 uniform vec2 u_lap;     // ... and in whole patches
 uniform float u_outer;  // 0: the dense patch; 1: the sparse grass around and under it
-out vec3 v_col;
-out vec3 v_pos;
-out vec3 v_base;
-out float v_h;
+out vec4 t_base;   // the tuft's foot, and its size (0: not drawn)
+out vec4 t_turn;   // cosine and sine of its angle, its bend in the wind, random
+out vec4 t_blade;  // the colour of its blades
 
 vec4 ground(vec2 xz) {
     vec2 g = vec2(xz.x + u_hmap.x, u_hmap.x - xz.y) / u_hmap.y;
@@ -1321,6 +1492,13 @@ vec4 ground(vec2 xz) {
     vec4 c = texelFetch(u_height, i + ivec2(0, 1), 0);
     vec4 d = texelFetch(u_height, i + ivec2(1, 1), 0);
     return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+
+// Whether a sphere is at least partly inside the plane `row3 + k * row`
+// of the view (clip space: -w <= x, y, z and x, y <= w).
+bool inside(vec4 rowk, vec4 row3, float k, vec3 c, float r) {
+    vec4 pl = row3 + k * rowk;
+    return dot(pl, vec4(c, 1.0)) >= -r * length(pl.xyz);
 }
 
 void main() {
@@ -1364,8 +1542,7 @@ void main() {
     size *= 1.0 - 0.6 * smoothstep(0.2, 0.7, g.z);
     // Beside the road the ground rises to meet the tarmac.
     float y = g.x + 0.27 * (1.0 - smoothstep(4.6, 5.8, g.y)) - 0.03;
-    float c = cos(i_seed.z + again * 6.2832);
-    float s = sin(i_seed.z + again * 6.2832);
+    float turn = i_seed.z + again * 6.2832;
     vec2 w = vec2(xz.x + u_origin.x, -xz.y + u_origin.y);
     // The meadow's colour noise, from the ground map where there is one.
     vec3 gm;
@@ -1374,8 +1551,6 @@ void main() {
     size *= 1.0 - 0.93 * smoothstep(u_snow - 45.0, u_snow - 5.0, g.x + n1 * 90.0);
     // Little grows on the scree below the snow line.
     size *= 1.0 - 0.85 * smoothstep(u_snow - 210.0, u_snow - 110.0, g.x + n1 * 70.0);
-    vec3 p = a_pos * vec3(0.5, 0.42, 0.5) * vec3(1.0, size, 1.0);
-    p = vec3(c * p.x + s * p.z, p.y, -s * p.x + c * p.z);
     // Wind runs across the meadow in waves.
     // Gusts sweep across the meadow: the grass leans with them and waves
     // harder, then settles.
@@ -1384,7 +1559,63 @@ void main() {
         * (sin(u_time * 1.7 + w.x * 0.21 + w.y * 0.13 + 0.8 * sin(u_time * 0.11 + w.x * 0.05))
            + 0.6 * sin(u_time * 2.9 + w.x * 0.47 - w.y * 0.31 + rnd * 6.0))
         + 1.2 * gust;
-    float bend = a_pos.y * a_pos.y * (0.07 + 0.09 * u_gust) * wave;
+    float sway = (0.07 + 0.09 * u_gust) * wave;
+    vec3 base = vec3(xz.x, y, xz.y);
+    // Out of view? A tuft reaches at most 0.4 m sideways (`grass_tuft`'s
+    // 0.8 at most, halved) plus its bend (at most 1.9^2 times the sway,
+    // along (1, 0.6)), and up 0.42 times 1.9 times its size (see the test
+    // `grass_tufts_fit_their_bounds`).
+    float r = 0.5 + 0.8 * size + 4.3 * abs(sway);
+    vec4 r0 = vec4(u_vp[0][0], u_vp[1][0], u_vp[2][0], u_vp[3][0]);
+    vec4 r1 = vec4(u_vp[0][1], u_vp[1][1], u_vp[2][1], u_vp[3][1]);
+    vec4 r2 = vec4(u_vp[0][2], u_vp[1][2], u_vp[2][2], u_vp[3][2]);
+    vec4 r3 = vec4(u_vp[0][3], u_vp[1][3], u_vp[2][3], u_vp[3][3]);
+    bool seen = inside(r0, r3, 1.0, base, r) && inside(r0, r3, -1.0, base, r)
+        && inside(r1, r3, 1.0, base, r) && inside(r1, r3, -1.0, base, r)
+        && inside(r2, r3, 1.0, base, r);
+    t_base = vec4(base, seen && size > 0.01 ? size : 0.0);
+    t_turn = vec4(cos(turn), sin(turn), sway, rnd);
+    t_blade = vec4(grass_albedo(n1) * (0.8 + 0.4 * vnoise(w * 0.11)) * (0.82 + 0.36 * rnd), 0.0);
+}
+"#;
+
+/// Nothing is drawn in the tuft pass (`GRASS_TUFT_VS`).
+pub const GRASS_TUFT_FS: &str = r#"
+out vec4 frag;
+void main() {
+    frag = vec4(0.0);
+}
+"#;
+
+pub const GRASS_VS: &str = r#"
+in vec3 a_pos;
+in vec3 a_col;
+in vec4 i_base;   // from the tuft pass (`GRASS_TUFT_VS`)
+in vec4 i_turn;
+in vec4 i_blade;
+uniform mat4 u_vp;
+out vec3 v_col;
+out vec3 v_pos;
+out vec3 v_base;
+out float v_h;
+
+void main() {
+    float size = i_base.w;
+    if (size <= 0.0) {
+        // Out of view or too small to see: outside the view, so its
+        // triangles are dropped before anything is drawn.
+        v_col = vec3(0.0);
+        v_pos = vec3(0.0);
+        v_base = vec3(0.0);
+        v_h = 0.0;
+        gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+        return;
+    }
+    vec3 p = a_pos * vec3(0.5, 0.42, 0.5) * vec3(1.0, size, 1.0);
+    float c = i_turn.x;
+    float s = i_turn.y;
+    p = vec3(c * p.x + s * p.z, p.y, -s * p.x + c * p.z);
+    float bend = a_pos.y * a_pos.y * i_turn.z;
     p.x += bend;
     p.z += bend * 0.6;
     // A blade leaning over keeps its length, so its tip comes down rather
@@ -1392,11 +1623,12 @@ void main() {
     // seem to rise and fall as gusts passed).
     float lean = bend * 1.17;
     p.y /= sqrt(1.0 + lean * lean / max(p.y * p.y, 0.0004));
-    vec3 base = vec3(xz.x, y, xz.y);
+    vec3 base = i_base.xyz;
     v_base = base + vec3(0.0, 0.08, 0.0);
-    v_pos = base + (size > 0.01 ? p : vec3(0.0));
+    v_pos = base + p;
     v_h = a_pos.y;
-    vec3 blade = grass_albedo(n1) * (0.8 + 0.4 * vnoise(w * 0.11)) * (0.82 + 0.36 * rnd);
+    float rnd = i_turn.w;
+    vec3 blade = i_blade.rgb;
     if (a_col.r < -1.5) {
         // Flower heads: the kind is chosen per tuft.
         v_col = rnd < 0.3 ? vec3(0.6, 0.59, 0.55) : (rnd < 0.58 ? vec3(0.62, 0.43, 0.03) : (rnd < 0.82 ? vec3(0.33, 0.16, 0.5) : vec3(0.55, 0.05, 0.035)));
@@ -1500,9 +1732,9 @@ void main() {
     // Ripples flatten out with distance so the far water stays calm.
     float calm = 1.0 / (1.0 + dist * 0.004);
     float swell = mix(0.7, 1.6, u_sea);
-    vec2 g = vec2(fbm(w * 0.07 + vec2(u_time * 0.07, 0.0)), fbm(w * 0.07 + vec2(7.0, -u_time * 0.06))) - 0.5;
-    g += 0.55 * (vec2(vnoise(w * 0.55 + u_time * 0.45), vnoise(w * 0.55 - u_time * 0.4 + 3.0)) - 0.5);
-    g += 0.3 * (vec2(vnoise(w * 2.3 - u_time * 0.9), vnoise(w * 2.3 + u_time * 0.8 + 5.0)) - 0.5) * calm;
+    vec2 g = vec2(fbm_hash(w * 0.07 + vec2(u_time * 0.07, 0.0)), fbm_hash(w * 0.07 + vec2(7.0, -u_time * 0.06))) - 0.5;
+    g += 0.55 * (vec2(vnoise_hash(w * 0.55 + u_time * 0.45), vnoise_hash(w * 0.55 - u_time * 0.4 + 3.0)) - 0.5);
+    g += 0.3 * (vec2(vnoise_hash(w * 2.3 - u_time * 0.9), vnoise_hash(w * 2.3 + u_time * 0.8 + 5.0)) - 0.5) * calm;
     // Long swell rolling in from the open sea.
     g += u_sea * 0.25 * vec2(cos(dot(w, vec2(0.05, 0.03)) + u_time * 0.8), cos(dot(w, vec2(-0.03, 0.06)) + u_time * 0.6));
     vec3 n = normalize(vec3(g.x * 0.3 * swell, 1.0, g.y * 0.3 * swell));
@@ -1520,15 +1752,23 @@ void main() {
         vec3 rbed = behind(ruv);
         if (rbed.y > v_pos.y) { ruv = uv; rbed = bed; }
         float thick = length(rbed - v_pos);
-        vec3 seen = texture(u_scene, ruv).rgb;
-        // Shallows are clear and turquoise; depth swallows the light.
-        vec3 shallow = seen * mix(vec3(1.0), vec3(0.55, 0.9, 0.85), clamp(thick * 0.5, 0.0, 1.0));
-        body = mix(shallow, body, 1.0 - exp(-thick * mix(0.35, 0.22, u_sea)));
-        // Foam where waves meet the shore.
-        float lap = sin(depth * 5.0 - u_time * 1.6 + fbm3(w * 0.2) * 6.0) * 0.5 + 0.5;
-        foam = (1.0 - smoothstep(0.0, 0.5 + 0.9 * u_sea, depth)) * (0.35 + 0.65 * lap);
-        foam += u_sea * (1.0 - smoothstep(0.0, 2.6, depth)) * smoothstep(0.55, 0.8, vnoise(w * 0.9 + u_time * 0.3)) * 0.6;
-        foam = clamp(foam, 0.0, 1.0) * smoothstep(0.0, 0.06, depth);
+        // Shallows are clear and turquoise; depth swallows the light. Where
+        // less than a ten-thousandth of what lies beneath gets through
+        // (most of the water seen), it is not read.
+        float murk = 1.0 - exp(-thick * mix(0.35, 0.22, u_sea));
+        if (murk < 0.9999) {
+            vec3 seen = texture(u_scene, ruv).rgb;
+            vec3 shallow = seen * mix(vec3(1.0), vec3(0.55, 0.9, 0.85), clamp(thick * 0.5, 0.0, 1.0));
+            body = mix(shallow, body, murk);
+        }
+        // Foam where waves meet the shore: none further out than it reaches
+        // (1.4 m deep on a lake, 2.6 m on the sea), so nothing to work out.
+        if (depth < max(0.5 + 0.9 * u_sea, 2.6 * u_sea)) {
+            float lap = sin(depth * 5.0 - u_time * 1.6 + fbm3_hash(w * 0.2) * 6.0) * 0.5 + 0.5;
+            foam = (1.0 - smoothstep(0.0, 0.5 + 0.9 * u_sea, depth)) * (0.35 + 0.65 * lap);
+            foam += u_sea * (1.0 - smoothstep(0.0, 2.6, depth)) * smoothstep(0.55, 0.8, vnoise_hash(w * 0.9 + u_time * 0.3)) * 0.6;
+            foam = clamp(foam, 0.0, 1.0) * smoothstep(0.0, 0.06, depth);
+        }
     }
     vec3 r = reflect(vdir, n);
     r.y = abs(r.y);
@@ -1588,7 +1828,7 @@ vec3 mountain_haze(vec3 col, vec3 p) {
     float density = u_fog * exp(-max(p.y - u_cam.y + 30.0, 0.0) * u_fog_falloff);
     float low = 1.0 - exp(-(dist - v_beyond * 0.85) * density);
     float air = 1.0 - exp(-v_beyond * 3.5e-5);
-    vec3 fc = sky_color(normalize(vec3(d.x, max(d.y, 0.0) * 0.25 + 0.015, d.z)));
+    vec3 fc = haze_color(d);
     return mix(col, fc, clamp(1.0 - (1.0 - low) * (1.0 - air), 0.0, 1.0));
 }
 void main() {
@@ -1624,6 +1864,20 @@ in vec2 v_uv;
 out vec4 frag;
 void main() {
     frag = vec4(cloud_light(u_cloud_box.xy + (v_uv * 2.0 - 1.0) * u_cloud_box.z));
+}
+"#;
+
+/// Fills the haze map (`haze_color`, after `LIGHT`): each texel the
+/// direction it stands for, all the way round (across) and from straight
+/// down to straight up (up the map), worked out exactly at its centre.
+pub const HAZE_MAP_FS: &str = r#"
+in vec2 v_uv;
+out vec4 frag;
+void main() {
+    float a = (v_uv.x - 0.5) * 2.0 * 3.14159265;
+    float y = clamp(v_uv.y * 2.0 - 1.0, -1.0, 1.0);
+    float r = sqrt(max(1.0 - y * y, 0.0));
+    frag = vec4(haze_sky(vec3(cos(a) * r, y, sin(a) * r)), 1.0);
 }
 "#;
 
@@ -1732,8 +1986,53 @@ void main() {
 }
 "#;
 
-/// Final pass: bloom, light shafts, frosted glass behind the HUD, exposure,
-/// tonemapping, grading, vignette and dither.
+/// Texels along each side of the grade table (`GRADE_LUT_FS`).
+pub const GRADE_LUT_SIZE: i32 = 33;
+
+/// The final colour pass's tonemap and grade (`grade` in `COMPOSITE_FS`)
+/// worked out ahead for a 33 x 33 x 33 grid of colours, one slice (blue)
+/// per draw: the composite then looks each pixel's colour up in it instead
+/// of working the curves out. The grid is spaced by `sqrt(c / (c + 0.5))`
+/// (`grade_coord`), even in what the eye sees, so the table matches the
+/// curves to within a fifth of a screen level.
+/// Follows `GRADE`.
+pub const GRADE_LUT_FS: &str = r#"
+uniform float u_slice;
+out vec4 frag;
+void main() {
+    vec3 s = vec3(floor(gl_FragCoord.xy), u_slice) / 32.0;
+    // `grade_coord` the other way; the top of the grid stands for the
+    // brightest colours (some 12 000 times white, where the curve is flat).
+    s = min(s, vec3(0.99998));
+    vec3 c = 0.5 * s * s / (1.0 - s * s);
+    frag = vec4(grade(c), 1.0);
+}
+"#;
+
+/// The tonemap and grade: from the scene's light (exposure applied) to
+/// the screen's colour, before the vignette and the glass.
+pub const GRADE: &str = r#"
+uniform float u_desat;
+uniform vec3 u_grade;       // contrast, saturation, vignette
+uniform vec3 u_tint_shadow;
+uniform vec3 u_tint_light;
+vec3 aces(vec3 c) {
+    return (c * (2.51 * c + 0.03)) / (c * (2.43 * c + 0.59) + 0.14);
+}
+vec3 grade(vec3 c) {
+    c = mix(c, vec3(dot(c, vec3(0.3, 0.6, 0.1))), u_desat);
+    c = aces(c);
+    c = pow(clamp(c, 0.0, 1.0), vec3(1.0 / 2.2));
+    // A gentle S-curve, a little more colour, split toning.
+    float l = dot(c, vec3(0.299, 0.587, 0.114));
+    c = mix(vec3(l), c, u_grade.y);
+    c = mix(c, c * c * (3.0 - 2.0 * c), u_grade.x);
+    return c * mix(u_tint_shadow, u_tint_light, smoothstep(0.0, 0.8, l));
+}
+"#;
+
+/// Final pass (follows `GRADE`): bloom, light shafts, frosted glass behind
+/// the HUD, exposure, tonemapping, grading, vignette and dither.
 pub const COMPOSITE_FS: &str = r#"
 uniform sampler2D u_scene;
 uniform sampler2D u_bloom;
@@ -1741,19 +2040,17 @@ uniform sampler2D u_blur;
 uniform sampler2D u_rays;
 uniform float u_hdr;
 uniform float u_exposure;
-uniform float u_desat;
 uniform float u_bloom_k;
 uniform vec3 u_ray_col;
 uniform vec2 u_res;
-uniform vec3 u_grade;       // contrast, saturation, vignette
-uniform vec3 u_tint_shadow;
-uniform vec3 u_tint_light;
 uniform float u_time;
 uniform int u_glass_n;
 uniform vec4 u_glass[16];   // x, y, width, height in pixels from the top left
 uniform float u_glass_r[16];
 uniform vec2 u_scene_texel; // 1 / the scene's size in pixels
 uniform float u_upscale;    // 1 when the scene was drawn smaller than the screen
+uniform sampler3D u_lut;    // `grade` worked out ahead (`GRADE_LUT_FS`)
+uniform float u_lut_on;
 in vec2 v_uv;
 out vec4 frag;
 
@@ -1802,8 +2099,11 @@ vec3 upscaled(vec2 uv) {
 
 float ign(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
 
-vec3 aces(vec3 c) {
-    return (c * (2.51 * c + 0.03)) / (c * (2.43 * c + 0.59) + 0.14);
+// Where colour `c` falls in the grade table, as a texture coordinate on
+// its 33 texel centres.
+vec3 grade_coord(vec3 c) {
+    vec3 s = sqrt(c) * inversesqrt(c + 0.5);
+    return s * (32.0 / 33.0) + 0.5 / 33.0;
 }
 
 void main() {
@@ -1816,27 +2116,37 @@ void main() {
         if (i >= u_glass_n) break;
         vec4 g = u_glass[i];
         vec2 half_size = g.zw * 0.5;
-        vec2 q = abs(px - (g.xy + half_size)) - half_size + u_glass_r[i];
+        vec2 d = abs(px - (g.xy + half_size)) - half_size;
+        // Half a pixel or more outside the panel's box, the rounded panel
+        // (which lies inside it) adds nothing: skip the rest, as for most
+        // of the screen.
+        if (max(d.x, d.y) >= 0.5) continue;
+        vec2 q = d + u_glass_r[i];
         float sd = length(max(q, vec2(0.0))) + min(max(q.x, q.y), 0.0) - u_glass_r[i];
         glass = max(glass, 1.0 - smoothstep(-1.0, 0.5, sd));
     }
     if (glass > 0.0) c = mix(c, texture(u_blur, v_uv).rgb, glass);
     if (u_hdr > 0.5) {
         c = mix(c, bloom, u_bloom_k * (1.0 - 0.6 * glass));
-        float rays = texture(u_rays, v_uv).r;
-        c += u_ray_col * rays * (1.0 - 0.5 * glass);
-        c *= u_exposure;
-        c = mix(c, vec3(dot(c, vec3(0.3, 0.6, 0.1))), u_desat);
-        c = aces(c);
-        c = pow(clamp(c, 0.0, 1.0), vec3(1.0 / 2.2));
+        // No shafts (the sun out of sight): their buffer is black.
+        if (u_ray_col != vec3(0.0)) {
+            float rays = texture(u_rays, v_uv).r;
+            c += u_ray_col * rays * (1.0 - 0.5 * glass);
+        }
+        c = max(c * u_exposure, vec3(0.0));
+        if (u_lut_on > 0.5) {
+            c = texture(u_lut, grade_coord(c)).rgb;
+        } else {
+            c = grade(c);
+        }
     } else {
         c = mix(c, max(c, bloom), 0.25 * (1.0 - glass));
+        // Grade: a gentle S-curve, a little more colour, split toning.
+        float l = dot(c, vec3(0.299, 0.587, 0.114));
+        c = mix(vec3(l), c, u_grade.y);
+        c = mix(c, c * c * (3.0 - 2.0 * c), u_grade.x);
+        c *= mix(u_tint_shadow, u_tint_light, smoothstep(0.0, 0.8, l));
     }
-    // Grade: a gentle S-curve, a little more colour, split toning.
-    float l = dot(c, vec3(0.299, 0.587, 0.114));
-    c = mix(vec3(l), c, u_grade.y);
-    c = mix(c, c * c * (3.0 - 2.0 * c), u_grade.x);
-    c *= mix(u_tint_shadow, u_tint_light, smoothstep(0.0, 0.8, l));
     vec2 vg = v_uv - 0.5;
     c *= 1.0 - u_grade.z * smoothstep(0.25, 1.1, dot(vg, vg) * 2.2);
     // The glass darkens what is behind it so text stays readable.

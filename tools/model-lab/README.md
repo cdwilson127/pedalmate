@@ -11,6 +11,10 @@ It runs the app's own model code: `src/gfx/math.rs`, `mesh.rs` and `body.rs`
 are compiled as they are to WebAssembly, so the page shows exactly the
 shapes and poses the app draws (with simpler lighting).
 
+The Stone wall's distance slider shows each piece as the app draws it from
+there: the full wall, then the far wall (`stone_wall_far`) from 300 m;
+**Stone wall (far)** shows the far wall at any distance.
+
 The **Ride** tab rides 1.6 km of road with grass and trees, using the app's
 own grass and tree vertex shaders (taken from `src/gfx/shaders.rs` when the
 page is built) and moving the terrain window on as the app does, so how the

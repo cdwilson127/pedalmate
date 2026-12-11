@@ -191,6 +191,7 @@ fn reference(g: Gear) -> Physics {
         trainer_speed: false,
         drafting: false,
         flat_workouts: false,
+        ease_low_cadence: false,
     }
     .with_gear(g)
 }
@@ -433,6 +434,7 @@ mod tests {
             trainer_speed: false,
             drafting: false,
             flat_workouts: false,
+            ease_low_cadence: false,
         }
     }
 

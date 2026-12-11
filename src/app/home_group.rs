@@ -81,7 +81,7 @@ pub(super) fn code_state(text: &str) -> CodeState {
     }
 }
 
-/// A workout's first step in words, with its target: "5m at 150 W (60% FTP)".
+/// A workout's first step in words, with its target: "5 min at 150 W (60% FTP)".
 pub(super) fn first_step(w: &Workout, ftp: f32) -> String {
     let Some(s) = w.segments().first().copied() else {
         return "No steps".into();
@@ -90,7 +90,7 @@ pub(super) fn first_step(w: &Workout, ftp: f32) -> String {
 }
 
 fn step_line(s: &Segment, ftp: f32) -> String {
-    let dur = fmt_dur(s.secs);
+    let dur = crate::text::duration(s.secs);
     if s.free {
         return format!("{dur} free ride");
     }
@@ -576,7 +576,8 @@ impl App {
                 .selected_text(workout.name.clone())
                 .show_ui(ui, |ui| {
                     for l in &library {
-                        let label = format!("{}  ·  {}", l.name, fmt_dur(l.duration()));
+                        let label =
+                            format!("{}  ·  {}", l.name, crate::text::duration(l.duration()));
                         if ui.selectable_label(l.id == workout.id, label).clicked() {
                             pick = Some(l.id.clone());
                         }
@@ -589,7 +590,7 @@ impl App {
             ui.label(
                 RichText::new(format!(
                     "{} · {}",
-                    fmt_dur(workout.duration()),
+                    crate::text::duration(workout.duration()),
                     workout.category.label()
                 ))
                 .color(theme::TEXT_DIM),
@@ -890,16 +891,22 @@ mod tests {
         };
         assert_eq!(
             step_line(&seg(0.6, 0.6, false, None), 250.0),
-            "5m at 150 W (60% FTP)"
+            "5 min at 150 W (60% FTP)"
         );
         assert_eq!(
             step_line(&seg(0.5, 0.75, false, Some(90.0)), 200.0),
-            "5m from 100 to 150 W · 90 rpm"
+            "5 min from 100 to 150 W · 90 rpm"
         );
-        assert_eq!(step_line(&seg(0.0, 0.0, true, None), 200.0), "5m free ride");
+        assert_eq!(
+            step_line(&seg(0.0, 0.0, true, None), 200.0),
+            "5 min free ride"
+        );
         // And a real workout names its first step.
         let w = workout::builtin().into_iter().next().unwrap();
         let line = first_step(&w, 250.0);
-        assert!(line.starts_with(&fmt_dur(w.segments()[0].secs)), "{line}");
+        assert!(
+            line.starts_with(&crate::text::duration(w.segments()[0].secs)),
+            "{line}"
+        );
     }
 }

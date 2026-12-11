@@ -12,9 +12,10 @@ use crate::ride::{self, Live, Mode, Physics, Ride, Summary};
 use crate::route::{self, Route};
 use crate::sound::{Cue, Sound};
 use crate::store::{Paths, Store};
+use crate::text;
 use crate::theme::{self, ACCENT, CARD};
 use crate::units::Units;
-use crate::workout::{self, fmt_dur, Category, Step, Workout};
+use crate::workout::{self, fmt_clock, Category, Step, Workout};
 use crate::world::{Figure, Scene, Sky, TimeOfDay, Weather, World};
 use chrono::{Datelike, Duration, Local, NaiveDate};
 use eframe::egui::{
@@ -132,6 +133,48 @@ fn set_metric(slot: &mut Option<Metric>, v: f32, src: &str, sim_on: bool) -> boo
         src: src.to_string(),
     });
     true
+}
+
+/// What kind of device a power or cadence reading comes from: the trainer
+/// (or the simulator), or a sensor of its own, such as power pedals, a crank
+/// power meter or a cadence sensor.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Source {
+    Trainer,
+    Sensor,
+}
+
+impl Source {
+    fn of(caps: Option<&[Capability]>) -> Source {
+        match caps {
+            Some(c)
+                if !c.contains(&Capability::SmartTrainer)
+                    && !c.contains(&Capability::LegacyWahoo) =>
+            {
+                Source::Sensor
+            }
+            _ => Source::Trainer,
+        }
+    }
+}
+
+/// Whether a reading from device `src`, of kind `kind`, may take the place
+/// of the one in `slot`. A fresh reading from another device keeps its
+/// place unless the new one is of the kind preferred and the one held is
+/// not, so two devices never take turns in one reading (a trainer and
+/// power pedals rarely agree). When the device held goes quiet for 3 s,
+/// the other takes over.
+fn may_replace(
+    slot: &Option<Metric>,
+    src: &str,
+    kind: Source,
+    kind_of: &dyn Fn(&str) -> Source,
+    preferred: Source,
+) -> bool {
+    match slot.as_ref().filter(|m| m.is_fresh() && m.src != src) {
+        None => true,
+        Some(held) => kind == preferred && kind_of(&held.src) != preferred,
+    }
 }
 
 impl Metrics {
@@ -271,7 +314,12 @@ pub struct App {
     /// The ride's power has come from the simulated trainer: practice, not
     /// a real ride, so it is not saved.
     ride_simulated: bool,
+    /// The ride screen is drawing the ride just finished (its numbers stay
+    /// up while it can still be resumed), not the fresh one in its place.
+    showing_finished: bool,
     last_checkpoint: Instant,
+    /// Saves the state and the ride checkpoint off the frame loop.
+    disk: crate::disk::Writer,
     /// Rides whose power curve could not be computed (missing file).
     curve_failed: std::collections::HashSet<String>,
     /// "Keep the plan" was chosen for today's tiredness suggestion.
@@ -329,6 +377,9 @@ pub struct App {
     picking: Option<std::sync::mpsc::Receiver<Result<Option<std::path::PathBuf>, String>>>,
     /// "Keep riding" was chosen: this ride finishes when you say.
     keep_riding: bool,
+    /// The ride just finished, kept for a short while so a Finish pressed
+    /// by mistake can be taken back (Resume).
+    finished: Option<recording::Finished>,
     /// Where along the route the ride was last frame, to see the finish
     /// line crossed.
     last_route_pos: f64,
@@ -446,7 +497,7 @@ impl App {
             replace_plan: true,
             month: plan::first_of_month(today),
             sel_day: today,
-            add_workout: "endurance-60".into(),
+            add_workout: String::new(),
             import_path: String::new(),
             toast: None,
             modal: None,
@@ -487,6 +538,7 @@ impl App {
             ride_efforts: Vec::new(),
             seg_flash: None,
             ride_simulated: false,
+            showing_finished: false,
             egui_ctx: cc.egui_ctx.clone(),
             remote: None,
             remote_url: String::new(),
@@ -506,6 +558,7 @@ impl App {
             gears_arg: false,
             presses: Default::default(),
             last_checkpoint: Instant::now(),
+            disk: crate::disk::Writer::new(),
             curve_failed: Default::default(),
             demo: false,
             bench: None,
@@ -534,6 +587,7 @@ impl App {
             auto_finish: None,
             picking: None,
             keep_riding: false,
+            finished: None,
             awake: Default::default(),
             last_route_pos: 0.0,
             land_cover: 1.0,
@@ -801,8 +855,14 @@ impl App {
     }
 
     /// A saved workout ride's target steps in watts, with the FTP the ride
-    /// was done at (worked out from its stored training load).
-    fn ride_targets(&self, s: &Summary) -> Option<Vec<charts::TargetBlock>> {
+    /// was done at (worked out from its stored training load), laid on the
+    /// time ridden: a step skipped partway ends where it was skipped, and
+    /// the next one starts where the ride really reached it.
+    fn ride_targets(
+        &self,
+        s: &Summary,
+        a: &crate::activity::Activity,
+    ) -> Option<Vec<charts::TargetBlock>> {
         let w = self.find_workout(s.workout_id.as_deref()?)?;
         let ifac = (s.tss * 36.0 / s.secs.max(1.0)).sqrt();
         let ftp = if ifac > 0.05 {
@@ -810,8 +870,17 @@ impl App {
         } else {
             self.store.settings.ftp
         };
+        let segs = w.segments();
+        let n = a.samples.len();
+        // Rides saved before skips were kept: rebuild them from the laps,
+        // or, where those don't fit the steps, draw the plan as it was.
+        let skips = s
+            .skips
+            .clone()
+            .or_else(|| workout::skips_from_laps(&segs, &a.laps, n))
+            .unwrap_or_default();
         Some(
-            w.segments()
+            workout::ridden_segments(&segs, &skips, n as f32)
                 .iter()
                 .map(|g| charts::TargetBlock {
                     start: g.start,
@@ -843,8 +912,9 @@ impl App {
 
     fn save_now(&mut self) {
         self.record_ftp();
-        if let Err(e) = self.store.save(&self.paths.state_file()) {
-            self.notify(format!("Could not save: {e}"));
+        match self.store.to_json() {
+            Ok(json) => self.disk.write(self.paths.state_file(), json),
+            Err(e) => self.notify(format!("Could not save: {e}")),
         }
         self.dirty = false;
         self.last_save = Instant::now();
@@ -860,6 +930,12 @@ impl App {
             Some(last) if last.date == today => last.ftp = ftp,
             _ => h.push(crate::progress::FtpEntry { date: today, ftp }),
         }
+    }
+
+    /// A practice ride: the simulated trainer is on (or was, at some point
+    /// of this ride), or the app runs as a demo. It will not be saved.
+    fn practice(&self) -> bool {
+        self.demo || self.ride_simulated || self.sim_on()
     }
 
     fn ride_active(&self) -> bool {
@@ -881,14 +957,14 @@ impl App {
         self.replace_ride(Ride::new(mode, w, plan_date));
     }
 
-    /// Swap in a new ride, keeping whoever you were riding with.
-    fn replace_ride(&mut self, mut ride: Ride) {
+    /// Swap in a new ride, keeping whoever you were riding with, and give
+    /// back the old one.
+    fn replace_ride(&mut self, mut ride: Ride) -> Ride {
         self.join_group = false;
         self.friend_clear();
         self.end_bots();
         ride.companion = self.ride.companion.as_ref().map(ride::Companion::restarted);
         ride.hr_control.target_bpm = self.ride.hr_control.target_bpm;
-        self.ride = ride;
         self.seg_tracker.reset();
         self.ride_efforts.clear();
         self.seg_flash = None;
@@ -896,6 +972,7 @@ impl App {
         self.ride_stats = RideStats::default();
         self.award_toasted.clear();
         self.award_toast_at = None;
+        std::mem::replace(&mut self.ride, ride)
     }
 
     // ------------------------------------------------------------------
@@ -1080,9 +1157,24 @@ impl App {
                     {
                         dev.updates.pop_front();
                     }
+                    // Power from a power meter rather than the trainer (unless
+                    // the rider chose the trainer's), cadence from a sensor or
+                    // pedals rather than the trainer. The simulator, when on,
+                    // takes over as before (`set_metric`).
+                    let links = &self.links;
+                    let kind_of = |src: &str| Source::of(links.get(src).map(|l| l.caps.as_slice()));
+                    let kind = kind_of(&id);
+                    let power_from = if self.store.settings.power_from_trainer {
+                        Source::Trainer
+                    } else {
+                        Source::Sensor
+                    };
                     if let Some(p) = reading.power {
                         set_metric(&mut dev.power, p, &id, false);
-                        if set_metric(&mut self.metrics.power, p, &id, sim_on) {
+                        if (sim_on
+                            || may_replace(&self.metrics.power, &id, kind, &kind_of, power_from))
+                            && set_metric(&mut self.metrics.power, p, &id, sim_on)
+                        {
                             self.metrics.recent_power.push_back((now, p));
                             while self.metrics.recent_power.len() > 64 {
                                 self.metrics.recent_power.pop_front();
@@ -1095,7 +1187,17 @@ impl App {
                     }
                     if let Some(c) = reading.cadence {
                         set_metric(&mut dev.cadence, c, &id, false);
-                        set_metric(&mut self.metrics.cadence, c, &id, sim_on);
+                        if sim_on
+                            || may_replace(
+                                &self.metrics.cadence,
+                                &id,
+                                kind,
+                                &kind_of,
+                                Source::Sensor,
+                            )
+                        {
+                            set_metric(&mut self.metrics.cadence, c, &id, sim_on);
+                        }
                     }
                     if reading.hr_contact.is_some() {
                         dev.hr_contact = reading.hr_contact;
@@ -1139,7 +1241,7 @@ impl App {
         self.log
             .push_front(format!("{}  {s}", now.format("%H:%M:%S")));
         self.log.truncate(if self.raw_log { 800 } else { 200 });
-        append_log_file(
+        crate::store::append_log(
             &self.paths.log_file(),
             &format!("{}  {s}", now.format("%Y-%m-%d %H:%M:%S")),
         );
@@ -1231,6 +1333,7 @@ impl App {
             trainer_speed: s.trainer_speed,
             drafting: s.drafting,
             flat_workouts: s.flat_workouts,
+            ease_low_cadence: s.ease_low_cadence,
         }
         // Your bike and wheels: a little lighter or slipperier (the pacer
         // rides them too). Trainer speed does not use them, unless virtual
@@ -1366,24 +1469,6 @@ struct RideStats {
     crossed_finish: bool,
 }
 
-/// Keep a log on disk for troubleshooting, rotated at 2 MB.
-fn append_log_file(path: &Path, line: &str) {
-    use std::io::Write;
-    if std::fs::metadata(path).is_ok_and(|m| m.len() > 2_000_000) {
-        let _ = std::fs::rename(path, path.with_extension("log.old"));
-    }
-    if let Some(dir) = path.parent() {
-        let _ = std::fs::create_dir_all(dir);
-    }
-    if let Ok(mut f) = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(path)
-    {
-        let _ = writeln!(f, "{line}");
-    }
-}
-
 /// egui's bundled fonts lack some symbols (arrows, check marks, dots); use
 /// a common system font as a fallback when one is installed.
 fn install_fallback_font(ctx: &egui::Context) {
@@ -1407,7 +1492,7 @@ fn install_fallback_font(ctx: &egui::Context) {
         add_last("system-fallback", egui::FontData::from_owned(bytes));
     }
     // Last resort, already built in: egui's Hack font has the few symbols
-    // (such as the menu arrow ▾) that a system may lack.
+    // (such as arrows and check marks) that a system may lack.
     add_last(
         "bundled-symbols",
         egui::FontData::from_static(epaint_default_fonts::HACK_REGULAR),
@@ -1458,6 +1543,7 @@ impl eframe::App for App {
                 .start_land(&self.routes[self.route_idx], d, s.camera);
         }
         self.check_auto_finish();
+        self.check_resume_window();
         self.check_picked_file();
         self.pump_icu();
         self.pump_strava();
@@ -1480,6 +1566,10 @@ impl eframe::App for App {
         }
         if self.dirty && self.last_save.elapsed().as_secs_f32() > 2.0 {
             self.save_now();
+        }
+        for failed in self.disk.failures() {
+            self.log_line(format!("Could not save {failed}"));
+            self.notify(format!("Could not save {failed}"));
         }
         self.pump_remote(ctx);
         self.awake.set(crate::awake::wanted(
@@ -1513,17 +1603,21 @@ impl eframe::App for App {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        // A ride finished just before: its uploads go now.
+        self.settle_finish();
         // Never lose a ride by closing the window.
         if self.ride_active() && self.ride.samples.len() >= 10 {
             self.finish_ride();
         }
         self.dev.send(Cmd::Control(devices::Control::Grade(0.0)));
         if self.dirty {
-            let _ = self.store.save(&self.paths.state_file());
+            self.save_now();
         }
         // After the ride is saved: tell the relay, so the slot goes now.
         self.group.close();
         self.lobby.close();
+        // Closing waits for the files still being written.
+        self.disk.flush();
         self.awake.stop();
     }
 }
@@ -1548,7 +1642,7 @@ impl App {
         // Keyboard shortcuts while riding.
         if self.tab == Tab::Ride && !ctx.egui_wants_keyboard_input() {
             // Consume the keys so a focused button is not activated as well.
-            let (space, up, down, v, n, c, u) = ctx.input_mut(|i| {
+            let (space, up, down, v, n, c, u, f) = ctx.input_mut(|i| {
                 let none = egui::Modifiers::NONE;
                 (
                     i.consume_key(none, egui::Key::Space),
@@ -1558,8 +1652,14 @@ impl App {
                     i.consume_key(none, egui::Key::N),
                     i.consume_key(none, egui::Key::C),
                     i.consume_key(none, egui::Key::U),
+                    i.consume_key(none, egui::Key::F),
                 )
             });
+            // F: the frame rate counter on or off.
+            if f {
+                self.store.settings.show_fps = !self.store.settings.show_fps;
+                self.mark_dirty();
+            }
             // Shifting: + (or =, the same key without Shift) or ], and - or [;
             // the number pad's + and - too.
             let (shift_up, shift_down) = ctx.input_mut(|i| {
@@ -1616,6 +1716,7 @@ impl App {
         self.modals(&ctx);
         self.friend_dialog(&ctx);
         self.auto_finish_card(&ctx);
+        self.resume_card(&ctx);
 
         if let Some((msg, at)) = &self.toast {
             if at.elapsed().as_secs_f32() < 4.0 {
@@ -1774,13 +1875,24 @@ impl App {
                     let pulse = 0.55 + 0.45 * (t * 2.6).sin() as f32;
                     ui.add_space(4.0);
                     ui.label(
-                        RichText::new(fmt_dur(self.ride.elapsed as f32))
+                        RichText::new(fmt_clock(self.ride.elapsed))
                             .font(theme::medium(12.5))
                             .color(Color32::from_rgb(240, 120, 110)),
                     );
                     let (r, _) = ui.allocate_exact_size(Vec2::splat(10.0), Sense::hover());
                     ui.painter()
                         .circle_filled(r.center(), 4.0, theme::BAD.gamma_multiply(pulse));
+                    // Right to left: before the light, so it reads
+                    // "Practice, not saved ● 0:19".
+                    if self.practice() {
+                        ui.add_space(6.0);
+                        ui.label(
+                            RichText::new("Practice, not saved")
+                                .font(theme::regular(12.0))
+                                .color(theme::TEXT_DIM),
+                        )
+                        .on_hover_text("Rides with the simulated trainer are not saved");
+                    }
                 }
             });
         });
@@ -1844,6 +1956,96 @@ fn find_route(routes: &[Route], want: &str) -> Result<usize, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// With a trainer and power pedals both sending, the live power stays
+    /// with one of them instead of taking turns: the pedals, unless the
+    /// rider chose the trainer, and the other when that one goes quiet.
+    #[test]
+    fn power_comes_from_one_device_at_a_time() {
+        let kind_of = |src: &str| match src {
+            "pedals" => Source::Sensor,
+            _ => Source::Trainer,
+        };
+        let held = |src: &str, secs_ago: u64| {
+            Some(Metric {
+                v: 200.0,
+                at: Instant::now() - std::time::Duration::from_secs(secs_ago),
+                src: src.to_string(),
+            })
+        };
+        let pedals = Source::Sensor;
+        let trainer = Source::Trainer;
+        // The power meter is preferred: it takes over from the trainer, and
+        // the trainer can't take it back while the pedals keep sending.
+        assert!(may_replace(
+            &held("kickr", 0),
+            "pedals",
+            pedals,
+            &kind_of,
+            pedals
+        ));
+        assert!(!may_replace(
+            &held("pedals", 0),
+            "kickr",
+            trainer,
+            &kind_of,
+            pedals
+        ));
+        // Chosen the other way round, the trainer holds.
+        assert!(may_replace(
+            &held("pedals", 0),
+            "kickr",
+            trainer,
+            &kind_of,
+            trainer
+        ));
+        assert!(!may_replace(
+            &held("kickr", 0),
+            "pedals",
+            pedals,
+            &kind_of,
+            trainer
+        ));
+        // A device always updates its own reading, and one gone quiet for
+        // a few seconds hands over to whatever is still sending.
+        assert!(may_replace(
+            &held("kickr", 0),
+            "kickr",
+            trainer,
+            &kind_of,
+            pedals
+        ));
+        assert!(may_replace(
+            &held("pedals", 4),
+            "kickr",
+            trainer,
+            &kind_of,
+            pedals
+        ));
+        assert!(may_replace(&None, "kickr", trainer, &kind_of, pedals));
+        // Two devices of the same kind don't take turns either: the first holds.
+        assert!(!may_replace(
+            &held("kickr", 0),
+            "neo",
+            trainer,
+            &kind_of,
+            pedals
+        ));
+    }
+
+    #[test]
+    fn trainers_and_sensors_are_told_apart() {
+        use Capability::*;
+        assert_eq!(
+            Source::of(Some(&[SmartTrainer, Power, Cadence])),
+            Source::Trainer
+        );
+        assert_eq!(Source::of(Some(&[LegacyWahoo])), Source::Trainer);
+        assert_eq!(Source::of(Some(&[Power, Cadence])), Source::Sensor);
+        assert_eq!(Source::of(Some(&[Cadence])), Source::Sensor);
+        // The simulator has no link of its own: it counts as a trainer.
+        assert_eq!(Source::of(None), Source::Trainer);
+    }
 
     #[test]
     fn routes_are_found_by_id_or_any_part_of_their_name() {

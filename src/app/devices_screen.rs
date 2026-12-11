@@ -119,6 +119,7 @@ impl App {
             .filter(|d| !self.links.contains_key(&d.id))
             .cloned()
             .partition(|d| self.show_all_devices || is_fitness_device(d));
+        let bluetooth_missing = matches!(self.adapter, Some(Err(_)));
         egui::Frame::new()
             .fill(CARD)
             .corner_radius(14)
@@ -143,35 +144,41 @@ impl App {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let adapter = match &self.adapter {
                             Some(Ok(name)) => format!("Bluetooth adapter: {name}"),
-                            _ => "Look for trainers and sensors nearby".to_string(),
+                            Some(Err(_)) => format!(
+                                "Look for Bluetooth again. {}",
+                                crate::platform::BLUETOOTH_HINT
+                            ),
+                            None => "Look for trainers and sensors nearby".to_string(),
                         };
                         if self.scanning {
                             if ui.button("Stop scan").on_hover_text(&adapter).clicked() {
                                 self.dev.send(Cmd::StopScan);
                             }
                             ui.spinner();
-                        } else if ui
-                            .add(
-                                egui::Button::new(
-                                    RichText::new("Scan for devices")
-                                        .font(theme::semibold(13.5))
-                                        .color(Color32::WHITE),
-                                )
-                                .fill(ACCENT),
-                            )
-                            .on_hover_text(&adapter)
-                            .clicked()
-                        {
-                            self.dev.send(Cmd::StartScan);
-                        }
-                        let all = if hidden.is_empty() || self.show_all_devices {
-                            "Show all Bluetooth devices".to_string()
                         } else {
-                            format!("Show all Bluetooth devices ({} hidden)", hidden.len())
-                        };
-                        ui.checkbox(&mut self.show_all_devices, all).on_hover_text(
-                            "Phones, TVs, headphones… which aren't trainers or sensors",
-                        );
+                            // Without Bluetooth, Scan stays (it looks again)
+                            // but steps back from being the thing to press.
+                            let label =
+                                RichText::new("Scan for devices").font(theme::semibold(13.5));
+                            let button = if bluetooth_missing {
+                                egui::Button::new(label.color(theme::TEXT_DIM))
+                            } else {
+                                egui::Button::new(label.color(Color32::WHITE)).fill(ACCENT)
+                            };
+                            if ui.add(button).on_hover_text(&adapter).clicked() {
+                                self.dev.send(Cmd::StartScan);
+                            }
+                        }
+                        if !bluetooth_missing {
+                            let all = if hidden.is_empty() || self.show_all_devices {
+                                "Show all Bluetooth devices".to_string()
+                            } else {
+                                format!("Show all Bluetooth devices ({} hidden)", hidden.len())
+                            };
+                            checkbox(ui, &mut self.show_all_devices, all).on_hover_text(
+                                "Phones, TVs, headphones… which aren't trainers or sensors",
+                            );
+                        }
                     });
                 });
                 match &self.adapter {
@@ -179,12 +186,19 @@ impl App {
                         ui.label(RichText::new("Starting Bluetooth…").color(theme::TEXT_DIM));
                     }
                     Some(Ok(_)) => {}
-                    Some(Err(e)) => {
-                        ui.colored_label(theme::BAD, format!("Bluetooth unavailable: {e}"));
+                    // The error itself is in the log.
+                    Some(Err(_)) => {
+                        ui.label(
+                            RichText::new(
+                                "Bluetooth is off or missing. Turn it on, then press Scan.",
+                            )
+                            .color(theme::WARN),
+                        )
+                        .on_hover_text(crate::platform::BLUETOOTH_HINT);
                     }
                 }
                 ui.add_space(8.0);
-                if self.links.is_empty() && shown.is_empty() {
+                if self.links.is_empty() && shown.is_empty() && !bluetooth_missing {
                     ui.label(
                         RichText::new(if self.scanning {
                             "Looking… pedal to wake your trainer, and move your sensors."
@@ -198,6 +212,7 @@ impl App {
                 for id in ids {
                     self.connection_card(ui, &id);
                 }
+                self.power_source_row(ui);
                 if !shown.is_empty() {
                     ui.add_space(6.0);
                     ui.label(
@@ -222,6 +237,43 @@ impl App {
                 self.simulator_row(ui);
             });
         ui.add_space(14.0);
+    }
+
+    /// With a trainer and a power meter both connected: which of them gives
+    /// your power (the power meter unless you choose the trainer).
+    fn power_source_row(&mut self, ui: &mut egui::Ui) {
+        let connected = |want: Source| {
+            self.links.values().any(|l| {
+                l.link == Link::Connected
+                    && Source::of(Some(l.caps.as_slice())) == want
+                    && match want {
+                        Source::Sensor => l.caps.contains(&Capability::Power),
+                        Source::Trainer => true,
+                    }
+            })
+        };
+        if !(connected(Source::Sensor) && connected(Source::Trainer)) {
+            return;
+        }
+        ui.add_space(6.0);
+        let before = self.store.settings.power_from_trainer;
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Power from").color(theme::TEXT));
+            let s = &mut self.store.settings;
+            ui.selectable_value(&mut s.power_from_trainer, false, "Power meter");
+            ui.selectable_value(&mut s.power_from_trainer, true, "Trainer");
+            help_tip(
+                ui,
+                "A trainer and a power meter rarely read the same, so your power comes from \
+                 one of them: the power meter (your pedals or crank) unless you choose the \
+                 trainer. If the one chosen stops sending, the other takes over after a few \
+                 seconds. Cadence comes from your pedals or a cadence sensor when there is \
+                 one.\n\nIn ERG the trainer still holds the target by its own reading.",
+            );
+        });
+        if self.store.settings.power_from_trainer != before {
+            self.mark_dirty();
+        }
     }
 
     /// The simulated trainer: on or off, and how hard the make-believe
@@ -296,8 +348,7 @@ impl App {
                             Err(e) => (format!("Could not save log: {e}"), Instant::now()),
                         });
                     }
-                    if ui
-                        .checkbox(&mut self.raw_log, "Log raw sensor data")
+                    if checkbox(ui, &mut self.raw_log, "Log raw sensor data")
                         .on_hover_text(
                             "Record every packet from your sensors, useful for diagnosing odd \
                              readings",
@@ -334,10 +385,7 @@ impl App {
     /// whether it can work.
     pub(super) fn shifting_section(&mut self, ui: &mut egui::Ui) {
         let s = &mut self.store.settings;
-        if ui
-            .checkbox(&mut s.virtual_shifting, "Use virtual shifting")
-            .changed()
-        {
+        if checkbox(ui, &mut s.virtual_shifting, "Use virtual shifting").changed() {
             self.mark_dirty();
         }
         if self.gears_arg && !self.store.settings.virtual_shifting {

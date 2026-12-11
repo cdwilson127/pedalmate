@@ -38,6 +38,10 @@ impl Status {
     }
 }
 
+/// The width the Home setup bar's choices need in one row with the kind
+/// of ride as segments; narrower, the kind of ride is a menu.
+const WIDE_SETUP: f32 = 960.0;
+
 /// How fresh or tired the form figure says you are.
 fn form_word(tsb: f32) -> &'static str {
     match tsb {
@@ -122,16 +126,19 @@ impl App {
                             return;
                         }
                         // The choices and a line saying what is set up on
-                        // the left; a big Ride button on the right.
+                        // the left; the Ride button on the right starts it.
+                        // On a narrow window the kind of ride is a menu
+                        // rather than a row of segments.
                         ui.horizontal(|ui| {
-                            let left = (ui.available_width() - 150.0).max(200.0);
+                            let left = (ui.available_width() - 140.0).max(200.0);
+                            let compact = left < WIDE_SETUP;
                             ui.allocate_ui_with_layout(
                                 Vec2::new(left, 0.0),
                                 egui::Layout::top_down(egui::Align::LEFT),
                                 |ui| {
                                     ui.horizontal_wrapped(|ui| {
                                         ui.spacing_mut().item_spacing.x = 6.0;
-                                        self.ride_setup(ui);
+                                        self.ride_setup(ui, compact);
                                     });
                                     ui.add_space(6.0);
                                     ui.label(
@@ -142,7 +149,7 @@ impl App {
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
-                                    if big_play_button(ui, "Ride", Vec2::new(132.0, 56.0))
+                                    if big_play_button(ui, "Ride", Vec2::new(124.0, 46.0))
                                         .on_hover_text("Open the ride and start it")
                                         .clicked()
                                     {
@@ -259,7 +266,7 @@ impl App {
             for (text, font, colour, dy) in [
                 (w.name.clone(), theme::medium(14.0), theme::TEXT, -9.0),
                 (
-                    format!("{} · {:.0} TSS", fmt_dur(w.duration()), tss),
+                    format!("{} · {:.0} TSS", text::duration(w.duration()), tss),
                     theme::regular(12.5),
                     theme::TEXT_DIM,
                     9.0,
@@ -307,9 +314,9 @@ impl App {
         let tiles = [
             Tile {
                 label: "Time this week",
-                value: fmt_hours(done.secs),
+                value: text::total(done.secs),
                 sub: if planned_secs > 0.0 {
-                    format!("of {} planned", fmt_hours(planned_secs))
+                    format!("of {} planned", text::total(planned_secs))
                 } else {
                     rides.clone()
                 },
@@ -337,16 +344,29 @@ impl App {
                 accent: theme::measure::DISTANCE,
                 value_colour: theme::measure::DISTANCE,
             },
-            Tile {
-                label: "Form",
-                value: format!("{form:+.0}"),
-                sub: format!(
-                    "{}  ·  fitness {fitness:.0}, fatigue {fatigue:.0}",
-                    form_word(form)
-                ),
-                bar: None,
-                accent: form_colour,
-                value_colour: form_colour,
+            // Before any ride there is no form to speak of, and "+0,
+            // balanced" would read like advice.
+            if self.store.history.is_empty() {
+                Tile {
+                    label: "Form",
+                    value: "–".to_string(),
+                    sub: "after your first rides".to_string(),
+                    bar: None,
+                    accent: theme::TEXT_FAINT,
+                    value_colour: theme::TEXT_FAINT,
+                }
+            } else {
+                Tile {
+                    label: "Form",
+                    value: text::signed(form, 0),
+                    sub: format!(
+                        "{}  ·  fitness {fitness:.0}, fatigue {fatigue:.0}",
+                        form_word(form)
+                    ),
+                    bar: None,
+                    accent: form_colour,
+                    value_colour: form_colour,
+                }
             },
         ];
         let gap = 12.0;
@@ -480,7 +500,7 @@ impl App {
                     p.text(
                         Pos2::new(inner.left(), thumb.top() + 28.0),
                         Align2::LEFT_TOP,
-                        fmt_hours(secs),
+                        text::total(secs),
                         theme::regular(12.5),
                         theme::TEXT_DIM,
                     );
@@ -557,7 +577,7 @@ impl App {
                     use theme::measure as m;
                     let coloured = [
                         (units.fmt_distance(h.distance_m, 1), m::DISTANCE),
-                        (fmt_dur(h.secs), m::TIME),
+                        (text::total(h.secs), m::TIME),
                         (format!("{:.0} W", h.avg_power), m::POWER),
                         (format!("{:.0} TSS", h.tss), m::LOAD),
                     ];
@@ -576,7 +596,7 @@ impl App {
                         g,
                         theme::TEXT,
                     );
-                    let when = h.start.format("%A %-d %B, %H:%M").to_string();
+                    let when = text::short_date_time(h.start.naive_local());
                     let sub = if cols == 0 {
                         format!("{when}  ·  {}", figures.join(" · "))
                     } else {
