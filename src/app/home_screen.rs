@@ -246,7 +246,9 @@ impl App {
         let to_ride = todays.filter(|(p, _)| !p.done);
         let set_up = to_ride.is_some_and(|(_, w)| workout.as_ref().is_some_and(|r| r.id == w.id));
         let offer = to_ride.filter(|_| !set_up && !self.ride_active());
-        let height = if workout.is_some() { 262.0 } else { 232.0 };
+        // The same height whatever the ride, so the page does not jump when
+        // the bar changes (a workout needs the room for its profile).
+        let height = 262.0;
         let (rect, _) =
             ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::hover());
         if !ui.is_rect_visible(rect) {
