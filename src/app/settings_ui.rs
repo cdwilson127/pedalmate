@@ -52,6 +52,14 @@ impl SettingsPage {
 }
 
 const LABEL_WIDTH: f32 = 220.0;
+/// A page's width as one column, and the room it needs to go to two (its
+/// cards side by side, so a wide window isn't half empty).
+const ONE_COLUMN: f32 = 820.0;
+const TWO_COLUMNS: f32 = 1180.0;
+const MAX_TWO_COLUMNS: f32 = 1500.0;
+
+/// One half of a page that goes to two columns on a wide window.
+type Half = fn(&mut App, &mut egui::Ui);
 
 /// A titled group of settings.
 fn card<R>(ui: &mut egui::Ui, title: &str, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
@@ -136,6 +144,100 @@ fn row<R>(ui: &mut egui::Ui, label: &str, tip: &str, add: impl FnOnce(&mut egui:
     .inner
 }
 
+/// A colour to click and change, outlined so a dark one shows on a card.
+fn colour_button(ui: &mut egui::Ui, c: &mut [u8; 3]) -> egui::Response {
+    ui.scope(|ui| {
+        theme::outline_marks(ui.visuals_mut());
+        ui.color_edit_button_srgb(c)
+    })
+    .inner
+}
+
+/// A kit to pick: its colours as a swatch, and its name.
+fn kit_tile(
+    ui: &mut egui::Ui,
+    w: f32,
+    selected: bool,
+    name: &str,
+    c: crate::kit::Colours,
+) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 38.0), Sense::click());
+    if ui.is_rect_visible(rect) {
+        let p = ui.painter();
+        let rgb = |c: [u8; 3]| Color32::from_rgb(c[0], c[1], c[2]);
+        let fill = if selected {
+            theme::CHOSEN.gamma_multiply(0.22)
+        } else if resp.hovered() {
+            Color32::from_rgb(44, 49, 63)
+        } else {
+            theme::TRACK
+        };
+        let edge = if selected {
+            Stroke::new(1.5, theme::CHOSEN)
+        } else {
+            Stroke::new(1.0, Color32::from_white_alpha(12))
+        };
+        p.rect(
+            rect,
+            CornerRadius::same(8),
+            fill,
+            edge,
+            egui::StrokeKind::Inside,
+        );
+        // The jersey, with the helmet's colour beside it.
+        let sw = Rect::from_min_size(
+            Pos2::new(rect.left() + 10.0, rect.center().y - 9.0),
+            Vec2::new(34.0, 18.0),
+        );
+        let split = sw.left() + 21.0;
+        p.rect_filled(
+            Rect::from_min_max(sw.min, Pos2::new(split, sw.bottom())),
+            CornerRadius {
+                nw: 4,
+                sw: 4,
+                ne: 0,
+                se: 0,
+            },
+            rgb(c[0]),
+        );
+        p.rect_filled(
+            Rect::from_min_max(
+                Pos2::new(split, sw.top()),
+                Pos2::new(sw.right(), sw.bottom()),
+            ),
+            CornerRadius {
+                nw: 0,
+                sw: 0,
+                ne: 4,
+                se: 4,
+            },
+            rgb(c[1]),
+        );
+        p.rect_stroke(
+            sw,
+            CornerRadius::same(4),
+            Stroke::new(1.0, Color32::from_white_alpha(40)),
+            egui::StrokeKind::Outside,
+        );
+        p.with_clip_rect(rect.shrink(4.0)).text(
+            Pos2::new(sw.right() + 10.0, rect.center().y),
+            Align2::LEFT_CENTER,
+            name,
+            if selected {
+                theme::medium(13.0)
+            } else {
+                theme::regular(13.0)
+            },
+            if selected {
+                Color32::WHITE
+            } else {
+                theme::TEXT
+            },
+        );
+    }
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
 fn zone_list(ui: &mut egui::Ui, rows: impl Iterator<Item = (Color32, String)>) {
     for (color, text) in rows {
         ui.horizontal(|ui| {
@@ -178,61 +280,127 @@ impl App {
         }
     }
 
-    /// Profile: how your rider and bike look, with a preview of them.
+    /// Profile: a preview of your rider and bike, and your kit.
     fn settings_look(&mut self, ui: &mut egui::Ui) {
         card(ui, "Preview", |ui| self.rider_preview(ui));
         let s = &mut self.store.settings;
         let mut changed = false;
-        card(ui, "Your kit", |ui| {
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing.x = 18.0;
-                for (name, colour) in [
-                    ("Jersey", &mut s.jersey),
-                    ("Helmet", &mut s.helmet_colour),
-                    ("Gloves", &mut s.glove_colour),
-                    ("Socks", &mut s.sock_colour),
-                    ("Shoes", &mut s.shoe_colour),
-                ] {
-                    ui.allocate_ui_with_layout(
-                        Vec2::new(64.0, 52.0),
-                        egui::Layout::top_down(egui::Align::Center),
-                        |ui| {
-                            changed |= ui.color_edit_button_srgb(colour).changed();
-                            ui.label(RichText::new(name).color(theme::TEXT_DIM));
-                        },
-                    );
+        card_tip(
+            ui,
+            "Your kit",
+            "Wear a club's kit, or choose each colour yourself. Changing a colour of a \
+             club's kit makes it your own; your own colours are kept while you wear a club's.",
+            |ui| {
+                // The kits as tiles, three to a row where there is room.
+                let gap = 8.0;
+                let per_row = if ui.available_width() >= 520.0 { 3 } else { 2 };
+                let w = (ui.available_width() - gap * (per_row - 1) as f32) / per_row as f32;
+                let own = s
+                    .own_kit
+                    .filter(|_| !s.club_kit.is_empty())
+                    .unwrap_or(s.kit());
+                let mut tiles: Vec<(&str, &str, crate::kit::Colours)> =
+                    vec![("", "Your own colours", own)];
+                tiles.extend(
+                    crate::kit::CLUB_KITS
+                        .iter()
+                        .map(|k| (k.id, k.name, k.colours)),
+                );
+                let mut pick = None;
+                for chunk in tiles.chunks(per_row) {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = gap;
+                        for &(id, name, colours) in chunk {
+                            if kit_tile(ui, w, s.club_kit == id, name, colours).clicked() {
+                                pick = Some(id);
+                            }
+                        }
+                    });
                 }
-            });
-            let d = crate::store::Settings::default();
-            if ui
-                .small_button("Back to the usual kit")
-                .on_hover_text("Jersey, helmet, gloves, socks and shoes as they first were")
-                .clicked()
-            {
-                s.jersey = d.jersey;
-                s.helmet_colour = d.helmet_colour;
-                s.glove_colour = d.glove_colour;
-                s.sock_colour = d.sock_colour;
-                s.shoe_colour = d.shoe_colour;
-                changed = true;
-            }
-        });
+                if let Some(id) = pick.filter(|id| *id != s.club_kit) {
+                    match crate::kit::find(id) {
+                        Some(k) => {
+                            if s.club_kit.is_empty() {
+                                s.own_kit = Some(s.kit());
+                            }
+                            s.set_kit(k.colours);
+                        }
+                        None => {
+                            if let Some(c) = s.own_kit {
+                                s.set_kit(c);
+                            }
+                        }
+                    }
+                    s.club_kit = id.to_string();
+                    changed = true;
+                }
+                ui.add_space(4.0);
+                ui.separator();
+                let mut edited = false;
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing.x = 18.0;
+                    for (name, colour) in [
+                        ("Jersey", &mut s.jersey),
+                        ("Helmet", &mut s.helmet_colour),
+                        ("Gloves", &mut s.glove_colour),
+                        ("Socks", &mut s.sock_colour),
+                        ("Shoes", &mut s.shoe_colour),
+                    ] {
+                        ui.allocate_ui_with_layout(
+                            Vec2::new(64.0, 52.0),
+                            egui::Layout::top_down(egui::Align::Center),
+                            |ui| {
+                                edited |= colour_button(ui, colour).changed();
+                                ui.label(RichText::new(name).color(theme::TEXT_DIM));
+                            },
+                        );
+                    }
+                });
+                if edited && !s.club_kit.is_empty() {
+                    // A club's kit, changed: now your own.
+                    s.club_kit.clear();
+                    s.own_kit = None;
+                }
+                changed |= edited;
+                let d = crate::store::Settings::default();
+                if s.club_kit.is_empty()
+                    && ui
+                        .small_button("Back to the usual kit")
+                        .on_hover_text("Jersey, helmet, gloves, socks and shoes as they first were")
+                        .clicked()
+                {
+                    s.set_kit(d.kit());
+                    changed = true;
+                }
+            },
+        );
+        if changed {
+            self.mark_dirty();
+        }
+    }
+
+    /// Profile: your bike.
+    fn settings_bike(&mut self, ui: &mut egui::Ui) {
+        let s = &mut self.store.settings;
+        let mut changed = false;
         card(ui, "Your bike", |ui| {
             changed |= row(ui, "Bike", "", |ui| {
-                ui.horizontal(|ui| {
-                    let mut c = ui.radio_value(&mut s.aero_bike, true, "Aero").changed();
-                    c |= ui.radio_value(&mut s.aero_bike, false, "Classic").changed();
-                    c
-                })
-                .inner
+                segmented(
+                    ui,
+                    &mut s.aero_bike,
+                    &[
+                        (true, "Aero", "A modern aero road bike with deep wheels"),
+                        (false, "Classic", "A round-tubed road bike"),
+                    ],
+                )
             });
             if s.aero_bike {
                 changed |= row(ui, "Frame colour", "", |ui| {
-                    ui.color_edit_button_srgb(&mut s.bike_colour).changed()
+                    colour_button(ui, &mut s.bike_colour).changed()
                 });
             }
             changed |= row(ui, "Water bottle", "", |ui| {
-                ui.color_edit_button_srgb(&mut s.bottle_colour).changed()
+                colour_button(ui, &mut s.bottle_colour).changed()
             });
         });
         if changed {
@@ -244,18 +412,15 @@ impl App {
     /// them by dragging, or see them from the side, three-quarters or the
     /// front.
     fn rider_preview(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
-            for (label, yaw) in [
-                ("Side", 0.0f32),
-                ("¾", 0.7),
-                ("Front", std::f32::consts::FRAC_PI_2),
-            ] {
-                let on = (self.preview_yaw - yaw).abs() < 0.01;
-                if ui.selectable_label(on, label).clicked() {
-                    self.preview_yaw = yaw;
-                }
-            }
-        });
+        segmented(
+            ui,
+            &mut self.preview_yaw,
+            &[
+                (0.0, "Side", ""),
+                (0.7, "¾", "Three-quarters"),
+                (std::f32::consts::FRAC_PI_2, "Front", ""),
+            ],
+        );
         let (rect, resp) =
             ui.allocate_exact_size(Vec2::new(ui.available_width(), 380.0), Sense::drag());
         if resp.dragged() {
@@ -330,7 +495,20 @@ impl App {
             .id_salt(("settings-page", page as u8))
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                ui.set_max_width(820.0);
+                // Clear of the scroll bar floating over the right edge.
+                let wide = ui.available_width() - 14.0 >= TWO_COLUMNS;
+                let halves: Option<(Half, Half)> = match page {
+                    SettingsPage::Profile => Some((Self::profile_left, Self::settings_look)),
+                    SettingsPage::Riding => Some((Self::riding_main, Self::riding_more)),
+                    SettingsPage::Display => Some((Self::display_main, Self::display_more)),
+                    SettingsPage::Routes => Some((Self::routes_random, Self::routes_imported)),
+                    _ => None,
+                };
+                ui.set_max_width(if wide && halves.is_some() {
+                    (ui.available_width() - 14.0).min(MAX_TWO_COLUMNS)
+                } else {
+                    ONE_COLUMN
+                });
                 ui.add_space(4.0);
                 ui.label(
                     RichText::new(page.title())
@@ -339,19 +517,40 @@ impl App {
                         .color(Color32::from_gray(235)),
                 );
                 ui.add_space(10.0);
-                match page {
-                    SettingsPage::Profile => self.settings_profile(ui),
-                    SettingsPage::Riding => self.settings_riding(ui),
-                    SettingsPage::Display => self.settings_display(ui),
-                    SettingsPage::Sound => self.settings_sound(ui),
-                    SettingsPage::Connections => self.settings_connections(ui),
-                    SettingsPage::Routes => self.settings_routes(ui),
-                    SettingsPage::Data => self.settings_data(ui),
+                match (halves, page) {
+                    (Some((left, right)), _) if wide => {
+                        // Side by side, with the gap between cards.
+                        let gap = ui.spacing().item_spacing.x;
+                        ui.spacing_mut().item_spacing.x = 12.0;
+                        ui.columns(2, |cols| {
+                            let [l, r] = cols else { return };
+                            for c in [&mut *l, &mut *r] {
+                                c.spacing_mut().item_spacing.x = gap;
+                            }
+                            // Columns stretch what is in them; cards don't.
+                            l.vertical(|ui| left(self, ui));
+                            r.vertical(|ui| right(self, ui));
+                        });
+                    }
+                    (Some((first, second)), _) => {
+                        first(self, ui);
+                        second(self, ui);
+                    }
+                    (None, SettingsPage::Sound) => self.settings_sound(ui),
+                    (None, SettingsPage::Connections) => self.settings_connections(ui),
+                    (None, _) => self.settings_data(ui),
                 }
             });
     }
 
-    fn settings_profile(&mut self, ui: &mut egui::Ui) {
+    /// Profile's first half: you, your zones and your bike.
+    fn profile_left(&mut self, ui: &mut egui::Ui) {
+        self.profile_you(ui);
+        self.settings_bike(ui);
+    }
+
+    /// Profile: you, and your zones from that.
+    fn profile_you(&mut self, ui: &mut egui::Ui) {
         let s = &mut self.store.settings;
         let mut changed = false;
         let mut mass_changed = false;
@@ -412,23 +611,24 @@ impl App {
                 "Max heart rate: 50 to 100% of it. Threshold heart rate (needs one above): \
                  Coggan's cycling zones, which follow your fitness more closely.",
                 |ui| {
-                    ui.horizontal(|ui| {
-                        let mut c = ui
-                            .radio_value(&mut s.hr_basis, HrBasis::Max, "Max heart rate")
-                            .changed();
-                        c |= ui
-                            .add_enabled_ui(s.lthr > 0.0, |ui| {
-                                ui.radio_value(
-                                    &mut s.hr_basis,
-                                    HrBasis::Threshold,
-                                    "Threshold heart rate",
-                                )
-                            })
-                            .inner
-                            .changed();
-                        c
-                    })
-                    .inner
+                    let lthr = s.lthr > 0.0;
+                    segmented_some(
+                        ui,
+                        &mut s.hr_basis,
+                        &[
+                            (HrBasis::Max, "Max heart rate", ""),
+                            (
+                                HrBasis::Threshold,
+                                "Threshold heart rate",
+                                if lthr {
+                                    ""
+                                } else {
+                                    "Set your threshold heart rate above first"
+                                },
+                            ),
+                        ],
+                        |b| *b == HrBasis::Max || lthr,
+                    )
                 },
             );
             let units = s.units;
@@ -445,8 +645,6 @@ impl App {
         if changed || mass_changed {
             self.mark_dirty();
         }
-        self.settings_look(ui);
-
         let set = &self.store.settings;
         let ftp = set.ftp;
         let hr_zones = set.hr_zones();
@@ -487,7 +685,8 @@ impl App {
         });
     }
 
-    fn settings_riding(&mut self, ui: &mut egui::Ui) {
+    /// Riding: the free ride, speed and the clock, and how the trainer rides.
+    fn riding_main(&mut self, ui: &mut egui::Ui) {
         let s = &mut self.store.settings;
         let mut changed = false;
         card(ui, "Free ride", |ui| {
@@ -506,13 +705,14 @@ impl App {
         });
         card(ui, "Speed and clock", |ui| {
             changed |= row(ui, "Units", "", |ui| {
-                let a = ui
-                    .radio_value(&mut s.units, Units::Metric, "Metric (km/h, km, m, kg)")
-                    .changed();
-                let b = ui
-                    .radio_value(&mut s.units, Units::Imperial, "Imperial (mph, mi, ft, lb)")
-                    .changed();
-                a || b
+                segmented(
+                    ui,
+                    &mut s.units,
+                    &[
+                        (Units::Metric, "Metric", "km/h, km, m, kg"),
+                        (Units::Imperial, "Imperial", "mph, mi, ft, lb"),
+                    ],
+                )
             });
             changed |= row(
                 ui,
@@ -520,40 +720,47 @@ impl App {
                 "Wheel-on trainers like the KICKR SNAP report their wheel's speed. Virtual \
                  speed is the same on any trainer.",
                 |ui| {
-                    let a = ui
-                        .radio_value(
-                            &mut s.trainer_speed,
-                            true,
-                            "From the trainer when it reports one",
-                        )
-                        .changed();
-                    let b = ui
-                        .radio_value(
-                            &mut s.trainer_speed,
-                            false,
-                            "Virtual: calculated from power, weight and gradient",
-                        )
-                        .changed();
+                    let a = radio_value(
+                        ui,
+                        &mut s.trainer_speed,
+                        true,
+                        "From the trainer when it reports one",
+                    )
+                    .changed();
+                    let b = radio_value(
+                        ui,
+                        &mut s.trainer_speed,
+                        false,
+                        "Virtual: calculated from power, weight and gradient",
+                    )
+                    .changed();
                     a || b
                 },
             );
             changed |= row(ui, "Auto-pause", "", |ui| {
-                ui.checkbox(&mut s.auto_pause, "Pause the clock when you stop pedalling")
-                    .changed()
+                checkbox(
+                    ui,
+                    &mut s.auto_pause,
+                    "Pause the clock when you stop pedalling",
+                )
+                .changed()
             });
             changed |= row(ui, "Auto-start", "", |ui| {
-                ui.checkbox(&mut s.auto_start, "Start the ride after 10 s of pedalling")
-                    .changed()
+                checkbox(
+                    ui,
+                    &mut s.auto_start,
+                    "Start the ride after 10 s of pedalling",
+                )
+                .changed()
             });
+        });
+        card(ui, "How it rides", |ui| {
             changed |= row(
                 ui,
                 "Drafting",
                 "Close behind the pacer or a ghost you push less air: up to a third less \
                  at half a metre, fading out by 15 m.",
-                |ui| {
-                    ui.checkbox(&mut s.drafting, "Riding behind someone saves effort")
-                        .changed()
-                },
+                |ui| checkbox(ui, &mut s.drafting, "Riding behind someone saves effort").changed(),
             );
             changed |= row(
                 ui,
@@ -563,7 +770,8 @@ impl App {
                  don't slow you on screen either, so your speed and distance compare from \
                  ride to ride. A workout's free-ride steps ride flat too.",
                 |ui| {
-                    ui.checkbox(
+                    checkbox(
+                        ui,
                         &mut s.flat_workouts,
                         "Ride workouts and heart rate rides on the flat",
                     )
@@ -578,7 +786,8 @@ impl App {
                  under a slower cadence the workout asks for) the power eases so each stroke \
                  is no harder, and comes back over a few seconds as you spin up.",
                 |ui| {
-                    ui.checkbox(
+                    checkbox(
+                        ui,
                         &mut s.ease_low_cadence,
                         "Ease the power when your cadence drops",
                     )
@@ -586,6 +795,14 @@ impl App {
                 },
             );
         });
+        if changed {
+            self.mark_dirty();
+        }
+    }
+
+    /// Riding: virtual shifting, and the numbers behind virtual speed.
+    fn riding_more(&mut self, ui: &mut egui::Ui) {
+        let mut changed = false;
         card_tip(
             ui,
             "Virtual shifting",
@@ -654,7 +871,8 @@ impl App {
         }
     }
 
-    fn settings_display(&mut self, ui: &mut egui::Ui) {
+    /// Display: the 3D graphics.
+    fn display_main(&mut self, ui: &mut egui::Ui) {
         let gpu_note = if !self.gpu_capable || self.gpu.error().is_some() {
             Some("Detailed graphics aren't available on this computer, so the simple view is used.")
         } else {
@@ -668,16 +886,20 @@ impl App {
                 "Renderer",
                 "Choose Simple if the 3D view looks wrong or won't start.",
                 |ui| {
-                    let a = ui
-                        .radio_value(&mut s.gpu_3d, true, "Detailed (uses your graphics card)")
-                        .changed();
-                    let b = ui
-                        .radio_value(
-                            &mut s.gpu_3d,
-                            false,
-                            "Simple (for slow or unsupported graphics)",
-                        )
-                        .changed();
+                    let a = radio_value(
+                        ui,
+                        &mut s.gpu_3d,
+                        true,
+                        "Detailed (uses your graphics card)",
+                    )
+                    .changed();
+                    let b = radio_value(
+                        ui,
+                        &mut s.gpu_3d,
+                        false,
+                        "Simple (for slow or unsupported graphics)",
+                    )
+                    .changed();
                     if let Some(note) = gpu_note {
                         ui.colored_label(Color32::from_rgb(240, 150, 80), note);
                     }
@@ -690,22 +912,22 @@ impl App {
                 "Sets the four settings below. Changing one of them makes it Custom.",
                 |ui| {
                     ui.add_enabled_ui(s.gpu_3d, |ui| {
-                        ui.horizontal(|ui| {
-                            let mut c = false;
-                            let level = s.graphics().level();
-                            for q in crate::gfx::Quality::ALL {
-                                if ui.radio(level == Some(q), q.label()).clicked() {
-                                    s.gfx_quality = q;
-                                    s.gfx_custom = None;
-                                    c = true;
-                                }
-                            }
-                            // Shown, not picked: it is what changing one
-                            // of the settings below makes.
-                            let _ = ui.radio(level.is_none(), "Custom");
-                            c
-                        })
-                        .inner
+                        let mut level = s.graphics().level();
+                        let mut options: Vec<_> = crate::gfx::Quality::ALL
+                            .iter()
+                            .map(|&q| (Some(q), q.label(), ""))
+                            .collect();
+                        // Shown, not picked: it is what changing one of the
+                        // settings below makes.
+                        if level.is_none() {
+                            options.push((None, "Custom", "Your own mix of the settings below"));
+                        }
+                        let c = segmented_some(ui, &mut level, &options, |l| l.is_some());
+                        if let (true, Some(q)) = (c, level) {
+                            s.gfx_quality = q;
+                            s.gfx_custom = None;
+                        }
+                        c
                     })
                     .inner
                 },
@@ -713,17 +935,9 @@ impl App {
             let mut g = s.graphics();
             let before = g;
             let choices = |ui: &mut egui::Ui, value: &mut u8, names: &[(u8, &str)]| {
-                ui.add_enabled_ui(s.gpu_3d, |ui| {
-                    ui.horizontal(|ui| {
-                        let mut c = false;
-                        for &(v, label) in names {
-                            c |= ui.radio_value(value, v, label).changed();
-                        }
-                        c
-                    })
+                let options: Vec<_> = names.iter().map(|&(v, l)| (v, l, "")).collect();
+                ui.add_enabled_ui(s.gpu_3d, |ui| segmented(ui, value, &options))
                     .inner
-                })
-                .inner
             };
             let three = |names: [&'static str; 3]| [(0, names[0]), (1, names[1]), (2, names[2])];
             use crate::gfx::Graphics;
@@ -770,20 +984,17 @@ impl App {
                  Automatic: 100%, or 67% on Low.",
                 |ui| {
                     ui.add_enabled_ui(s.gpu_3d, |ui| {
-                        ui.horizontal(|ui| {
-                            let mut c = false;
-                            for (pct, label) in [
-                                (0, "Automatic"),
-                                (100, "100%"),
-                                (85, "85%"),
-                                (75, "75%"),
-                                (50, "50%"),
-                            ] {
-                                c |= ui.radio_value(&mut s.resolution, pct, label).changed();
-                            }
-                            c
-                        })
-                        .inner
+                        segmented(
+                            ui,
+                            &mut s.resolution,
+                            &[
+                                (0, "Automatic", ""),
+                                (100, "100%", ""),
+                                (85, "85%", ""),
+                                (75, "75%", ""),
+                                (50, "50%", ""),
+                            ],
+                        )
                     })
                     .inner
                 },
@@ -797,18 +1008,15 @@ impl App {
                      NVIDIA offload, where Wayland can hold the frame rate to 30.\n\nNow: {now}."
                 );
                 changed |= row(ui, "Window", &tip, |ui| {
-                    ui.horizontal(|ui| {
-                        let mut c = false;
-                        for (v, label) in [
-                            (AUTOMATIC, "Automatic"),
-                            (WAYLAND, "Wayland"),
-                            (X11, "X11 (XWayland)"),
-                        ] {
-                            c |= ui.radio_value(&mut s.window_system, v, label).changed();
-                        }
-                        c
-                    })
-                    .inner
+                    segmented(
+                        ui,
+                        &mut s.window_system,
+                        &[
+                            (AUTOMATIC, "Automatic", ""),
+                            (WAYLAND, "Wayland", ""),
+                            (X11, "X11 (XWayland)", ""),
+                        ],
+                    )
                 });
             }
             changed |= row(
@@ -816,17 +1024,27 @@ impl App {
                 "Frame rate",
                 "30 FPS is smooth enough for riding and halves the work.",
                 |ui| {
-                    ui.horizontal(|ui| {
-                        let mut c = false;
-                        for (fps, label) in [(30, "30 FPS"), (60, "60 FPS"), (0, "Screen rate")] {
-                            c |= ui.radio_value(&mut s.fps_limit, fps, label).changed();
-                        }
-                        c
-                    })
-                    .inner
+                    segmented(
+                        ui,
+                        &mut s.fps_limit,
+                        &[
+                            (30, "30 FPS", ""),
+                            (60, "60 FPS", ""),
+                            (0, "Screen rate", "As many as your screen shows"),
+                        ],
+                    )
                 },
             );
         });
+        if changed {
+            self.mark_dirty();
+        }
+    }
+
+    /// Display: the interface, the ride screen and the sky.
+    fn display_more(&mut self, ui: &mut egui::Ui) {
+        let s = &mut self.store.settings;
+        let mut changed = false;
         let mut scale = s.ui_scale;
         card(ui, "Interface", |ui| {
             row(ui, "Interface size", "", |ui| {
@@ -846,52 +1064,38 @@ impl App {
         }
         card(ui, "Ride screen", |ui| {
             changed |= row(ui, "Show", "Press V while riding to switch.", |ui| {
-                ui.horizontal(|ui| {
-                    let a = ui.radio_value(&mut s.view_3d, true, "3D view").changed();
-                    let b = ui.radio_value(&mut s.view_3d, false, "Dashboard").changed();
-                    a || b
-                })
-                .inner
+                segmented(
+                    ui,
+                    &mut s.view_3d,
+                    &[
+                        (true, "3D view", "The 3D world"),
+                        (false, "Dashboard", "Numbers and charts"),
+                    ],
+                )
             });
             changed |= row(
                 ui,
                 "Screen",
                 "Pausing, finishing or ten minutes without pedalling lets it sleep as usual.",
                 |ui| {
-                    ui.checkbox(&mut s.keep_awake, "Keep the screen awake while riding")
-                        .changed()
+                    checkbox(ui, &mut s.keep_awake, "Keep the screen awake while riding").changed()
                 },
             );
             changed |= row(
                 ui,
                 "Frame rate counter",
                 "Press F while riding to switch it on or off.",
-                |ui| {
-                    ui.checkbox(&mut s.show_fps, "Show it over the 3D view")
-                        .changed()
-                },
+                |ui| checkbox(ui, &mut s.show_fps, "Show it over the 3D view").changed(),
             );
         });
         card(ui, "Sky", |ui| {
             changed |= row(ui, "Time of day", "", |ui| {
-                ui.horizontal(|ui| {
-                    let mut c = false;
-                    for t in TimeOfDay::ALL {
-                        c |= ui.radio_value(&mut s.time_of_day, t, t.label()).changed();
-                    }
-                    c
-                })
-                .inner
+                let options = TimeOfDay::ALL.map(|t| (t, t.label(), ""));
+                segmented(ui, &mut s.time_of_day, &options)
             });
             changed |= row(ui, "Weather", "", |ui| {
-                ui.horizontal(|ui| {
-                    let mut c = false;
-                    for w in Weather::ALL {
-                        c |= ui.radio_value(&mut s.weather, w, w.label()).changed();
-                    }
-                    c
-                })
-                .inner
+                let options = Weather::ALL.map(|w| (w, w.label(), ""));
+                segmented(ui, &mut s.weather, &options)
             });
         });
         if changed {
@@ -911,7 +1115,7 @@ impl App {
                 "Beeps",
                 "A 3-2-1 countdown before each interval, a chime at the end, and a warning if \
                  the trainer disconnects.",
-                |ui| ui.checkbox(&mut s.sounds, "Play audio cues").changed(),
+                |ui| checkbox(ui, &mut s.sounds, "Play audio cues").changed(),
             );
             row(ui, "Volume", "", |ui| {
                 ui.horizontal(|ui| {
@@ -951,12 +1155,12 @@ impl App {
         let mut toggled = false;
         card(ui, "", |ui| {
             ui.horizontal(|ui| {
-                toggled = ui
-                    .checkbox(
-                        &mut on,
-                        RichText::new("Turn on the phone remote").size(15.0),
-                    )
-                    .changed();
+                toggled = checkbox(
+                    ui,
+                    &mut on,
+                    RichText::new("Turn on the phone remote").size(15.0),
+                )
+                .changed();
                 help_tip(
                     ui,
                     "See your numbers on your phone and start, pause, skip steps or change \
@@ -1154,10 +1358,7 @@ impl App {
                 ui,
                 "Finished rides",
                 "Sent as indoor (trainer) rides.",
-                |ui| {
-                    ui.checkbox(&mut s.strava_upload, "Upload when I press Finish")
-                        .changed()
-                },
+                |ui| checkbox(ui, &mut s.strava_upload, "Upload when I press Finish").changed(),
             );
         });
         if changed {
@@ -1242,16 +1443,13 @@ impl App {
                 "Planned rides",
                 "The next four weeks, checked every 30 minutes.",
                 |ui| {
-                    let c = ui
-                        .checkbox(&mut s.icu_sync_plan, "Add them to my calendar")
-                        .changed();
+                    let c = checkbox(ui, &mut s.icu_sync_plan, "Add them to my calendar").changed();
                     sync_now = ui.button("Sync now").clicked();
                     c
                 },
             );
             changed |= row(ui, "Finished rides", "", |ui| {
-                ui.checkbox(&mut s.icu_upload, "Upload when I press Finish")
-                    .changed()
+                checkbox(ui, &mut s.icu_upload, "Upload when I press Finish").changed()
             });
             if let Some(ftp) = icu_ftp.filter(|f| (f - s.ftp).abs() >= 1.0) {
                 row(ui, "FTP", "", |ui| {
@@ -1274,7 +1472,8 @@ impl App {
         }
     }
 
-    fn settings_routes(&mut self, ui: &mut egui::Ui) {
+    /// Routes: making random ones.
+    fn routes_random(&mut self, ui: &mut egui::Ui) {
         let mut make = false;
         let mut forget = None;
         let mut changed = false;
@@ -1321,15 +1520,8 @@ impl App {
                 "A loop is ridden lap after lap. Point to point finishes somewhere else; the road \
                  carries on past the finish if your workout is still going.",
                 |ui| {
-                    let mut c = false;
-                    ui.horizontal(|ui| {
-                        for shape in route::Shape::ALL {
-                            c |= ui
-                                .selectable_value(&mut r.shape, shape, shape.label())
-                                .changed();
-                        }
-                    });
-                    c
+                    let options = route::Shape::ALL.map(|s| (s, s.label(), ""));
+                    segmented(ui, &mut r.shape, &options)
                 },
             );
                 changed |= row(
@@ -1338,13 +1530,8 @@ impl App {
                 "Flat: under 2 %. Rolling: up to 5 %. Hilly: up to 8.5 %. Mountains: long climbs \
                  up to 10 %.",
                 |ui| {
-                    let mut c = false;
-                    ui.horizontal(|ui| {
-                        for h in crate::routegen::Hills::ALL {
-                            c |= ui.selectable_value(&mut r.hills, h, h.label()).changed();
-                        }
-                    });
-                    c
+                    let options = crate::routegen::Hills::ALL.map(|h| (h, h.label(), ""));
+                    segmented(ui, &mut r.hills, &options)
                 },
             );
                 row(ui, "", "", |ui| {
@@ -1387,6 +1574,10 @@ impl App {
             self.rebuild_routes();
             self.mark_dirty();
         }
+    }
+
+    /// Routes: the ones you imported.
+    fn routes_imported(&mut self, ui: &mut egui::Ui) {
         let mut remove = None;
         let mut rebuild = false;
         let mut renamed = None;
@@ -1437,16 +1628,8 @@ impl App {
                                 rebuild = true;
                             }
                             let mut shape = g.shape();
-                            egui::ComboBox::from_id_salt(("shape", i))
-                                .width(130.0)
-                                .truncate()
-                                .selected_text(shape.label())
-                                .show_ui(ui, |ui| {
-                                    for option in route::Shape::ALL {
-                                        ui.selectable_value(&mut shape, option, option.label());
-                                    }
-                                });
-                            if shape != g.shape() {
+                            let options = route::Shape::ALL.map(|s| (s, s.label(), ""));
+                            if segmented(ui, &mut shape, &options) {
                                 g.shape = Some(shape);
                                 rebuild = true;
                             }
@@ -1583,12 +1766,12 @@ impl App {
                 "Asks GitHub once at start-up whether a newer version exists. Nothing about you \
                  or your rides is sent.",
                 |ui| {
-                    changed |= ui
-                        .checkbox(
-                            &mut self.store.settings.check_updates,
-                            "Check for new versions",
-                        )
-                        .changed();
+                    changed |= checkbox(
+                        ui,
+                        &mut self.store.settings.check_updates,
+                        "Check for new versions",
+                    )
+                    .changed();
                     use crate::update::Status;
                     let checking = matches!(self.update, Some(Status::Checking));
                     match &self.update {

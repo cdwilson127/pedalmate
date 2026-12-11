@@ -38,6 +38,26 @@ pub mod measure {
     pub const CLIMB: Color32 = Color32::from_rgb(111, 208, 140);
 }
 
+/// The track of a row of choices, and the orange of the chosen one (the
+/// same orange as a selected list entry).
+pub const TRACK: Color32 = Color32::from_rgb(34, 38, 49);
+pub const CHOSEN: Color32 = Color32::from_rgb(204, 95, 34);
+/// The edge of an unticked box or unpicked radio button: 3:1 against a card.
+pub const MARK_EDGE: Color32 = Color32::from_rgb(98, 106, 126);
+
+/// Outline the box of a checkbox or radio button, so one that is off still
+/// shows on a card. Set on a scope around the one widget: buttons share
+/// these strokes and stay without an outline.
+pub fn outline_marks(v: &mut egui::Visuals) {
+    let w = &mut v.widgets;
+    w.inactive.bg_fill = WELL;
+    w.inactive.bg_stroke = Stroke::new(1.0, MARK_EDGE);
+    w.hovered.bg_fill = WELL;
+    w.hovered.bg_stroke = Stroke::new(1.0, TEXT_DIM);
+    w.active.bg_fill = CARD_HI;
+    w.active.bg_stroke = Stroke::new(1.0, TEXT);
+}
+
 /// Hairline around cards and panels.
 pub const HAIRLINE: Color32 = Color32::from_rgba_premultiplied(18, 19, 22, 18);
 

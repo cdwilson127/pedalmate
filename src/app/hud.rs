@@ -410,7 +410,7 @@ impl App {
             painter,
             Pos2::new(x0, y),
             Align2::LEFT_TOP,
-            "POWER · 3 S",
+            "POWER · 3 s",
             theme::TEXT_DIM,
         );
         let frac = power.map(|p| p / ftp);
@@ -512,7 +512,7 @@ impl App {
                 painter.text(
                     Pos2::new(tr.left() - 8.0, mid),
                     Align2::RIGHT_CENTER,
-                    format!("{d:+.0}"),
+                    text::signed(d, 0),
                     theme::medium(12.0),
                     if close { theme::GOOD } else { theme::WARN },
                 );
@@ -636,7 +636,7 @@ impl App {
                 painter,
                 Pos2::new(x1, y - 3.0),
                 Align2::RIGHT_TOP,
-                &format!("Trainer {g:+.1}%"),
+                &format!("Trainer {}%", text::signed(g, 1)),
                 theme::TEXT_DIM,
             );
         }
@@ -698,7 +698,7 @@ impl App {
         y += 46.0;
         // The gradient takes its colour from the profile below.
         let gcol = theme::mix(charts::grade_color(grade as f32), Color32::WHITE, 0.2);
-        cell(0, y, "GRADE", format!("{grade:+.1}"), "%", gcol);
+        cell(0, y, "GRADE", text::signed(grade as f32, 1), "%", gcol);
         cell(
             1,
             y,

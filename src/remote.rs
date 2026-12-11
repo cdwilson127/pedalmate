@@ -401,7 +401,8 @@ function render(s) {
   } else {
     $('third-k').textContent = 'Cadence'; $('third').textContent = '—'; $('third-u').textContent = 'rpm';
   }
-  $('grade').textContent = (s.grade >= 0 ? '+' : '') + fmt(s.grade, 1);
+  $('grade').textContent = s.grade === null || s.grade === undefined ? '—'
+    : (s.grade >= 0.05 ? '+' : '') + fmt(Math.abs(s.grade) < 0.05 ? 0 : s.grade, 1).replace('-', '\u2212');
   zone('z-grade', s.grade_color);
   // As on the ride screen: two decimals under 10, one from there on.
   $('dist').textContent = fmt(s.distance, Math.round(s.distance * 100) < 1000 ? 2 : 1);

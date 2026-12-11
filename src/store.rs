@@ -30,6 +30,10 @@ pub struct Settings {
     pub glove_colour: [u8; 3],
     pub sock_colour: [u8; 3],
     pub shoe_colour: [u8; 3],
+    /// The club kit worn (`kit::CLUB_KITS` id), or empty for your own
+    /// colours; and your own colours, kept while a club kit is worn.
+    pub club_kit: String,
+    pub own_kit: Option<crate::kit::Colours>,
     /// The water bottle on the bike (its cap is the jersey's colour).
     pub bottle_colour: [u8; 3],
     pub cda: f32,
@@ -148,6 +152,29 @@ impl Settings {
     }
 }
 
+impl Settings {
+    /// The five kit colours worn: jersey, helmet, gloves, socks, shoes.
+    pub fn kit(&self) -> crate::kit::Colours {
+        [
+            self.jersey,
+            self.helmet_colour,
+            self.glove_colour,
+            self.sock_colour,
+            self.shoe_colour,
+        ]
+    }
+
+    pub fn set_kit(&mut self, c: crate::kit::Colours) {
+        [
+            self.jersey,
+            self.helmet_colour,
+            self.glove_colour,
+            self.sock_colour,
+            self.shoe_colour,
+        ] = c;
+    }
+}
+
 impl Default for Settings {
     fn default() -> Self {
         Settings {
@@ -164,6 +191,8 @@ impl Default for Settings {
             glove_colour: [44, 44, 48],
             sock_colour: [233, 233, 233],
             shoe_colour: [238, 238, 239],
+            club_kit: String::new(),
+            own_kit: None,
             bottle_colour: [238, 238, 235],
             cda: 0.32,
             crr: 0.004,

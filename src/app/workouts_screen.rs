@@ -89,7 +89,8 @@ impl App {
                             for w in items {
                                 let sel = self.selected_workout.as_deref() == Some(&w.id);
                                 let (_, tss) = w.load();
-                                let meta = format!("{} · {:.0} TSS", fmt_dur(w.duration()), tss);
+                                let meta =
+                                    format!("{} · {:.0} TSS", text::duration(w.duration()), tss);
                                 if list_row(ui, sel, &w.name, &meta, colour).clicked() {
                                     self.selected_workout = Some(w.id.clone());
                                     self.editing = false;
@@ -135,7 +136,7 @@ impl App {
                             theme::mix(colour, Color32::WHITE, 0.15),
                         );
                         for text in [
-                            fmt_dur(w.duration()),
+                            text::duration(w.duration()),
                             format!("{tss:.0} TSS"),
                             format!("IF {ifac:.2}"),
                             format!("up to {:.0} W", w.max_target() * ftp),
@@ -193,7 +194,7 @@ impl App {
                             self.notify(format!(
                                 "Scheduled {} on {}",
                                 w.name,
-                                self.schedule_date.format("%a %d %b")
+                                text::short_date(self.schedule_date)
                             ));
                         }
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -453,9 +454,9 @@ fn step_table(ui: &mut egui::Ui, steps: &[Step], ftp: f32) {
                     "Intervals",
                     format!(
                         "{repeat}× {} at {} / {} at {}",
-                        fmt_dur(on_secs as f32),
+                        text::duration(on_secs as f32),
                         pct(on_power),
-                        fmt_dur(off_secs as f32),
+                        text::duration(off_secs as f32),
                         pct(off_power)
                     ),
                     format!("{} / {}", watts(on_power), watts(off_power)),
@@ -474,7 +475,7 @@ fn step_table(ui: &mut egui::Ui, steps: &[Step], ftp: f32) {
                 ),
             };
             Row {
-                time: fmt_dur(s.secs() as f32),
+                time: text::duration(s.secs() as f32),
                 kind,
                 target,
                 watts,

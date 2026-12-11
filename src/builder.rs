@@ -5,8 +5,9 @@
 
 use crate::app::{cadence_edit, pct_edit, secs_edit};
 use crate::charts::zone_color;
+use crate::text;
 use crate::theme;
-use crate::workout::{fmt_dur, Step};
+use crate::workout::Step;
 use eframe::egui::{
     self, Align2, Color32, CursorIcon, Key, Modifiers, Pos2, Rect, RichText, Sense, Shape, Stroke,
     Vec2,
@@ -408,7 +409,7 @@ impl Builder {
                     .add(button)
                     .on_hover_text(format!(
                         "{name}: {} at {:.0}% of FTP, after the selected block",
-                        fmt_dur(*secs as f32),
+                        text::duration(*secs as f32),
                         power * 100.0
                     ))
                     .clicked()
@@ -601,7 +602,7 @@ impl Builder {
             painter.text(
                 Pos2::new(x, plot.bottom() + 6.0),
                 Align2::CENTER_TOP,
-                fmt_dur(t),
+                text::duration(t),
                 theme::regular(10.0),
                 theme::TEXT_FAINT,
             );
@@ -977,10 +978,11 @@ fn label_step(painter: &egui::Painter, view: &View, step: &Step, start: f32) {
     let (x0, x1) = (view.x(start), view.x(start + secs));
     let pct = |f: f32| format!("{:.0}%", f * 100.0);
     let (top, bottom) = match *step {
-        Step::Steady { power, secs, .. } => (pct(power), fmt_dur(secs as f32)),
-        Step::Ramp { from, to, secs, .. } => {
-            (format!("{}→{}", pct(from), pct(to)), fmt_dur(secs as f32))
-        }
+        Step::Steady { power, secs, .. } => (pct(power), text::duration(secs as f32)),
+        Step::Ramp { from, to, secs, .. } => (
+            format!("{}→{}", pct(from), pct(to)),
+            text::duration(secs as f32),
+        ),
         Step::Intervals {
             repeat,
             on_secs,
@@ -989,9 +991,13 @@ fn label_step(painter: &egui::Painter, view: &View, step: &Step, start: f32) {
             ..
         } => (
             format!("{repeat}× {}", pct(on_power)),
-            format!("{}/{}", fmt_dur(on_secs as f32), fmt_dur(off_secs as f32)),
+            format!(
+                "{}/{}",
+                text::duration(on_secs as f32),
+                text::duration(off_secs as f32)
+            ),
         ),
-        Step::FreeRide { secs, .. } => ("Free".to_string(), fmt_dur(secs as f32)),
+        Step::FreeRide { secs, .. } => ("Free".to_string(), text::duration(secs as f32)),
     };
     let font = theme::semibold(11.0);
     let cx = (x0 + x1) / 2.0;
@@ -1049,10 +1055,14 @@ fn value_text(step: &Step, handle: Handle, ftp: f32) -> String {
         (Step::Ramp { to, .. }, Handle::Power(_)) => pw(*to),
         (Step::Intervals { on_power, .. }, Handle::Power(Part::On)) => pw(*on_power),
         (Step::Intervals { off_power, .. }, Handle::Power(_)) => pw(*off_power),
-        (Step::Intervals { on_secs, .. }, Handle::Length(Part::On)) => fmt_dur(*on_secs as f32),
-        (Step::Intervals { off_secs, .. }, Handle::Length(Part::Off)) => fmt_dur(*off_secs as f32),
+        (Step::Intervals { on_secs, .. }, Handle::Length(Part::On)) => {
+            text::duration(*on_secs as f32)
+        }
+        (Step::Intervals { off_secs, .. }, Handle::Length(Part::Off)) => {
+            text::duration(*off_secs as f32)
+        }
         (Step::Intervals { repeat, .. }, Handle::Length(_)) => format!("{repeat} ×"),
-        (s, _) => fmt_dur(s.secs() as f32),
+        (s, _) => text::duration(s.secs() as f32),
     }
 }
 

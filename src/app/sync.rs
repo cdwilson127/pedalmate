@@ -99,7 +99,10 @@ impl App {
         };
         let (adjust_label, adjust_value) = match self.ride.mode {
             Mode::Workout => ("Intensity", format!("{:.0}%", self.ride.intensity * 100.0)),
-            Mode::Slope => ("Slope", format!("{:+.1}%", self.ride.manual_grade)),
+            Mode::Slope => (
+                "Slope",
+                format!("{}%", text::signed(self.ride.manual_grade, 1)),
+            ),
             Mode::Route => (
                 "Trainer difficulty",
                 format!("{:.0}%", s.difficulty * 100.0),
