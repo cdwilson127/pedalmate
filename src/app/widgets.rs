@@ -967,10 +967,7 @@ pub(super) fn shortcuts_card(icon: &egui::Response) {
                             .font(theme::semibold(20.0))
                             .color(theme::TEXT),
                     );
-                    ui.label(
-                        RichText::new("While riding, when no text box has the cursor.")
-                            .color(theme::TEXT_DIM),
-                    );
+                    ui.label(RichText::new("On the Ride screen.").color(theme::TEXT_DIM));
                     ui.add_space(12.0);
                     let row_h = 34.0;
                     for (i, (key, what)) in KEYS.into_iter().enumerate() {
