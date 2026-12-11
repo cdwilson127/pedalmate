@@ -33,6 +33,8 @@ pub mod measure {
     pub const HEART: Color32 = Color32::from_rgb(255, 77, 106);
     pub const LOAD: Color32 = Color32::from_rgb(179, 136, 255);
     pub const WORK: Color32 = Color32::from_rgb(247, 143, 208);
+    /// Fatigue, beside fitness (`LOAD`): orange, so the two never look alike.
+    pub const FATIGUE: Color32 = Color32::from_rgb(255, 150, 70);
     pub const CLIMB: Color32 = Color32::from_rgb(111, 208, 140);
 }
 
