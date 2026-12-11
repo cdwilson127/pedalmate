@@ -229,13 +229,61 @@ pub(super) fn list_row(
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
-/// A row of choices in one rounded well, the chosen one raised. Returns
-/// whether the choice changed. Each option: value, label, hover text.
+/// The one control for picking one of a few short choices (two to five):
+/// a grey track with the chosen one in orange. Returns whether the choice
+/// changed. Each option: value, label, hover text (may be empty).
 pub(super) fn segmented<T: PartialEq + Copy>(
     ui: &mut egui::Ui,
     value: &mut T,
     options: &[(T, &str, &str)],
 ) -> bool {
+    segmented_some(ui, value, options, |_| true)
+}
+
+/// `segmented`, with some options greyed out (`allowed` false): shown, but
+/// not picked by a click.
+pub(super) fn segmented_some<T: PartialEq + Copy>(
+    ui: &mut egui::Ui,
+    value: &mut T,
+    options: &[(T, &str, &str)],
+    allowed: impl Fn(&T) -> bool,
+) -> bool {
+    let picked: Vec<bool> = options.iter().map(|o| *value == o.0).collect();
+    let clicked = segment_row(ui, options, &picked, &allowed);
+    match clicked {
+        Some(i) if !picked[i] => {
+            *value = options[i].0;
+            true
+        }
+        _ => false,
+    }
+}
+
+/// The same track for choosing several (days of the week): each option
+/// turns on and off by itself. Returns whether any changed.
+pub(super) fn segmented_many(ui: &mut egui::Ui, on: &mut [bool], labels: &[&str]) -> bool {
+    let options: Vec<(usize, &str, &str)> = labels
+        .iter()
+        .enumerate()
+        .map(|(i, l)| (i, *l, ""))
+        .collect();
+    match segment_row(ui, &options, on, &|_| true) {
+        Some(i) => {
+            on[i] = !on[i];
+            true
+        }
+        None => false,
+    }
+}
+
+/// The track of `segmented`: paints the options with the `lit` ones in
+/// orange and returns the one clicked.
+fn segment_row<T>(
+    ui: &mut egui::Ui,
+    options: &[(T, &str, &str)],
+    lit: &[bool],
+    allowed: &dyn Fn(&T) -> bool,
+) -> Option<usize> {
     let font = theme::medium(13.0);
     let galleys: Vec<_> = options
         .iter()
@@ -245,13 +293,22 @@ pub(super) fn segmented<T: PartialEq + Copy>(
         })
         .collect();
     let h = ui.spacing().interact_size.y;
-    let widths: Vec<f32> = galleys.iter().map(|g| g.size().x + 22.0).collect();
+    // Less space around each label where the row would not fit.
+    let text: f32 = galleys.iter().map(|g| g.size().x).sum();
+    let n = options.len().max(1) as f32;
+    let pad = ((ui.available_width() - 6.0 - text) / n).clamp(8.0, 22.0);
+    let widths: Vec<f32> = galleys.iter().map(|g| g.size().x + pad).collect();
     let total: f32 = widths.iter().sum::<f32>() + 6.0;
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(total, h), Sense::hover());
+    let (rect, track) = ui.allocate_exact_size(Vec2::new(total, h), Sense::hover());
     let enabled = ui.is_enabled();
-    ui.painter()
-        .rect_filled(rect, CornerRadius::same(9), Color32::from_rgb(22, 25, 32));
-    let mut changed = false;
+    ui.painter().rect(
+        rect,
+        CornerRadius::same(9),
+        theme::TRACK,
+        Stroke::new(1.0, Color32::from_white_alpha(12)),
+        egui::StrokeKind::Inside,
+    );
+    let mut clicked = None;
     let mut x = rect.left() + 3.0;
     for (i, (o, galley)) in options.iter().zip(galleys).enumerate() {
         let r = Rect::from_min_size(
@@ -259,37 +316,45 @@ pub(super) fn segmented<T: PartialEq + Copy>(
             Vec2::new(widths[i], h - 6.0),
         );
         x += widths[i];
-        let resp = ui
-            .interact(r, ui.scope_id().with(("segment", o.1)), Sense::click())
-            .on_hover_text(o.2);
-        let selected = *value == o.0;
-        if resp.clicked() && !selected {
-            *value = o.0;
-            changed = true;
+        let open = enabled && allowed(&o.0);
+        let sense = if open { Sense::click() } else { Sense::hover() };
+        let mut resp = ui.interact(r, track.id.with(("segment", i)), sense);
+        if !o.2.is_empty() {
+            resp = resp.on_hover_text(o.2);
         }
-        let color = if !enabled {
-            if selected {
+        if open {
+            resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+        }
+        if resp.clicked() {
+            clicked = Some(i);
+        }
+        let on = lit[i];
+        let color = if !enabled || (!open && !on) {
+            if on {
                 theme::TEXT_DIM
             } else {
                 Color32::from_gray(78)
             }
-        } else if selected {
+        } else if on {
             Color32::WHITE
         } else if resp.hovered() {
             theme::TEXT
         } else {
             theme::TEXT_DIM
         };
-        if selected {
+        if on {
             ui.painter().rect_filled(
                 r,
                 CornerRadius::same(7),
                 if enabled {
-                    Color32::from_rgb(58, 64, 82)
+                    theme::CHOSEN
                 } else {
-                    Color32::from_rgb(38, 42, 54)
+                    Color32::from_rgb(58, 64, 82)
                 },
             );
+        } else if open && resp.hovered() {
+            ui.painter()
+                .rect_filled(r, CornerRadius::same(7), Color32::from_white_alpha(10));
         }
         ui.painter().galley_with_override_text_color(
             r.center() - galley.size() / 2.0,
@@ -297,7 +362,36 @@ pub(super) fn segmented<T: PartialEq + Copy>(
             color,
         );
     }
-    changed
+    clicked
+}
+
+/// A checkbox with an outline, so one that is off still shows.
+pub(super) fn checkbox(
+    ui: &mut egui::Ui,
+    checked: &mut bool,
+    text: impl Into<egui::WidgetText>,
+) -> egui::Response {
+    ui.scope(|ui| {
+        theme::outline_marks(ui.visuals_mut());
+        ui.checkbox(checked, text)
+    })
+    .inner
+}
+
+/// A radio button for a choice whose options are sentences (where
+/// `segmented` would be too wide), with an outline so an unpicked one
+/// shows.
+pub(super) fn radio_value<T: PartialEq>(
+    ui: &mut egui::Ui,
+    current: &mut T,
+    alternative: T,
+    text: impl Into<egui::WidgetText>,
+) -> egui::Response {
+    ui.scope(|ui| {
+        theme::outline_marks(ui.visuals_mut());
+        ui.radio_value(current, alternative, text)
+    })
+    .inner
 }
 
 /// Paint `text` as a QR code with `px`-sized modules on a white card.

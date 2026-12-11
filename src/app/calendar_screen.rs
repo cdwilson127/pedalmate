@@ -64,11 +64,8 @@ impl App {
                             });
                         });
                         side_card(ui, "Days you ride", |ui| {
-                            ui.horizontal_wrapped(|ui| {
-                                for (d, on) in self.plan_cfg.days.iter_mut().enumerate() {
-                                    ui.toggle_value(on, plan::weekday_label(d));
-                                }
-                            });
+                            let days: Vec<_> = (0..7).map(plan::weekday_label).collect();
+                            segmented_many(ui, &mut self.plan_cfg.days, &days);
                             ui.horizontal(|ui| {
                                 ui.label(RichText::new("Long ride on").color(theme::TEXT_DIM));
                                 egui::ComboBox::from_id_salt("plan-long")
@@ -86,7 +83,7 @@ impl App {
                                     });
                             });
                         });
-                        ui.checkbox(&mut self.replace_plan, "Replace what is planned")
+                        checkbox(ui, &mut self.replace_plan, "Replace what is planned")
                             .on_hover_text(
                                 "Workouts planned (and not done) from the start date are \
                                  removed first",

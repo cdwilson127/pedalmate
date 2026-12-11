@@ -175,7 +175,7 @@ impl App {
                             } else {
                                 format!("Show all Bluetooth devices ({} hidden)", hidden.len())
                             };
-                            ui.checkbox(&mut self.show_all_devices, all).on_hover_text(
+                            checkbox(ui, &mut self.show_all_devices, all).on_hover_text(
                                 "Phones, TVs, headphones… which aren't trainers or sensors",
                             );
                         }
@@ -348,8 +348,7 @@ impl App {
                             Err(e) => (format!("Could not save log: {e}"), Instant::now()),
                         });
                     }
-                    if ui
-                        .checkbox(&mut self.raw_log, "Log raw sensor data")
+                    if checkbox(ui, &mut self.raw_log, "Log raw sensor data")
                         .on_hover_text(
                             "Record every packet from your sensors, useful for diagnosing odd \
                              readings",
@@ -386,10 +385,7 @@ impl App {
     /// whether it can work.
     pub(super) fn shifting_section(&mut self, ui: &mut egui::Ui) {
         let s = &mut self.store.settings;
-        if ui
-            .checkbox(&mut s.virtual_shifting, "Use virtual shifting")
-            .changed()
-        {
+        if checkbox(ui, &mut s.virtual_shifting, "Use virtual shifting").changed() {
             self.mark_dirty();
         }
         if self.gears_arg && !self.store.settings.virtual_shifting {
