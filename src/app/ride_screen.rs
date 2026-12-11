@@ -148,31 +148,49 @@ impl App {
     }
 
     /// Choosing the ride: the kind of ride, the workout, the route and its
-    /// way round, and who to ride with (on Home).
-    pub(super) fn ride_setup(&mut self, ui: &mut egui::Ui) {
+    /// way round, and who to ride with (on Home, in one row). `compact`, for
+    /// a narrow window, makes the kind of ride a menu rather than segments,
+    /// and the workout and route menus narrower.
+    pub(super) fn ride_setup(&mut self, ui: &mut egui::Ui, compact: bool) {
         let mut mode = self.ride.mode;
-        if segmented(
-            ui,
-            &mut mode,
-            &[
-                (
-                    Mode::Workout,
-                    "Workout",
-                    "Structured workout: the trainer holds the target power (ERG)",
-                ),
-                (
-                    Mode::Route,
-                    "Free ride",
-                    "Resistance follows the road's gradient",
-                ),
-                (Mode::Slope, "Slope", "Choose a fixed gradient yourself"),
-                (
-                    Mode::HeartRate,
-                    "Heart rate",
-                    "Hold a target heart rate: VeloForge adjusts the trainer's power for you",
-                ),
-            ],
-        ) {
+        let kinds = [
+            (
+                Mode::Workout,
+                "Workout",
+                "Structured workout: the trainer holds the target power (ERG)",
+            ),
+            (
+                Mode::Route,
+                "Free ride",
+                "Resistance follows the road's gradient",
+            ),
+            (Mode::Slope, "Slope", "Choose a fixed gradient yourself"),
+            (
+                Mode::HeartRate,
+                "Heart rate",
+                "Hold a target heart rate: VeloForge adjusts the trainer's power for you",
+            ),
+        ];
+        let picked = if compact {
+            let label = kinds.iter().find(|k| k.0 == mode).map_or("", |k| k.1);
+            fixed_menu(ui, 108.0, format!("{label} ▾"), |ui| {
+                ui.set_min_width(200.0);
+                for (m, label, hint) in kinds {
+                    if ui
+                        .selectable_label(mode == m, label)
+                        .on_hover_text(hint)
+                        .clicked()
+                    {
+                        mode = m;
+                        ui.close();
+                    }
+                }
+            });
+            mode != self.ride.mode
+        } else {
+            segmented(ui, &mut mode, &kinds)
+        };
+        if picked {
             let w = if mode == Mode::Workout {
                 self.ride_workout
                     .clone()
@@ -200,21 +218,30 @@ impl App {
                 .map(|w| w.name.clone())
                 .unwrap_or("Choose workout".into());
             let mut pick = None;
-            egui::ComboBox::from_id_salt("ride-workout")
-                .width(170.0)
-                .truncate()
-                .selected_text(current)
-                .show_ui(ui, |ui| {
-                    for w in self.library() {
-                        let label = format!("{}  ·  {}", w.name, fmt_dur(w.duration()));
-                        if ui
-                            .selectable_label(self.ride_workout.as_deref() == Some(&w.id), label)
-                            .clicked()
-                        {
-                            pick = Some(w.id.clone());
+            // In a space of its own, so a long name is cut short rather
+            // than pushing the row wider (a combo box's width is only its
+            // least).
+            let width = if compact { 140.0 } else { 170.0 };
+            fixed_left(ui, width, |ui| {
+                egui::ComboBox::from_id_salt("ride-workout")
+                    .width(width)
+                    .truncate()
+                    .selected_text(current)
+                    .show_ui(ui, |ui| {
+                        for w in self.library() {
+                            let label = format!("{}  ·  {}", w.name, fmt_dur(w.duration()));
+                            if ui
+                                .selectable_label(
+                                    self.ride_workout.as_deref() == Some(&w.id),
+                                    label,
+                                )
+                                .clicked()
+                            {
+                                pick = Some(w.id.clone());
+                            }
                         }
-                    }
-                });
+                    });
+            });
             if let Some(id) = pick {
                 self.load_ride(Some(id), None);
             }
@@ -222,26 +249,32 @@ impl App {
         let mut ri = self.route_idx;
         let units = self.store.settings.units;
         let mut random = false;
-        egui::ComboBox::from_id_salt("ride-route")
-            .width(300.0)
-            .truncate()
-            .selected_text(units.route_name(&self.routes[ri].name))
-            .show_ui(ui, |ui| {
-                for (i, r) in self.routes.iter().enumerate() {
-                    ui.selectable_value(&mut ri, i, units.route_name(&r.name));
-                }
-                ui.separator();
-                let r = &self.store.settings.random_route;
-                random = ui
-                    .selectable_label(false, "+ New random route")
-                    .on_hover_text(format!(
-                        "{}, {} km, {} (change these in Settings → Routes)",
-                        r.scenery.label(),
-                        r.km,
-                        r.hills.label().to_lowercase()
-                    ))
-                    .clicked();
-            });
+        // The route takes what the row has left after Reverse and the
+        // companion menu (measured from the cursor: in a row that wraps,
+        // the available width is the whole row's).
+        let route_width = (ui.max_rect().right() - ui.cursor().left() - 220.0).clamp(150.0, 300.0);
+        fixed_left(ui, route_width, |ui| {
+            egui::ComboBox::from_id_salt("ride-route")
+                .width(route_width)
+                .truncate()
+                .selected_text(units.route_name(&self.routes[ri].name))
+                .show_ui(ui, |ui| {
+                    for (i, r) in self.routes.iter().enumerate() {
+                        ui.selectable_value(&mut ri, i, units.route_name(&r.name));
+                    }
+                    ui.separator();
+                    let r = &self.store.settings.random_route;
+                    random = ui
+                        .selectable_label(false, "+ New random route")
+                        .on_hover_text(format!(
+                            "{}, {} km, {} (change these in Settings → Routes)",
+                            r.scenery.label(),
+                            r.km,
+                            r.hills.label().to_lowercase()
+                        ))
+                        .clicked();
+                });
+        });
         if random {
             self.new_random_route();
             ri = self.route_idx;
