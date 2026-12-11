@@ -357,7 +357,7 @@ impl App {
                                         .color(theme::TEXT),
                                 );
                                 ui.label(
-                                    RichText::new(s.start.format("%A %-d %B, %H:%M").to_string())
+                                    RichText::new(text::long_date_time(s.start.naive_local()))
                                         .color(theme::TEXT_DIM),
                                 );
                                 ui.add_space(10.0);
@@ -537,7 +537,7 @@ impl App {
                     .store
                     .history
                     .get(i)
-                    .map(|h| format!("{} on {}", h.name, h.start.format("%a %d %b")))
+                    .map(|h| format!("{} on {}", h.name, text::short_date(h.start.date_naive())))
                     .unwrap_or_default();
                 egui::Window::new("Delete ride?")
                     .collapsible(false)

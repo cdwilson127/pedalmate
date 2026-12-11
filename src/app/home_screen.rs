@@ -285,7 +285,7 @@ impl App {
                         w.name.clone(),
                         format!(
                             "{} · {:.0} TSS · IF {:.2} · {}",
-                            fmt_dur(w.duration()),
+                            text::duration(w.duration()),
                             tss,
                             ifac,
                             w.category.label()
@@ -449,7 +449,7 @@ impl App {
             for (text, font, colour, dy) in [
                 (w.name.clone(), theme::medium(14.0), theme::TEXT, -9.0),
                 (
-                    format!("{} · {:.0} TSS", fmt_dur(w.duration()), tss),
+                    format!("{} · {:.0} TSS", text::duration(w.duration()), tss),
                     theme::regular(12.5),
                     theme::TEXT_DIM,
                     9.0,
@@ -497,9 +497,9 @@ impl App {
         let tiles = [
             Tile {
                 label: "Time this week",
-                value: fmt_hours(done.secs),
+                value: text::total(done.secs),
                 sub: if planned_secs > 0.0 {
-                    format!("of {} planned", fmt_hours(planned_secs))
+                    format!("of {} planned", text::total(planned_secs))
                 } else {
                     rides.clone()
                 },
@@ -529,7 +529,7 @@ impl App {
             },
             Tile {
                 label: "Form",
-                value: format!("{form:+.0}"),
+                value: text::signed(form, 0),
                 sub: format!(
                     "{}  ·  fitness {fitness:.0}, fatigue {fatigue:.0}",
                     form_word(form)
@@ -670,7 +670,7 @@ impl App {
                     p.text(
                         Pos2::new(inner.left(), thumb.top() + 28.0),
                         Align2::LEFT_TOP,
-                        fmt_hours(secs),
+                        text::total(secs),
                         theme::regular(12.5),
                         theme::TEXT_DIM,
                     );
@@ -747,7 +747,7 @@ impl App {
                     use theme::measure as m;
                     let coloured = [
                         (units.fmt_distance(h.distance_m, 1), m::DISTANCE),
-                        (fmt_dur(h.secs), m::TIME),
+                        (text::total(h.secs), m::TIME),
                         (format!("{:.0} W", h.avg_power), m::POWER),
                         (format!("{:.0} TSS", h.tss), m::LOAD),
                     ];
@@ -766,7 +766,7 @@ impl App {
                         g,
                         theme::TEXT,
                     );
-                    let when = h.start.format("%A %-d %B, %H:%M").to_string();
+                    let when = text::short_date_time(h.start.naive_local());
                     let sub = if cols == 0 {
                         format!("{when}  ·  {}", figures.join(" · "))
                     } else {

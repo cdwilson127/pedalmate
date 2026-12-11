@@ -12,9 +12,10 @@ use crate::ride::{self, Live, Mode, Physics, Ride, Summary};
 use crate::route::{self, Route};
 use crate::sound::{Cue, Sound};
 use crate::store::{Paths, Store};
+use crate::text;
 use crate::theme::{self, ACCENT, CARD};
 use crate::units::Units;
-use crate::workout::{self, fmt_clock, fmt_dur, Category, Step, Workout};
+use crate::workout::{self, fmt_clock, Category, Step, Workout};
 use crate::world::{Figure, Scene, Sky, TimeOfDay, Weather, World};
 use chrono::{Datelike, Duration, Local, NaiveDate};
 use eframe::egui::{
@@ -1240,7 +1241,7 @@ fn install_fallback_font(ctx: &egui::Context) {
         add_last("system-fallback", egui::FontData::from_owned(bytes));
     }
     // Last resort, already built in: egui's Hack font has the few symbols
-    // (such as the menu arrow ▾) that a system may lack.
+    // (such as arrows and check marks) that a system may lack.
     add_last(
         "bundled-symbols",
         egui::FontData::from_static(epaint_default_fonts::HACK_REGULAR),
