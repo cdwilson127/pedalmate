@@ -144,6 +144,100 @@ fn row<R>(ui: &mut egui::Ui, label: &str, tip: &str, add: impl FnOnce(&mut egui:
     .inner
 }
 
+/// A colour to click and change, outlined so a dark one shows on a card.
+fn colour_button(ui: &mut egui::Ui, c: &mut [u8; 3]) -> egui::Response {
+    ui.scope(|ui| {
+        theme::outline_marks(ui.visuals_mut());
+        ui.color_edit_button_srgb(c)
+    })
+    .inner
+}
+
+/// A kit to pick: its colours as a swatch, and its name.
+fn kit_tile(
+    ui: &mut egui::Ui,
+    w: f32,
+    selected: bool,
+    name: &str,
+    c: crate::kit::Colours,
+) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 38.0), Sense::click());
+    if ui.is_rect_visible(rect) {
+        let p = ui.painter();
+        let rgb = |c: [u8; 3]| Color32::from_rgb(c[0], c[1], c[2]);
+        let fill = if selected {
+            theme::CHOSEN.gamma_multiply(0.22)
+        } else if resp.hovered() {
+            Color32::from_rgb(44, 49, 63)
+        } else {
+            theme::TRACK
+        };
+        let edge = if selected {
+            Stroke::new(1.5, theme::CHOSEN)
+        } else {
+            Stroke::new(1.0, Color32::from_white_alpha(12))
+        };
+        p.rect(
+            rect,
+            CornerRadius::same(8),
+            fill,
+            edge,
+            egui::StrokeKind::Inside,
+        );
+        // The jersey, with the helmet's colour beside it.
+        let sw = Rect::from_min_size(
+            Pos2::new(rect.left() + 10.0, rect.center().y - 9.0),
+            Vec2::new(34.0, 18.0),
+        );
+        let split = sw.left() + 21.0;
+        p.rect_filled(
+            Rect::from_min_max(sw.min, Pos2::new(split, sw.bottom())),
+            CornerRadius {
+                nw: 4,
+                sw: 4,
+                ne: 0,
+                se: 0,
+            },
+            rgb(c[0]),
+        );
+        p.rect_filled(
+            Rect::from_min_max(
+                Pos2::new(split, sw.top()),
+                Pos2::new(sw.right(), sw.bottom()),
+            ),
+            CornerRadius {
+                nw: 0,
+                sw: 0,
+                ne: 4,
+                se: 4,
+            },
+            rgb(c[1]),
+        );
+        p.rect_stroke(
+            sw,
+            CornerRadius::same(4),
+            Stroke::new(1.0, Color32::from_white_alpha(40)),
+            egui::StrokeKind::Outside,
+        );
+        p.with_clip_rect(rect.shrink(4.0)).text(
+            Pos2::new(sw.right() + 10.0, rect.center().y),
+            Align2::LEFT_CENTER,
+            name,
+            if selected {
+                theme::medium(13.0)
+            } else {
+                theme::regular(13.0)
+            },
+            if selected {
+                Color32::WHITE
+            } else {
+                theme::TEXT
+            },
+        );
+    }
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
 fn zone_list(ui: &mut egui::Ui, rows: impl Iterator<Item = (Color32, String)>) {
     for (color, text) in rows {
         ui.horizontal(|ui| {
@@ -186,45 +280,109 @@ impl App {
         }
     }
 
-    /// Profile: how your rider and bike look, with a preview of them.
+    /// Profile: a preview of your rider and bike, and your kit.
     fn settings_look(&mut self, ui: &mut egui::Ui) {
         card(ui, "Preview", |ui| self.rider_preview(ui));
         let s = &mut self.store.settings;
         let mut changed = false;
-        card(ui, "Your kit", |ui| {
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing.x = 18.0;
-                for (name, colour) in [
-                    ("Jersey", &mut s.jersey),
-                    ("Helmet", &mut s.helmet_colour),
-                    ("Gloves", &mut s.glove_colour),
-                    ("Socks", &mut s.sock_colour),
-                    ("Shoes", &mut s.shoe_colour),
-                ] {
-                    ui.allocate_ui_with_layout(
-                        Vec2::new(64.0, 52.0),
-                        egui::Layout::top_down(egui::Align::Center),
-                        |ui| {
-                            changed |= ui.color_edit_button_srgb(colour).changed();
-                            ui.label(RichText::new(name).color(theme::TEXT_DIM));
-                        },
-                    );
+        card_tip(
+            ui,
+            "Your kit",
+            "Wear a club's kit, or choose each colour yourself. Changing a colour of a \
+             club's kit makes it your own; your own colours are kept while you wear a club's.",
+            |ui| {
+                // The kits as tiles, three to a row where there is room.
+                let gap = 8.0;
+                let per_row = if ui.available_width() >= 520.0 { 3 } else { 2 };
+                let w = (ui.available_width() - gap * (per_row - 1) as f32) / per_row as f32;
+                let own = s
+                    .own_kit
+                    .filter(|_| !s.club_kit.is_empty())
+                    .unwrap_or(s.kit());
+                let mut tiles: Vec<(&str, &str, crate::kit::Colours)> =
+                    vec![("", "Your own colours", own)];
+                tiles.extend(
+                    crate::kit::CLUB_KITS
+                        .iter()
+                        .map(|k| (k.id, k.name, k.colours)),
+                );
+                let mut pick = None;
+                for chunk in tiles.chunks(per_row) {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = gap;
+                        for &(id, name, colours) in chunk {
+                            if kit_tile(ui, w, s.club_kit == id, name, colours).clicked() {
+                                pick = Some(id);
+                            }
+                        }
+                    });
                 }
-            });
-            let d = crate::store::Settings::default();
-            if ui
-                .small_button("Back to the usual kit")
-                .on_hover_text("Jersey, helmet, gloves, socks and shoes as they first were")
-                .clicked()
-            {
-                s.jersey = d.jersey;
-                s.helmet_colour = d.helmet_colour;
-                s.glove_colour = d.glove_colour;
-                s.sock_colour = d.sock_colour;
-                s.shoe_colour = d.shoe_colour;
-                changed = true;
-            }
-        });
+                if let Some(id) = pick.filter(|id| *id != s.club_kit) {
+                    match crate::kit::find(id) {
+                        Some(k) => {
+                            if s.club_kit.is_empty() {
+                                s.own_kit = Some(s.kit());
+                            }
+                            s.set_kit(k.colours);
+                        }
+                        None => {
+                            if let Some(c) = s.own_kit {
+                                s.set_kit(c);
+                            }
+                        }
+                    }
+                    s.club_kit = id.to_string();
+                    changed = true;
+                }
+                ui.add_space(4.0);
+                ui.separator();
+                let mut edited = false;
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing.x = 18.0;
+                    for (name, colour) in [
+                        ("Jersey", &mut s.jersey),
+                        ("Helmet", &mut s.helmet_colour),
+                        ("Gloves", &mut s.glove_colour),
+                        ("Socks", &mut s.sock_colour),
+                        ("Shoes", &mut s.shoe_colour),
+                    ] {
+                        ui.allocate_ui_with_layout(
+                            Vec2::new(64.0, 52.0),
+                            egui::Layout::top_down(egui::Align::Center),
+                            |ui| {
+                                edited |= colour_button(ui, colour).changed();
+                                ui.label(RichText::new(name).color(theme::TEXT_DIM));
+                            },
+                        );
+                    }
+                });
+                if edited && !s.club_kit.is_empty() {
+                    // A club's kit, changed: now your own.
+                    s.club_kit.clear();
+                    s.own_kit = None;
+                }
+                changed |= edited;
+                let d = crate::store::Settings::default();
+                if s.club_kit.is_empty()
+                    && ui
+                        .small_button("Back to the usual kit")
+                        .on_hover_text("Jersey, helmet, gloves, socks and shoes as they first were")
+                        .clicked()
+                {
+                    s.set_kit(d.kit());
+                    changed = true;
+                }
+            },
+        );
+        if changed {
+            self.mark_dirty();
+        }
+    }
+
+    /// Profile: your bike.
+    fn settings_bike(&mut self, ui: &mut egui::Ui) {
+        let s = &mut self.store.settings;
+        let mut changed = false;
         card(ui, "Your bike", |ui| {
             changed |= row(ui, "Bike", "", |ui| {
                 segmented(
@@ -238,11 +396,11 @@ impl App {
             });
             if s.aero_bike {
                 changed |= row(ui, "Frame colour", "", |ui| {
-                    ui.color_edit_button_srgb(&mut s.bike_colour).changed()
+                    colour_button(ui, &mut s.bike_colour).changed()
                 });
             }
             changed |= row(ui, "Water bottle", "", |ui| {
-                ui.color_edit_button_srgb(&mut s.bottle_colour).changed()
+                colour_button(ui, &mut s.bottle_colour).changed()
             });
         });
         if changed {
@@ -340,7 +498,7 @@ impl App {
                 // Clear of the scroll bar floating over the right edge.
                 let wide = ui.available_width() - 14.0 >= TWO_COLUMNS;
                 let halves: Option<(Half, Half)> = match page {
-                    SettingsPage::Profile => Some((Self::profile_you, Self::settings_look)),
+                    SettingsPage::Profile => Some((Self::profile_left, Self::settings_look)),
                     SettingsPage::Riding => Some((Self::riding_main, Self::riding_more)),
                     SettingsPage::Display => Some((Self::display_main, Self::display_more)),
                     SettingsPage::Routes => Some((Self::routes_random, Self::routes_imported)),
@@ -383,6 +541,12 @@ impl App {
                     (None, _) => self.settings_data(ui),
                 }
             });
+    }
+
+    /// Profile's first half: you, your zones and your bike.
+    fn profile_left(&mut self, ui: &mut egui::Ui) {
+        self.profile_you(ui);
+        self.settings_bike(ui);
     }
 
     /// Profile: you, and your zones from that.
