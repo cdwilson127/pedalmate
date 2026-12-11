@@ -15,6 +15,7 @@ mod fit;
 mod gears;
 mod gfx;
 mod icu;
+mod kit;
 mod plan;
 mod platform;
 mod progress;

@@ -180,7 +180,8 @@ impl App {
                                         );
                                         ui.end_row();
                                         ui.label("Sounds");
-                                        ui.checkbox(
+                                        checkbox(
+                                            ui,
                                             &mut s.sounds,
                                             "Beep before an interval changes",
                                         );

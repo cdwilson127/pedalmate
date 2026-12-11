@@ -810,17 +810,17 @@ impl App {
             ui.set_min_width(170.0);
             ui.label(RichText::new("Time of day").weak());
             for t in TimeOfDay::ALL {
-                changed |= ui.radio_value(&mut s.time_of_day, t, t.label()).changed();
+                changed |= radio_value(ui, &mut s.time_of_day, t, t.label()).changed();
             }
             ui.separator();
             ui.label(RichText::new("Weather").weak());
             for w in Weather::ALL {
-                changed |= ui.radio_value(&mut s.weather, w, w.label()).changed();
+                changed |= radio_value(ui, &mut s.weather, w, w.label()).changed();
             }
             ui.separator();
             ui.label(RichText::new("Camera (C switches)").weak());
             for c in crate::world::Camera::ALL {
-                changed |= ui.radio_value(&mut s.camera, c, c.label()).changed();
+                changed |= radio_value(ui, &mut s.camera, c, c.label()).changed();
             }
         })
         .response
