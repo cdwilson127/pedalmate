@@ -166,7 +166,9 @@ impl App {
                         );
                         ui.add_space(14.0);
                     }
-                    ui.horizontal(|ui| {
+                    // Wraps in a narrow window rather than pushing the
+                    // page past its edge.
+                    ui.horizontal_wrapped(|ui| {
                         if ui
                             .add_enabled_ui(w.duration() > 0.0, |ui| {
                                 big_play_button(ui, "Ride now", Vec2::new(150.0, 44.0))
@@ -404,74 +406,137 @@ fn chip(ui: &mut egui::Ui, text: &str, colour: Color32) {
 
 /// A workout's steps as a table: each with its zone's colour, how long, what
 /// it is, its power target (as a share of FTP and in watts) and cadence.
+/// The table keeps inside its card: the columns spread across it when there
+/// is room, and a target too long for what is left ends in "…" (the whole
+/// of it on hover).
 fn step_table(ui: &mut egui::Ui, steps: &[Step], ftp: f32) {
     let pct = |p: f32| format!("{:.0}%", p * 100.0);
     let watts = |p: f32| format!("{:.0} W", p * ftp);
     let rpm = |c: Option<u32>| c.map_or("—".to_string(), |c| format!("{c} rpm"));
+    struct Row {
+        time: String,
+        kind: &'static str,
+        target: String,
+        watts: String,
+        cadence: String,
+        level: Option<f32>,
+    }
+    let rows: Vec<Row> = steps
+        .iter()
+        .map(|s| {
+            let (kind, target, watts, cadence, level) = match *s {
+                Step::Steady { power, cadence, .. } => (
+                    "Steady",
+                    pct(power),
+                    watts(power),
+                    rpm(cadence),
+                    Some(power),
+                ),
+                Step::Ramp {
+                    from, to, cadence, ..
+                } => (
+                    "Ramp",
+                    format!("{} → {}", pct(from), pct(to)),
+                    format!("{} → {}", watts(from), watts(to)),
+                    rpm(cadence),
+                    Some(from.max(to)),
+                ),
+                Step::Intervals {
+                    repeat,
+                    on_secs,
+                    on_power,
+                    off_secs,
+                    off_power,
+                    on_cadence,
+                    off_cadence,
+                } => (
+                    "Intervals",
+                    format!(
+                        "{repeat}× {} at {} / {} at {}",
+                        fmt_dur(on_secs as f32),
+                        pct(on_power),
+                        fmt_dur(off_secs as f32),
+                        pct(off_power)
+                    ),
+                    format!("{} / {}", watts(on_power), watts(off_power)),
+                    match (on_cadence, off_cadence) {
+                        (None, None) => "—".to_string(),
+                        (a, b) => format!("{} / {}", rpm(a), rpm(b)),
+                    },
+                    Some(on_power),
+                ),
+                Step::FreeRide { cadence, .. } => (
+                    "Free ride",
+                    "the road".to_string(),
+                    String::new(),
+                    rpm(cadence),
+                    None,
+                ),
+            };
+            Row {
+                time: fmt_dur(s.secs() as f32),
+                kind,
+                target,
+                watts,
+                cadence,
+                level,
+            }
+        })
+        .collect();
+
+    // How wide each column wants to be, then what the target may have.
+    const GAP: f32 = 24.0;
+    const MARK: f32 = 26.0;
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let painter = ui.painter().clone();
+    let width = |t: &str| {
+        painter
+            .layout_no_wrap(t.to_string(), font.clone(), Color32::WHITE)
+            .size()
+            .x
+    };
+    let widest = |head: &str, f: &dyn Fn(&Row) -> &str| {
+        rows.iter().map(|r| width(f(r))).fold(width(head), f32::max)
+    };
+    let natural = [
+        MARK,
+        // Bold, a little wider.
+        widest("Time", &|r| &r.time) + 4.0,
+        widest("Step", &|r| r.kind),
+        widest("Target", &|r| &r.target),
+        widest("", &|r| &r.watts),
+        widest("Cadence", &|r| &r.cadence),
+    ];
+    let room = ui.available_width() - 5.0 * GAP;
+    let others: f32 = natural.iter().sum::<f32>() - natural[3];
+    let target_w = natural[3].min((room - others).max(60.0));
+    let mut cols = natural;
+    cols[3] = target_w;
+    // The widest even share every column can take and still fit.
+    let (mut lo, mut hi) = (0.0_f32, (room / 6.0).max(0.0));
+    for _ in 0..20 {
+        let m = 0.5 * (lo + hi);
+        if cols.iter().map(|&c| c.max(m)).sum::<f32>() <= room {
+            lo = m;
+        } else {
+            hi = m;
+        }
+    }
+
     egui::Grid::new("steps")
         .striped(true)
         .num_columns(6)
-        .spacing([24.0, 7.0])
-        // Spread across the card.
-        .min_col_width(((ui.available_width() - 5.0 * 24.0) / 6.0).max(40.0))
+        .spacing([GAP, 7.0])
+        .min_col_width(lo)
         .show(ui, |ui| {
             for h in ["", "Time", "Step", "Target", "", "Cadence"] {
                 ui.label(RichText::new(h).color(theme::TEXT_FAINT));
             }
             ui.end_row();
-            for (i, s) in steps.iter().enumerate() {
-                let (kind, target, w, cadence, level) = match *s {
-                    Step::Steady { power, cadence, .. } => (
-                        "Steady",
-                        pct(power),
-                        watts(power),
-                        rpm(cadence),
-                        Some(power),
-                    ),
-                    Step::Ramp {
-                        from, to, cadence, ..
-                    } => (
-                        "Ramp",
-                        format!("{} → {}", pct(from), pct(to)),
-                        format!("{} → {}", watts(from), watts(to)),
-                        rpm(cadence),
-                        Some(from.max(to)),
-                    ),
-                    Step::Intervals {
-                        repeat,
-                        on_secs,
-                        on_power,
-                        off_secs,
-                        off_power,
-                        on_cadence,
-                        off_cadence,
-                    } => (
-                        "Intervals",
-                        format!(
-                            "{repeat}× {} at {} / {} at {}",
-                            fmt_dur(on_secs as f32),
-                            pct(on_power),
-                            fmt_dur(off_secs as f32),
-                            pct(off_power)
-                        ),
-                        format!("{} / {}", watts(on_power), watts(off_power)),
-                        match (on_cadence, off_cadence) {
-                            (None, None) => "—".to_string(),
-                            (a, b) => format!("{} / {}", rpm(a), rpm(b)),
-                        },
-                        Some(on_power),
-                    ),
-                    Step::FreeRide { cadence, .. } => (
-                        "Free ride",
-                        "the road".to_string(),
-                        String::new(),
-                        rpm(cadence),
-                        None,
-                    ),
-                };
+            for (i, row) in rows.into_iter().enumerate() {
                 ui.horizontal(|ui| {
-                    let (r, _) = ui.allocate_exact_size(Vec2::new(26.0, 18.0), Sense::hover());
-                    let colour = level.map_or(theme::TEXT_FAINT, charts::zone_color);
+                    let (r, _) = ui.allocate_exact_size(Vec2::new(MARK, 18.0), Sense::hover());
+                    let colour = row.level.map_or(theme::TEXT_FAINT, charts::zone_color);
                     ui.painter().rect_filled(
                         Rect::from_min_size(r.min + Vec2::new(0.0, 3.0), Vec2::new(4.0, 12.0)),
                         2.0,
@@ -485,11 +550,30 @@ fn step_table(ui: &mut egui::Ui, steps: &[Step], ftp: f32) {
                         theme::TEXT_FAINT,
                     );
                 });
-                ui.label(RichText::new(fmt_dur(s.secs() as f32)).strong());
-                ui.label(RichText::new(kind).color(theme::TEXT_DIM));
-                ui.label(target);
-                ui.label(RichText::new(w).color(theme::TEXT_DIM));
-                ui.label(RichText::new(cadence).color(theme::TEXT_DIM));
+                ui.label(RichText::new(row.time).strong());
+                ui.label(RichText::new(row.kind).color(theme::TEXT_DIM));
+                let g = super::home_screen::one_line(
+                    ui.painter(),
+                    row.target.clone(),
+                    font.clone(),
+                    ui.visuals().text_color(),
+                    target_w,
+                );
+                let (r, resp) = ui.allocate_exact_size(
+                    Vec2::new(g.size().x, g.size().y.max(18.0)),
+                    Sense::hover(),
+                );
+                let elided = g.elided;
+                ui.painter().galley(
+                    Pos2::new(r.left(), r.center().y - 0.5 * g.size().y),
+                    g,
+                    Color32::WHITE,
+                );
+                if elided {
+                    resp.on_hover_text(row.target);
+                }
+                ui.label(RichText::new(row.watts).color(theme::TEXT_DIM));
+                ui.label(RichText::new(row.cadence).color(theme::TEXT_DIM));
                 ui.end_row();
             }
         });

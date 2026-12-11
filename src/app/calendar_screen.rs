@@ -284,6 +284,8 @@ impl App {
                         },
                     );
                     let mut yy = r.top() + 22.0;
+                    // Names cut short to fit, shown whole on hover.
+                    let mut cut: Vec<(Rect, String)> = Vec::new();
                     for p in self.store.plan.iter().filter(|p| p.date == date) {
                         let Some(w) = by_id(&p.workout_id) else {
                             continue;
@@ -329,13 +331,7 @@ impl App {
                             );
                             tx += 13.0;
                         }
-                        painter.with_clip_rect(pill).text(
-                            Pos2::new(tx, pill.center().y),
-                            Align2::LEFT_CENTER,
-                            &w.name,
-                            FontId::proportional(11.0),
-                            Color32::BLACK,
-                        );
+                        pill_text(&painter, pill, tx, w.name.clone(), Color32::BLACK, &mut cut);
                         yy += 18.0;
                     }
                     for h in self
@@ -352,18 +348,25 @@ impl App {
                             Vec2::new(r.width() - 8.0, 16.0),
                         );
                         painter.rect_filled(pill, CornerRadius::same(4), Color32::from_gray(80));
-                        painter.with_clip_rect(pill).text(
-                            pill.left_center() + Vec2::new(4.0, 0.0),
-                            Align2::LEFT_CENTER,
+                        // Grey says it was ridden; the name and how far.
+                        pill_text(
+                            &painter,
+                            pill,
+                            pill.left() + 4.0,
                             format!(
-                                "Ridden: {} · {}",
+                                "{} · {}",
                                 h.name,
                                 self.store.settings.units.fmt_distance(h.distance_m, 0)
                             ),
-                            FontId::proportional(11.0),
                             Color32::WHITE,
+                            &mut cut,
                         );
                         yy += 18.0;
+                    }
+                    if let Some(at) = resp.hover_pos() {
+                        if let Some((_, name)) = cut.into_iter().find(|(r, _)| r.contains(at)) {
+                            resp.on_hover_text(name);
+                        }
                     }
                 }
                 let wr = Rect::from_min_size(
@@ -602,4 +605,27 @@ fn side_card(ui: &mut egui::Ui, title: &str, add: impl FnOnce(&mut egui::Ui)) {
             add(ui);
         });
     ui.add_space(10.0);
+}
+
+/// A chip's text from `x` to its right edge, ending in "…" if it is too
+/// long; a name cut short is kept in `cut` to show whole on hover.
+fn pill_text(
+    painter: &egui::Painter,
+    pill: Rect,
+    x: f32,
+    text: String,
+    colour: Color32,
+    cut: &mut Vec<(Rect, String)>,
+) {
+    let g = super::home_screen::one_line(
+        painter,
+        text.clone(),
+        FontId::proportional(11.0),
+        colour,
+        pill.right() - 4.0 - x,
+    );
+    if g.elided {
+        cut.push((pill, text));
+    }
+    painter.galley(Pos2::new(x, pill.center().y - 0.5 * g.size().y), g, colour);
 }
