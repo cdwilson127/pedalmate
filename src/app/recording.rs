@@ -320,6 +320,28 @@ impl App {
         (left > 0.0 && untouched).then_some(left)
     }
 
+    /// While the ride just finished can still be resumed, put it on screen
+    /// in place of the fresh one, so its numbers stay up behind the card
+    /// instead of reading zero. Always followed by `hide_finished`.
+    pub(super) fn show_finished(&mut self) {
+        if self.resume_left().is_none() {
+            return;
+        }
+        if let Some(f) = self.finished.as_mut() {
+            std::mem::swap(&mut self.ride, &mut f.ride);
+            self.showing_finished = true;
+        }
+    }
+
+    /// The fresh ride back in place after `show_finished`.
+    pub(super) fn hide_finished(&mut self) {
+        if std::mem::take(&mut self.showing_finished) {
+            if let Some(f) = self.finished.as_mut() {
+                std::mem::swap(&mut self.ride, &mut f.ride);
+            }
+        }
+    }
+
     /// The file the ride just finished was saved to.
     pub(super) fn finished_file(&self) -> Option<&str> {
         let s = self.finished.as_ref()?.saved.as_ref()?;

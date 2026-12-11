@@ -113,6 +113,16 @@ impl App {
     /// The ride's banner, with segment news below it.
     fn banner_lines(&self) -> Vec<Line> {
         let mut lines = self.ride_banner_lines();
+        // Before the start, say a practice ride won't be kept: not only
+        // after it, on the Finish card.
+        if self.ride.state == ride::State::Ready && !lines.is_empty() && self.practice() {
+            lines.push((
+                "Practice ride with the simulated trainer: not saved".into(),
+                12.0,
+                theme::TEXT_DIM,
+                false,
+            ));
+        }
         let seg = self.segment_lines();
         if !seg.is_empty() && !lines.is_empty() {
             lines.push((String::new(), 2.0, theme::TEXT_DIM, false));
@@ -167,7 +177,7 @@ impl App {
                     false,
                 ),
                 (
-                    format!("{now}  ·  {} left", fmt_dur(left.ceil())),
+                    format!("{now}  ·  {} left", fmt_clock(left.ceil() as f64)),
                     26.0,
                     Color32::WHITE,
                     true,
@@ -333,7 +343,7 @@ impl App {
                 y += size + 7.0;
             }
         }
-        if self.ride.state == ride::State::Paused {
+        if self.ride.state == ride::State::Paused && !self.showing_finished {
             let r = Rect::from_center_size(view.center(), Vec2::new(250.0, 84.0));
             painter.rect_filled(r, CornerRadius::same(16), Color32::from_black_alpha(150));
             painter.text(
@@ -439,12 +449,12 @@ impl App {
                 theme::TEXT_DIM,
             );
         }
-        // The six power zones, with the one you are in lit up.
+        // The seven power zones, with the one you are in lit up.
         y += 10.0;
         let zone = frac.map(charts::power_zone);
-        let seg_w = (x1 - x0 - 5.0 * 3.0) / 6.0;
-        for z in 0..6 {
-            let c = charts::zone_color([0.5, 0.65, 0.85, 1.0, 1.15, 1.4][z]);
+        let seg_w = (x1 - x0 - 6.0 * 3.0) / 7.0;
+        for (z, mid) in charts::ZONE_MIDDLES.into_iter().enumerate() {
+            let c = charts::zone_color(mid);
             let on = zone == Some(z);
             let bar = Rect::from_min_size(
                 Pos2::new(
@@ -663,7 +673,7 @@ impl App {
             0,
             y,
             "DISTANCE",
-            format!("{:.2}", units.distance(self.ride.distance)),
+            units.ride_distance(self.ride.distance),
             units.distance_unit(),
             theme::measure::DISTANCE,
         );
@@ -671,10 +681,20 @@ impl App {
             1,
             y,
             "TIME",
-            fmt_dur(self.ride.elapsed as f32),
+            fmt_clock(self.ride.elapsed),
             "",
             theme::measure::TIME,
         );
+        // Before the start the banner says so.
+        if self.practice() && self.ride.state != ride::State::Ready {
+            theme::pill(
+                painter,
+                Pos2::new(x1, y + 5.0),
+                Align2::RIGHT_TOP,
+                "Not saved",
+                theme::WARN,
+            );
+        }
         y += 46.0;
         // The gradient takes its colour from the profile below.
         let gcol = theme::mix(charts::grade_color(grade as f32), Color32::WHITE, 0.2);

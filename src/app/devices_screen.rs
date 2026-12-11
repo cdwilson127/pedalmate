@@ -119,6 +119,7 @@ impl App {
             .filter(|d| !self.links.contains_key(&d.id))
             .cloned()
             .partition(|d| self.show_all_devices || is_fitness_device(d));
+        let bluetooth_missing = matches!(self.adapter, Some(Err(_)));
         egui::Frame::new()
             .fill(CARD)
             .corner_radius(14)
@@ -143,35 +144,41 @@ impl App {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let adapter = match &self.adapter {
                             Some(Ok(name)) => format!("Bluetooth adapter: {name}"),
-                            _ => "Look for trainers and sensors nearby".to_string(),
+                            Some(Err(_)) => format!(
+                                "Look for Bluetooth again. {}",
+                                crate::platform::BLUETOOTH_HINT
+                            ),
+                            None => "Look for trainers and sensors nearby".to_string(),
                         };
                         if self.scanning {
                             if ui.button("Stop scan").on_hover_text(&adapter).clicked() {
                                 self.dev.send(Cmd::StopScan);
                             }
                             ui.spinner();
-                        } else if ui
-                            .add(
-                                egui::Button::new(
-                                    RichText::new("Scan for devices")
-                                        .font(theme::semibold(13.5))
-                                        .color(Color32::WHITE),
-                                )
-                                .fill(ACCENT),
-                            )
-                            .on_hover_text(&adapter)
-                            .clicked()
-                        {
-                            self.dev.send(Cmd::StartScan);
-                        }
-                        let all = if hidden.is_empty() || self.show_all_devices {
-                            "Show all Bluetooth devices".to_string()
                         } else {
-                            format!("Show all Bluetooth devices ({} hidden)", hidden.len())
-                        };
-                        ui.checkbox(&mut self.show_all_devices, all).on_hover_text(
-                            "Phones, TVs, headphones… which aren't trainers or sensors",
-                        );
+                            // Without Bluetooth, Scan stays (it looks again)
+                            // but steps back from being the thing to press.
+                            let label =
+                                RichText::new("Scan for devices").font(theme::semibold(13.5));
+                            let button = if bluetooth_missing {
+                                egui::Button::new(label.color(theme::TEXT_DIM))
+                            } else {
+                                egui::Button::new(label.color(Color32::WHITE)).fill(ACCENT)
+                            };
+                            if ui.add(button).on_hover_text(&adapter).clicked() {
+                                self.dev.send(Cmd::StartScan);
+                            }
+                        }
+                        if !bluetooth_missing {
+                            let all = if hidden.is_empty() || self.show_all_devices {
+                                "Show all Bluetooth devices".to_string()
+                            } else {
+                                format!("Show all Bluetooth devices ({} hidden)", hidden.len())
+                            };
+                            ui.checkbox(&mut self.show_all_devices, all).on_hover_text(
+                                "Phones, TVs, headphones… which aren't trainers or sensors",
+                            );
+                        }
                     });
                 });
                 match &self.adapter {
@@ -179,12 +186,19 @@ impl App {
                         ui.label(RichText::new("Starting Bluetooth…").color(theme::TEXT_DIM));
                     }
                     Some(Ok(_)) => {}
-                    Some(Err(e)) => {
-                        ui.colored_label(theme::BAD, format!("Bluetooth unavailable: {e}"));
+                    // The error itself is in the log.
+                    Some(Err(_)) => {
+                        ui.label(
+                            RichText::new(
+                                "Bluetooth is off or missing. Turn it on, then press Scan.",
+                            )
+                            .color(theme::WARN),
+                        )
+                        .on_hover_text(crate::platform::BLUETOOTH_HINT);
                     }
                 }
                 ui.add_space(8.0);
-                if self.links.is_empty() && shown.is_empty() {
+                if self.links.is_empty() && shown.is_empty() && !bluetooth_missing {
                     ui.label(
                         RichText::new(if self.scanning {
                             "Looking… pedal to wake your trainer, and move your sensors."

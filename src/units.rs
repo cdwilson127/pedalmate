@@ -92,6 +92,25 @@ impl Units {
         }
     }
 
+    /// A distance on the ride screen, without its unit: two decimals under
+    /// 10 km (or miles), one from there on ("0.15", "9.99", "10.0", "42.2").
+    /// Every distance there, ridden, to go or a route's length, rounds this
+    /// way, so the same distance never reads two ways.
+    pub fn ride_distance(self, metres: f64) -> String {
+        let d = self.distance(metres);
+        // Decide on the rounded value: 9.996 is "10.0", not "10.00".
+        if (d * 100.0).round() < 1000.0 {
+            format!("{d:.2}")
+        } else {
+            format!("{d:.1}")
+        }
+    }
+
+    /// `ride_distance` with its unit: "0.15 km", "12.0 km".
+    pub fn fmt_ride_distance(self, metres: f64) -> String {
+        format!("{} {}", self.ride_distance(metres), self.distance_unit())
+    }
+
     /// "12.3 km" / "7.6 mi", with `decimals`.
     pub fn fmt_distance(self, metres: f64, decimals: usize) -> String {
         format!(
@@ -173,6 +192,11 @@ mod tests {
         let m = Units::Metric;
         assert_eq!(m.speed(40.0), 40.0);
         assert_eq!(m.fmt_distance(12_345.0, 1), "12.3 km");
+        assert_eq!(m.ride_distance(150.0), "0.15");
+        assert_eq!(m.ride_distance(9_990.0), "9.99");
+        assert_eq!(m.ride_distance(9_996.0), "10.0");
+        assert_eq!(m.fmt_ride_distance(12_000.0), "12.0 km");
+        assert_eq!(i.fmt_ride_distance(1_609.344), "1.00 mi");
         assert_eq!(i.fmt_distance(12_345.0, 1), "7.7 mi");
         assert_eq!(m.fmt_short(320.0), "320 m");
         assert_eq!(i.fmt_short(100.0), "330 ft");

@@ -613,8 +613,10 @@ impl App {
                 controls,
             );
             painter.rect_filled(bar, CornerRadius::same(14), CARD);
+            self.show_finished();
             self.dashboard(&painter, board);
             self.ride_profile(&painter, chart_rect, Some(CARD));
+            self.hide_finished();
             self.controls_panel(ui.ctx(), bar.center_top(), avail.width());
             return;
         }
@@ -626,6 +628,9 @@ impl App {
             self.log_line(format!("3D graphics: {e}"));
             self.notify("Using the simple 3D view (the detailed one is not supported here — see the log in Devices)");
         }
+        // The ride just finished stays on screen (where you stopped, and
+        // its numbers) while it can be resumed.
+        self.show_finished();
         let riders = self.scene_riders();
         let scene = Self::scene_of(
             &self.store.settings,
@@ -681,6 +686,7 @@ impl App {
             self.world.draw(&clip, view, &scene);
         }
         self.hud(&painter, view, &plan, gpu && self.gpu.frosts_glass());
+        self.hide_finished();
         self.controls_panel(
             ui.ctx(),
             plan.controls.center_top(),
@@ -1210,7 +1216,7 @@ impl App {
                     painter.text(
                         mid + Vec2::new(0.0, h2 * 0.08),
                         Align2::CENTER_CENTER,
-                        fmt_dur((seg.end() - t).ceil()),
+                        fmt_clock((seg.end() - t).ceil() as f64),
                         big.clone(),
                         Color32::WHITE,
                     );
@@ -1225,7 +1231,10 @@ impl App {
                     painter.text(
                         right + Vec2::new(0.0, h2 * 0.1),
                         Align2::RIGHT_CENTER,
-                        format!("Workout left {}", fmt_dur(w.duration() - t)),
+                        format!(
+                            "Workout left {}",
+                            fmt_clock((w.duration() - t).ceil() as f64)
+                        ),
                         small.clone(),
                         Color32::from_gray(160),
                     );
@@ -1290,15 +1299,33 @@ impl App {
             }
             _ => {
                 let route = &self.routes[self.route_idx];
+                let units = self.store.settings.units;
                 let lap = (self.ride.route_pos() / route.length).floor() as u32 + 1;
                 let along = route.along(self.ride.route_pos()).min(route.length);
                 // Laps of a loop; point to point, the way to the finish.
-                let stage = if route.is_loop() {
-                    format!("Lap {lap}")
+                // The grade has its own tile above, so this row says where
+                // you are on the route instead.
+                let (stage, to_go) = if route.is_loop() {
+                    (
+                        format!("Lap {lap}"),
+                        format!(
+                            "{} to the line",
+                            units.fmt_ride_distance(route.length - along)
+                        ),
+                    )
                 } else if self.ride.route_pos() < route.length {
-                    "To the finish".to_string()
+                    (
+                        "To the finish".to_string(),
+                        format!("{} to go", units.fmt_ride_distance(route.length - along)),
+                    )
                 } else {
-                    "Past the finish".to_string()
+                    (
+                        "Finished the route".to_string(),
+                        format!(
+                            "{} past the line",
+                            units.fmt_ride_distance(self.ride.route_pos() - route.length)
+                        ),
+                    )
                 };
                 // With virtual shifting, the gear (and why it rests, if so).
                 let gear = self.gear_status();
@@ -1309,22 +1336,16 @@ impl App {
                         None => format!(" · {l}"),
                     })
                     .unwrap_or_default();
-                let (mode, g) = if self.ride.mode == Mode::Slope {
-                    (
-                        format!("Manual slope{geared}"),
-                        self.ride.manual_grade as f64,
-                    )
+                let mode = if self.ride.mode == Mode::Slope {
+                    format!("Manual slope{geared}")
                 } else {
                     let felt = match self.ride.trainer_setting() {
                         Some(devices::Control::Grade(g)) => format!(" · trainer set to {g:+.1}%"),
                         _ => String::new(),
                     };
-                    (
-                        format!(
-                            "Free ride · difficulty {:.0}%{felt}{geared}",
-                            s.difficulty * 100.0
-                        ),
-                        grade,
+                    format!(
+                        "Free ride · difficulty {:.0}%{felt}{geared}",
+                        s.difficulty * 100.0
                     )
                 };
                 let colour = match gear {
@@ -1342,34 +1363,23 @@ impl App {
                 painter.text(
                     left + Vec2::new(0.0, h2 * 0.08),
                     Align2::LEFT_CENTER,
-                    format!("{g:+.1}%"),
+                    stage,
                     big.clone(),
                     Color32::WHITE,
                 );
                 painter.text(
                     mid - Vec2::new(0.0, h2 * 0.22),
                     Align2::CENTER_CENTER,
-                    self.store.settings.units.route_name(&route.name),
+                    units.route_name(&route.name),
                     small.clone(),
                     Color32::from_gray(160),
                 );
                 painter.text(
                     mid + Vec2::new(0.0, h2 * 0.08),
                     Align2::CENTER_CENTER,
-                    stage,
+                    to_go,
                     big.clone(),
                     Color32::WHITE,
-                );
-                painter.text(
-                    right,
-                    Align2::RIGHT_CENTER,
-                    format!(
-                        "{:.2} / {}",
-                        self.store.settings.units.distance(along),
-                        self.store.settings.units.fmt_distance(route.length, 1)
-                    ),
-                    small.clone(),
-                    Color32::from_gray(210),
                 );
                 bar(
                     (along / route.length) as f32,
@@ -1377,11 +1387,19 @@ impl App {
                 );
             }
         }
-        if self.ride.state == ride::State::Ready {
+        if self.showing_finished {
+            // The ride just finished, under its Resume card: no start hint
+            // or PAUSED peeking out above the card.
+        } else if self.ride.state == ride::State::Ready {
             painter.text(
                 panel.center_top() + Vec2::new(0.0, 10.0),
                 Align2::CENTER_TOP,
-                self.start_hint("Press Start (or Space) when you're ready"),
+                self.start_hint(if self.practice() {
+                    "Practice ride with the simulated trainer, not saved  ·  \
+                     Press Start (or Space) when you're ready"
+                } else {
+                    "Press Start (or Space) when you're ready"
+                }),
                 small.clone(),
                 Color32::from_rgb(240, 200, 90),
             );
@@ -1413,10 +1431,14 @@ impl App {
             painter,
             tiles[0],
             "TIME",
-            &fmt_dur(self.ride.elapsed as f32),
+            &fmt_clock(self.ride.elapsed),
             "",
             theme::measure::TIME,
         );
+        // Before the start the hint above says so.
+        if self.practice() && self.ride.state != ride::State::Ready {
+            sub(tiles[0], "Practice, not saved".into(), theme::WARN);
+        }
         tile(
             painter,
             tiles[1],
@@ -1426,10 +1448,7 @@ impl App {
             } else {
                 "DISTANCE"
             },
-            &format!(
-                "{:.2}",
-                self.store.settings.units.distance(self.ride.distance)
-            ),
+            &self.store.settings.units.ride_distance(self.ride.distance),
             self.store.settings.units.distance_unit(),
             theme::measure::DISTANCE,
         );
