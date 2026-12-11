@@ -367,7 +367,7 @@ pub fn lines(
         let r = painter.text(
             Pos2::new(lx, rect.top() + 4.0),
             Align2::LEFT_TOP,
-            format!("{name} {last:.0}"),
+            format!("{name} {}", crate::text::number(last, 0)),
             FontId::proportional(12.0),
             *col,
         );
@@ -386,7 +386,7 @@ pub fn lines(
     for (name, col, vals) in series {
         if let Some(&v) = vals.get(i) {
             painter.circle_filled(Pos2::new(px, y(v)), 4.0, *col);
-            card.push((format!("{name}: {v:.0}"), *col));
+            card.push((format!("{name}: {}", crate::text::number(v, 0)), *col));
         }
     }
     card.extend(extra.into_iter().map(|t| (t, Color32::from_gray(170))));
@@ -860,7 +860,7 @@ pub fn ride_chart(
     let s = &samples[i];
     painter.circle_filled(Pos2::new(px, yp(avg[i])), 4.0, crate::theme::measure::POWER);
     let red = crate::theme::measure::HEART;
-    let mut card = vec![(crate::workout::fmt_dur(i as f32), Color32::from_gray(210))];
+    let mut card = vec![(crate::workout::fmt_clock(i as f64), Color32::from_gray(210))];
     // The bright line is the 30 s average, so it leads, in the power colour;
     // the faint line's second-by-second figure follows, faint too.
     card.push((
@@ -1250,7 +1250,7 @@ pub fn ftp_history(
     painter.text(
         Pos2::new(inner.left(), inner.bottom() + 4.0),
         Align2::LEFT_TOP,
-        first.format("%d %b %Y").to_string(),
+        crate::text::short_date(first),
         FontId::proportional(11.0),
         Color32::from_gray(140),
     );
@@ -1268,7 +1268,7 @@ pub fn ftp_history(
         let k = entries.iter().rposition(|e| e.date <= day);
         let px = x(day);
         hover_line(painter, px, inner.top(), inner.bottom());
-        let mut lines = vec![(day.format("%-d %B %Y").to_string(), Color32::from_gray(210))];
+        let mut lines = vec![(crate::text::long_date(day), Color32::from_gray(210))];
         match k {
             Some(k) => {
                 let f = entries[k].ftp;

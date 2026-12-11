@@ -127,7 +127,7 @@ impl App {
         let (ctl, atl, tsb) = fit.today();
         let total = |label: &'static str, accent: Color32, t: progress::Totals| Tile {
             label,
-            value: fmt_hours(t.secs),
+            value: text::total(t.secs),
             sub: format!(
                 "{} · {} · {:.0} TSS",
                 match t.rides {
@@ -166,7 +166,10 @@ impl App {
             Tile {
                 label: "Form today",
                 value: word.to_string(),
-                sub: format!("fitness {ctl:.0} · fatigue {atl:.0} · form {tsb:+.0}"),
+                sub: format!(
+                    "fitness {ctl:.0} · fatigue {atl:.0} · form {}",
+                    text::signed(tsb, 0)
+                ),
                 bar: None,
                 accent: form_colour,
                 value_colour: form_colour,
@@ -216,7 +219,7 @@ impl App {
                         .filter(|h| h.start.date_naive() == day)
                         .map(|h| format!("{} · {:.0} TSS", h.name, h.tss))
                         .collect();
-                    (day.format("%A %-d %B").to_string(), rides)
+                    (text::long_date(day), rides)
                 };
                 charts::lines(
                     ui.painter(),
@@ -238,7 +241,7 @@ impl App {
                     .iter()
                     .map(|(start, t)| {
                         (
-                            start.format("%d %b").to_string(),
+                            text::day_month(*start),
                             t.secs / 3600.0,
                             if t.secs > 0.0 {
                                 format!("{:.1} h", t.secs / 3600.0)
@@ -252,13 +255,13 @@ impl App {
                     ui.allocate_exact_size(Vec2::new(ui.available_width(), 200.0), Sense::hover());
                 let describe = |i: usize| {
                     let (start, t) = &weeks[i];
-                    let mut lines = vec![format!("Week of {}", start.format("%-d %B"))];
+                    let mut lines = vec![format!("Week of {}", text::short_date(*start))];
                     if t.rides == 0 {
                         lines.push("No rides".to_string());
                     } else {
                         lines.push(format!(
                             "{}  ·  {}",
-                            fmt_hours(t.secs),
+                            text::total(t.secs),
                             match t.rides {
                                 1 => "1 ride".to_string(),
                                 n => format!("{n} rides"),
@@ -313,7 +316,7 @@ impl App {
                             ui.label(m.format("%B %Y").to_string());
                             ui.label(t.rides.to_string());
                             ui.label(
-                                RichText::new(fmt_hours(t.secs))
+                                RichText::new(text::total(t.secs))
                                     .strong()
                                     .color(theme::measure::TIME),
                             );
@@ -446,7 +449,7 @@ impl App {
                     .spacing([26.0, 6.0])
                     .show(ui, |ui| {
                         for (i, e) in entries.iter_mut().enumerate().rev() {
-                            ui.label(e.date.format("%-d %B %Y").to_string());
+                            ui.label(text::short_date(e.date));
                             edited |= ui
                                 .add(
                                     egui::DragValue::new(&mut e.ftp)
@@ -585,7 +588,7 @@ impl App {
                                     .color(theme::TEXT),
                             );
                             ui.label(format!("{:.0} W", best.avg_power));
-                            ui.label(best.date.format("%-d %b %Y").to_string());
+                            ui.label(text::short_date(best.date.date_naive()));
                             ui.label(match count {
                                 1 => "once".to_string(),
                                 n => format!("{n} times"),

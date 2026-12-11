@@ -64,11 +64,8 @@ impl App {
                             });
                         });
                         side_card(ui, "Days you ride", |ui| {
-                            ui.horizontal_wrapped(|ui| {
-                                for (d, on) in self.plan_cfg.days.iter_mut().enumerate() {
-                                    ui.toggle_value(on, plan::weekday_label(d));
-                                }
-                            });
+                            let days: Vec<_> = (0..7).map(plan::weekday_label).collect();
+                            segmented_many(ui, &mut self.plan_cfg.days, &days);
                             ui.horizontal(|ui| {
                                 ui.label(RichText::new("Long ride on").color(theme::TEXT_DIM));
                                 egui::ComboBox::from_id_salt("plan-long")
@@ -86,25 +83,24 @@ impl App {
                                     });
                             });
                         });
-                        ui.checkbox(&mut self.replace_plan, "Replace what is planned")
+                        checkbox(ui, &mut self.replace_plan, "Replace what is planned")
                             .on_hover_text(
                                 "Workouts planned (and not done) from the start date are \
                                  removed first",
                             );
                         ui.add_space(8.0);
                         let preview = plan::generate(&self.plan_cfg);
-                        let hours: f32 = preview
+                        let secs: f32 = preview
                             .iter()
                             .filter_map(|p| by_id(&p.workout_id))
                             .map(|w| w.duration())
-                            .sum::<f32>()
-                            / 3600.0;
+                            .sum();
                         let weeks = self.plan_cfg.weeks.max(1) as f32;
                         ui.label(
                             RichText::new(format!(
-                                "{} workouts · about {:.1} h a week",
+                                "{} workouts · about {} a week",
                                 preview.len(),
-                                hours / weeks
+                                text::total(secs / weeks)
                             ))
                             .color(theme::TEXT_DIM),
                         );
@@ -441,7 +437,7 @@ impl App {
                         fixed_value(
                             ui,
                             240.0,
-                            RichText::new(self.sel_day.format("%A %-d %B").to_string())
+                            RichText::new(text::long_date(self.sel_day))
                                 .font(theme::semibold(17.0))
                                 .color(theme::TEXT),
                         );
@@ -507,7 +503,7 @@ impl App {
                                             w.name.clone(),
                                             format!(
                                                 "{} · {:.0} TSS",
-                                                fmt_dur(w.duration()),
+                                                text::duration(w.duration()),
                                                 w.load().1
                                             ),
                                         ),
@@ -573,7 +569,7 @@ impl App {
                                     RichText::new(format!(
                                         "Ridden: {} · {} · {} · {:.0} W avg · {:.0} TSS",
                                         h.name,
-                                        fmt_dur(h.secs),
+                                        text::total(h.secs),
                                         self.store.settings.units.fmt_distance(h.distance_m, 1),
                                         h.avg_power,
                                         h.tss

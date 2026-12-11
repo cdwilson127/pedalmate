@@ -447,20 +447,6 @@ pub fn best_window(samples: &[f32], secs: usize) -> Option<(usize, f32)> {
     Some((at, (best / secs as f64) as f32))
 }
 
-/// A planned length: "45s", "5 min", "4:30", "1:30:00".
-pub fn fmt_dur(secs: f32) -> String {
-    let s = secs.max(0.0).round() as u32;
-    if s >= 3600 {
-        format!("{}:{:02}:{:02}", s / 3600, (s / 60) % 60, s % 60)
-    } else if s.is_multiple_of(60) && s >= 60 {
-        format!("{} min", s / 60)
-    } else if s >= 60 {
-        format!("{}:{:02}", s / 60, s % 60)
-    } else {
-        format!("{s}s")
-    }
-}
-
 /// A running clock: "0:00", "0:59", "1:00", "59:59", "1:00:00". The same
 /// width all the way through an hour, counting whole seconds the way a
 /// stopwatch does (round time left up before passing it).

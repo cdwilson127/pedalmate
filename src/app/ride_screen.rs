@@ -31,7 +31,7 @@ impl App {
             .iter()
             .filter_map(|m| {
                 m.move_to
-                    .map(|d| format!("{} → {}", name(m.index), d.format("%a %d %b")))
+                    .map(|d| format!("{} → {}", name(m.index), text::short_date(d)))
             })
             .collect();
         let mut action = None;
@@ -96,7 +96,11 @@ impl App {
         let mut action = None;
         let content = |ui: &mut egui::Ui, action: &mut Option<bool>| {
             ui.label(
-                RichText::new(format!("You look very tired today (form {form:+.0}).")).strong(),
+                RichText::new(format!(
+                    "You look very tired today (form {}).",
+                    text::signed(form, 0)
+                ))
+                .strong(),
             );
             ui.label(format!(
                 "Consider swapping {} for {} and saving the hard session for when you're fresher.",
@@ -173,7 +177,7 @@ impl App {
         ];
         let picked = if compact {
             let label = kinds.iter().find(|k| k.0 == mode).map_or("", |k| k.1);
-            fixed_menu(ui, 108.0, format!("{label} ▾"), |ui| {
+            fixed_menu(ui, 108.0, label, |ui| {
                 ui.set_min_width(200.0);
                 for (m, label, hint) in kinds {
                     if ui
@@ -404,7 +408,11 @@ impl App {
                         .step_by(0.5)
                         .show_value(false),
                 );
-                fixed_value(ui, 48.0, format!("{:+.1}%", self.ride.manual_grade));
+                fixed_value(
+                    ui,
+                    48.0,
+                    format!("{}%", text::signed(self.ride.manual_grade, 1)),
+                );
             }
             Mode::HeartRate => {
                 ui.label(RichText::new("Target").color(theme::TEXT_DIM));
@@ -783,21 +791,21 @@ impl App {
             format!("{} · {}", s.time_of_day.label(), s.weather.label())
         };
         let mut changed = false;
-        fixed_menu(ui, 116.0, format!("{label} ▾"), |ui| {
+        fixed_menu(ui, 116.0, label, |ui| {
             ui.set_min_width(170.0);
             ui.label(RichText::new("Time of day").weak());
             for t in TimeOfDay::ALL {
-                changed |= ui.radio_value(&mut s.time_of_day, t, t.label()).changed();
+                changed |= radio_value(ui, &mut s.time_of_day, t, t.label()).changed();
             }
             ui.separator();
             ui.label(RichText::new("Weather").weak());
             for w in Weather::ALL {
-                changed |= ui.radio_value(&mut s.weather, w, w.label()).changed();
+                changed |= radio_value(ui, &mut s.weather, w, w.label()).changed();
             }
             ui.separator();
             ui.label(RichText::new("Camera (C switches)").weak());
             for c in crate::world::Camera::ALL {
-                changed |= ui.radio_value(&mut s.camera, c, c.label()).changed();
+                changed |= radio_value(ui, &mut s.camera, c, c.label()).changed();
             }
         })
         .response
@@ -822,7 +830,7 @@ impl App {
             .collect();
         let ftp = self.store.settings.ftp;
         let mut load = None;
-        fixed_menu(ui, 116.0, format!("{label} ▾"), |ui| {
+        fixed_menu(ui, 116.0, label, |ui| {
             ui.set_min_width(260.0);
             if ui
                 .selectable_label(self.ride.companion.is_none(), "Ride alone")
@@ -881,7 +889,7 @@ impl App {
                         .settings
                         .units
                         .fmt_speed(h.distance_m / h.secs.max(1.0) as f64 * 3.6),
-                    fmt_dur(h.secs)
+                    fmt_clock(h.secs as f64)
                 );
                 if ui.selectable_label(selected, text).clicked() {
                     load = Some(h.clone());
@@ -947,9 +955,9 @@ impl App {
 
     fn speed_label(&self) -> &'static str {
         if self.ride.speed_from_trainer {
-            "SPEED (trainer)"
+            "SPEED · trainer"
         } else {
-            "SPEED (virtual)"
+            "SPEED · virtual"
         }
     }
 
@@ -1007,7 +1015,7 @@ impl App {
         tile(
             painter,
             tiles[0],
-            "POWER (3s)",
+            "POWER · 3 s",
             &power.map(|p| format!("{p:.0}")).unwrap_or_else(dash),
             "W",
             theme::measure::POWER,
@@ -1053,7 +1061,7 @@ impl App {
                 painter,
                 tiles[1],
                 "GRADE",
-                &format!("{g:+.1}"),
+                &text::signed(g as f32, 1),
                 "%",
                 theme::measure::CLIMB,
             );
@@ -1325,7 +1333,9 @@ impl App {
                     format!("Manual slope{geared}")
                 } else {
                     let felt = match self.ride.trainer_setting() {
-                        Some(devices::Control::Grade(g)) => format!(" · trainer set to {g:+.1}%"),
+                        Some(devices::Control::Grade(g)) => {
+                            format!(" · trainer set to {}%", text::signed(g, 1))
+                        }
                         _ => String::new(),
                     };
                     format!(

@@ -210,7 +210,7 @@ impl App {
     }
 
     pub(super) fn ghost_label(h: &ride::Summary) -> String {
-        h.start.format("%a %d %b, %H:%M").to_string()
+        text::short_date_time(h.start.naive_local())
     }
 
     pub(super) fn load_ghost(&mut self, h: &ride::Summary) {
