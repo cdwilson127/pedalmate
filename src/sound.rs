@@ -52,6 +52,52 @@ const PLAYERS: [&str; 1] = ["afplay"];
 #[cfg(not(any(windows, target_os = "macos")))]
 const PLAYERS: [&str; 3] = ["pw-play", "paplay", "aplay"];
 
+/// What to tell someone who has no audio player: the command that installs
+/// PipeWire's player on their Linux (from /etc/os-release), or a general
+/// hint where the system is not one we know.
+pub fn install_hint() -> &'static str {
+    static HINT: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
+    HINT.get_or_init(|| {
+        let release = ["/etc/os-release", "/usr/lib/os-release"]
+            .iter()
+            .find_map(|p| std::fs::read_to_string(p).ok());
+        release.map_or(GENERAL_HINT, |r| install_hint_for(&r))
+    })
+}
+
+const GENERAL_HINT: &str = "No audio player found. Install pw-play (PipeWire), paplay or aplay \
+                            with your package manager.";
+
+/// The install hint for the system an os-release file describes: its `ID`
+/// first, then the systems it says it is like (`ID_LIKE`).
+fn install_hint_for(os_release: &str) -> &'static str {
+    let field = |key: &str| {
+        os_release
+            .lines()
+            .find_map(|l| l.trim().strip_prefix(key)?.strip_prefix('='))
+            .map(|v| v.trim().trim_matches(['"', '\'']).to_ascii_lowercase())
+            .unwrap_or_default()
+    };
+    let (id, like) = (field("ID"), field("ID_LIKE"));
+    for name in id.split_whitespace().chain(like.split_whitespace()) {
+        let hint = match name {
+            "debian" | "ubuntu" => {
+                "No audio player found. Install one with: sudo apt install pipewire-bin"
+            }
+            "fedora" | "rhel" | "centos" => {
+                "No audio player found. Install one with: sudo dnf install pipewire-utils"
+            }
+            "arch" => "No audio player found. Install one with: sudo pacman -S pipewire",
+            n if n == "suse" || n.starts_with("opensuse") => {
+                "No audio player found. Install one with: sudo zypper install pipewire-tools"
+            }
+            _ => continue,
+        };
+        return hint;
+    }
+    GENERAL_HINT
+}
+
 pub struct Sound {
     dir: PathBuf,
     player: Option<&'static str>,
@@ -219,6 +265,19 @@ mod tests {
             samples.len() * 2
         );
         assert_eq!(w.len(), 44 + samples.len() * 2);
+    }
+
+    #[test]
+    fn install_hint_follows_the_system() {
+        let hint = |r: &str| install_hint_for(r);
+        assert!(hint("NAME=\"Ubuntu\"\nID=ubuntu\nID_LIKE=debian\n").contains("apt install"));
+        assert!(hint("ID=linuxmint\nID_LIKE=\"ubuntu debian\"\n").contains("apt install"));
+        assert!(hint("ID=fedora\nVERSION_ID=41\n").contains("dnf install pipewire-utils"));
+        assert!(hint("ID=\"rocky\"\nID_LIKE=\"rhel centos fedora\"\n").contains("dnf"));
+        assert!(hint("ID=manjaro\nID_LIKE=arch\n").contains("pacman"));
+        assert!(hint("ID=\"opensuse-tumbleweed\"\nID_LIKE=\"opensuse suse\"\n").contains("zypper"));
+        assert_eq!(hint("ID=nixos\n"), GENERAL_HINT);
+        assert_eq!(hint(""), GENERAL_HINT);
     }
 
     #[test]

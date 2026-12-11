@@ -613,10 +613,26 @@ pub fn hr_zone_color(z: usize) -> Color32 {
 
 /// Power zone index (0-5) for a fraction of FTP, matching `zone_color`.
 pub fn power_zone(frac: f32) -> usize {
-    [0.56, 0.76, 0.91, 1.06, 1.21]
-        .iter()
-        .filter(|&&t| frac >= t)
-        .count()
+    ZONE_STARTS.iter().filter(|&&t| frac >= t).count()
+}
+
+/// The whole watts each power zone covers at `ftp`, counted the way a ride
+/// counts them (`power_zone`): the first and last watt of each zone, each
+/// zone starting one watt above the last one's top, and no top for Z6.
+pub fn power_zone_watts(ftp: f32) -> [(u32, Option<u32>); 6] {
+    let ftp = ftp.max(1.0);
+    // The lowest whole watt in zone `z` or above.
+    let first = |z: usize| -> u32 {
+        if z == 0 {
+            return 0;
+        }
+        let mut w = ((ZONE_STARTS[z - 1] * ftp).floor() as u32).saturating_sub(1);
+        while power_zone(w as f32 / ftp) < z {
+            w += 1;
+        }
+        w
+    };
+    std::array::from_fn(|z| (first(z), (z < 5).then(|| first(z + 1) - 1)))
 }
 
 /// Horizontal stacked bar of seconds per zone.
@@ -1332,6 +1348,23 @@ mod tests {
         assert_eq!(power_zone(0.88), 2);
         assert_eq!(power_zone(1.0), 3);
         assert_eq!(power_zone(1.5), 5);
+        // FTP 245: no watt left out, every watt in the zone the ride counts.
+        let zones = power_zone_watts(245.0);
+        assert_eq!(zones[0], (0, Some(137)));
+        assert_eq!(zones[1], (138, Some(186)));
+        assert_eq!(zones[5], (297, None));
+        for ftp in [100.0, 200.0, 245.0, 250.0, 333.0] {
+            let zones = power_zone_watts(ftp);
+            for z in 0..5 {
+                assert_eq!(zones[z].1.unwrap() + 1, zones[z + 1].0);
+            }
+            for (z, (lo, hi)) in zones.into_iter().enumerate() {
+                assert_eq!(power_zone(lo as f32 / ftp), z, "ftp {ftp} zone {z}");
+                if let Some(hi) = hi {
+                    assert_eq!(power_zone(hi as f32 / ftp), z, "ftp {ftp} zone {z}");
+                }
+            }
+        }
         // Same thresholds as the zone colours.
         for f in [0.3, 0.6, 0.8, 0.95, 1.1, 1.3] {
             assert_eq!(

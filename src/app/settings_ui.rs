@@ -460,21 +460,17 @@ impl App {
                 cols[0].label(RichText::new("Power").strong());
                 zone_list(
                     &mut cols[0],
-                    [
-                        ("Z1 Recovery", 0.0, 0.55),
-                        ("Z2 Endurance", 0.56, 0.75),
-                        ("Z3 Tempo", 0.76, 0.90),
-                        ("Z4 Threshold", 0.91, 1.05),
-                        ("Z5 VO2 max", 1.06, 1.20),
-                        ("Z6 Anaerobic", 1.21, 1.5),
-                    ]
-                    .into_iter()
-                    .map(|(name, lo, hi)| {
-                        (
-                            charts::zone_color((lo + hi) / 2.0),
-                            format!("{name}: {:.0}–{:.0} W", lo * ftp, hi * ftp),
-                        )
-                    }),
+                    charts::power_zone_watts(ftp)
+                        .into_iter()
+                        .enumerate()
+                        .map(|(z, (lo, hi))| {
+                            let name = POWER_ZONE_NAMES[z];
+                            let watts = match hi {
+                                Some(hi) => format!("{lo}–{hi} W"),
+                                None => format!("{lo} W and up"),
+                            };
+                            (power_zone_color(z), format!("{name}: {watts}"))
+                        }),
                 );
                 cols[1].label(RichText::new("Heart rate").strong());
                 zone_list(
@@ -933,7 +929,7 @@ impl App {
                 if player.is_none() {
                     ui.colored_label(
                         Color32::from_rgb(240, 150, 80),
-                        "No audio player found. Install one with: sudo dnf install pipewire-utils",
+                        crate::sound::install_hint(),
                     );
                 }
             });
