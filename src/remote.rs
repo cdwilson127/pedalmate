@@ -403,7 +403,8 @@ function render(s) {
   }
   $('grade').textContent = (s.grade >= 0 ? '+' : '') + fmt(s.grade, 1);
   zone('z-grade', s.grade_color);
-  $('dist').textContent = fmt(s.distance, 2);
+  // As on the ride screen: two decimals under 10, one from there on.
+  $('dist').textContent = fmt(s.distance, Math.round(s.distance * 100) < 1000 ? 2 : 1);
   $('dist-u').textContent = s.distance_unit || 'km';
   const iv = s.interval;
   $('interval').style.display = iv ? 'block' : 'none';
