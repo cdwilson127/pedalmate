@@ -245,6 +245,45 @@ pub fn value(
     r.union(u)
 }
 
+/// What a figure shows while nothing is coming in.
+pub const NO_VALUE: &str = "– –";
+
+/// [`value`], or grey dashes over a dimmed unit while there is none.
+pub fn value_or_none(
+    painter: &Painter,
+    pos: Pos2,
+    text: Option<&str>,
+    unit: &str,
+    size: f32,
+    color: Color32,
+) -> Rect {
+    match text {
+        Some(t) => value(painter, pos, t, unit, size, color),
+        None => {
+            // Lighter and a little smaller than a number, so the dashes
+            // read as "nothing yet" rather than as bars.
+            let r = painter.text(
+                pos,
+                Align2::LEFT_BOTTOM,
+                NO_VALUE,
+                medium(size * 0.8),
+                TEXT_FAINT,
+            );
+            if unit.is_empty() {
+                return r;
+            }
+            let u = painter.text(
+                Pos2::new(r.right() + size * 0.1 + 2.0, pos.y - size * 0.13),
+                Align2::LEFT_BOTTOM,
+                unit,
+                medium((size * 0.3).clamp(11.0, 16.0)),
+                TEXT_FAINT.gamma_multiply(0.7),
+            );
+            r.union(u)
+        }
+    }
+}
+
 /// A rounded label: tinted background, coloured text.
 pub fn pill(painter: &Painter, pos: Pos2, align: Align2, text: &str, color: Color32) -> Rect {
     let galley = painter.layout_no_wrap(text.to_owned(), medium(11.0), color);

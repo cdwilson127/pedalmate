@@ -159,11 +159,22 @@ impl App {
                                          Ramp Test.",
                                     );
                                         });
-                                        ui.add(
-                                            egui::DragValue::new(&mut s.ftp)
-                                                .range(50.0..=600.0)
-                                                .suffix(" W"),
-                                        );
+                                        ui.vertical(|ui| {
+                                            ui.add(
+                                                egui::DragValue::new(&mut s.ftp)
+                                                    .range(50.0..=600.0)
+                                                    .suffix(" W"),
+                                            );
+                                            ui.label(
+                                                RichText::new(
+                                                    "Not sure? Leave it: the Ramp Test measures \
+                                                     it, and VeloForge offers a higher one when \
+                                                     a hard ride shows it.",
+                                                )
+                                                .font(theme::medium(11.5))
+                                                .color(theme::TEXT_FAINT),
+                                            );
+                                        });
                                         ui.end_row();
                                         ui.horizontal(|ui| {
                                             ui.label("Max heart rate");

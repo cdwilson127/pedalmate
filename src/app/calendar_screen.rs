@@ -202,7 +202,25 @@ impl App {
                 });
             });
             let today = Local::now().date_naive();
-            let detail_h = 190.0;
+            // The day's card fits the busiest day on show (a row for each
+            // workout planned or ride ridden, up to four), so it stays the
+            // same size as you click from day to day.
+            let shown_from = plan::month_grid_start(self.month);
+            let busiest = (0..42)
+                .map(|d| {
+                    let day = shown_from + Duration::days(d);
+                    self.store.plan.iter().filter(|p| p.date == day).count()
+                        + self
+                            .store
+                            .history
+                            .iter()
+                            .filter(|h| h.start.date_naive() == day)
+                            .count()
+                })
+                .max()
+                .unwrap_or(0)
+                .clamp(1, 4);
+            let detail_h = 92.0 + 30.0 * busiest as f32;
             let avail = ui.available_rect_before_wrap();
             let grid = Rect::from_min_max(
                 avail.min,
@@ -428,32 +446,36 @@ impl App {
                                 .color(theme::TEXT),
                         );
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.button("Add to this day").clicked() {
+                            // Nothing is chosen until you choose it, so the
+                            // menu never reads as if it were already planned.
+                            let chosen = by_id(&self.add_workout).is_some();
+                            if ui
+                                .add_enabled(chosen, egui::Button::new("Add to this day"))
+                                .on_disabled_hover_text("Choose a workout first")
+                                .clicked()
+                            {
                                 self.store.plan.push(PlannedWorkout {
                                     date: self.sel_day,
-                                    workout_id: self.add_workout.clone(),
+                                    workout_id: std::mem::take(&mut self.add_workout),
                                     done: false,
                                     skipped: false,
                                 });
                                 self.mark_dirty();
                             }
-                            egui::ComboBox::from_id_salt("add-wk")
-                                .width(220.0)
-                                .truncate()
-                                .selected_text(
-                                    by_id(&self.add_workout)
-                                        .map(|w| w.name.clone())
-                                        .unwrap_or_default(),
-                                )
-                                .show_ui(ui, |ui| {
-                                    for w in &lib {
-                                        ui.selectable_value(
-                                            &mut self.add_workout,
-                                            w.id.clone(),
-                                            &w.name,
-                                        );
-                                    }
-                                });
+                            let shown = match by_id(&self.add_workout) {
+                                Some(w) => RichText::new(w.name.clone()),
+                                None => RichText::new("Choose a workout…").color(theme::TEXT_DIM),
+                            };
+                            if let Some(id) = workout_picker(
+                                ui,
+                                "add-wk",
+                                220.0,
+                                shown,
+                                Some(self.add_workout.as_str()),
+                                &lib,
+                            ) {
+                                self.add_workout = id;
+                            }
                         });
                     });
                     ui.add_space(6.0);
@@ -524,13 +546,13 @@ impl App {
                                     {
                                         action = Some((i, "toggle"));
                                     }
-                                    if icon_button(ui, Icon::Left, "", None)
+                                    if icon_button(ui, Icon::Left, "Earlier", None)
                                         .on_hover_text("Move it a day earlier")
                                         .clicked()
                                     {
                                         action = Some((i, "earlier"));
                                     }
-                                    if icon_button(ui, Icon::Right, "", None)
+                                    if icon_button(ui, Icon::Right, "Later", None)
                                         .on_hover_text("Move it a day later")
                                         .clicked()
                                     {

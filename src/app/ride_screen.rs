@@ -217,30 +217,21 @@ impl App {
                 .as_ref()
                 .map(|w| w.name.clone())
                 .unwrap_or("Choose workout".into());
-            let mut pick = None;
             // In a space of its own, so a long name is cut short rather
             // than pushing the row wider (a combo box's width is only its
             // least).
             let width = if compact { 140.0 } else { 170.0 };
-            fixed_left(ui, width, |ui| {
-                egui::ComboBox::from_id_salt("ride-workout")
-                    .width(width)
-                    .truncate()
-                    .selected_text(current)
-                    .show_ui(ui, |ui| {
-                        for w in self.library() {
-                            let label = format!("{}  ·  {}", w.name, fmt_dur(w.duration()));
-                            if ui
-                                .selectable_label(
-                                    self.ride_workout.as_deref() == Some(&w.id),
-                                    label,
-                                )
-                                .clicked()
-                            {
-                                pick = Some(w.id.clone());
-                            }
-                        }
-                    });
+            let lib = self.library();
+            let selected = self.ride_workout.clone();
+            let pick = fixed_left(ui, width, |ui| {
+                workout_picker(
+                    ui,
+                    "ride-workout",
+                    width,
+                    current,
+                    selected.as_deref(),
+                    &lib,
+                )
             });
             if let Some(id) = pick {
                 self.load_ride(Some(id), None);
@@ -499,14 +490,8 @@ impl App {
         if ui.available_size_before_wrap().x < 24.0 {
             return;
         }
-        keyboard_icon(ui).on_hover_text(
-            "Space: start / pause / resume\n\
-                 Up / Down: workout intensity, slope, or trainer difficulty\n\
-                 + / -  (or ] / [): shift gear, with virtual shifting on\n\
-                 N: skip to the next workout step\n\
-                 V: switch between 3D view and dashboard\n\
-                 C: change the camera in the 3D view",
-        );
+        let icon = keyboard_icon(ui).on_hover_text("Keyboard shortcuts");
+        shortcuts_card(&icon);
     }
 
     /// The ride's controls, floating over the top of the view, centred on
@@ -1008,7 +993,7 @@ impl App {
                 c,
             );
         };
-        let dash = || "—".to_string();
+        let dash = || theme::NO_VALUE.to_string();
         let grey = Color32::from_gray(150);
 
         // Row 1: the big four.
@@ -1514,11 +1499,13 @@ impl App {
             painter,
             tiles[5],
             "AVG HR / ENERGY",
-            &format!(
-                "{} · {kj:.0}",
-                avg_hr.map(|h| format!("{h:.0}")).unwrap_or_else(dash)
-            ),
-            "bpm · kJ",
+            // Without heart rate, the energy alone; dashes before any.
+            &match avg_hr {
+                Some(h) => format!("{h:.0} · {kj:.0}"),
+                None if p.is_empty() => dash(),
+                None => format!("{kj:.0}"),
+            },
+            if avg_hr.is_some() { "bpm · kJ" } else { "kJ" },
             theme::measure::HEART,
         );
 
